@@ -163,11 +163,11 @@ const sampler = (frames) => `(() => {
   for (const type of ["focusin", "focusout", "resize"]) window.addEventListener(type, () => { dirty = true; }, true);
   const read = () => {
     const regions = [...document.querySelectorAll(".region:not([data-hidden])")].filter((r) => r.getClientRects().length > 0).map((r) => r.dataset.regionKey + "@" + box(r));
-    const webviews = [...document.querySelectorAll("#webviews > webview")].filter((w) => getComputedStyle(w).visibility !== "hidden").map((w) => box(w));
+    const slots = [...document.querySelectorAll(".browser-page-slot")].filter((w) => w.closest("[data-hidden]") === null).map((w) => box(w));
     const tabs = [...document.querySelectorAll("[role='tab']")].filter((t) => t.getClientRects().length > 0).map((t) => t.textContent);
     const active = document.activeElement?.closest?.(".region")?.dataset.regionKey ?? null;
     const popups = document.querySelectorAll(".modal-slot:not([data-leaving]), .devhub-command-line-layer *").length;
-    return JSON.stringify([regions, webviews, tabs, active, popups, document.title]);
+    return JSON.stringify([regions, slots, tabs, active, popups, document.title]);
   };
   const loop = () => requestAnimationFrame((t) => {
     if (dirty) { dirty = false; look = read(); }
@@ -391,21 +391,19 @@ const chord = async (key) => {
 
 /** A guest's link, in the window's coordinates. */
 async function guestLink(id) {
-  const shown = await page.evaluate(
-    `(() => { const w = [...document.querySelectorAll("#webviews > webview")].find((v) => getComputedStyle(v).visibility !== "hidden"); if (!w) return null; const b = w.getBoundingClientRect(); return [b.left, b.top, w.getURL?.() ?? ""]; })()`,
+  // The page shown is the site's page that is visible (a tab's view, laid
+  // to the shown slot); the slot is where it is in the window.
+  const guest = await shownGuest();
+  const slot = await page.evaluate(
+    `(() => { const w = [...document.querySelectorAll(".browser-page-slot")].find((v) => v.closest("[data-hidden]") === null); if (!w) return null; const b = w.getBoundingClientRect(); return [b.left, b.top]; })()`,
   );
-  // The guest whose page is the one shown (another Workspace's may have the same).
-  const candidates = (await targets()).filter(
-    (t) => t.type === "webview" && t.url === shown?.[2],
-  );
-  if (shown === null || candidates.length === 0)
+  if (guest === undefined || slot === null)
     throw new Error("no browser page on screen");
-  const session = await cdp(candidates[0].webSocketDebuggerUrl);
-  const at = await session.evaluate(
+  const at = await inGuest(
+    guest,
     `(() => { const b = document.getElementById(${JSON.stringify(id)}).getBoundingClientRect(); return [b.left + 10, b.top + b.height / 2]; })()`,
   );
-  session.close();
-  return [Math.round(shown[0] + at[0]), Math.round(shown[1] + at[1])];
+  return [Math.round(slot[0] + at[0]), Math.round(slot[1] + at[1])];
 }
 
 // In each of the site's pages: the frames it draws (only while it is shown:
@@ -414,7 +412,7 @@ async function guestLink(id) {
 const GUEST_FRAMES = `(() => { if (window.__frames) return true; const f = (window.__frames = []); const loop = () => requestAnimationFrame((t) => { f.push(performance.timeOrigin + t); if (f.length > 600) f.splice(0, 300); loop(); }); loop(); return true; })()`;
 const siteGuests = async () =>
   (await targets()).filter(
-    (t) => t.type === "webview" && t.url.startsWith(siteUrl),
+    (t) => t.type === "page" && t.url.startsWith(siteUrl),
   );
 async function inGuest(target, expression) {
   const session = await cdp(target.webSocketDebuggerUrl);
@@ -428,11 +426,19 @@ async function watchGuests() {
   for (const guest of await siteGuests())
     await inGuest(guest, GUEST_FRAMES).catch(() => undefined);
 }
-/** The shown browser page's address, from the document. */
-const shownUrl = () =>
-  page.evaluate(
-    `(() => { const w = [...document.querySelectorAll("#webviews > webview")].find((v) => getComputedStyle(v).visibility !== "hidden"); return w?.getURL?.() ?? null; })()`,
-  );
+/** The site's page shown now: the one its own document says is visible. */
+async function shownGuest() {
+  for (const guest of await siteGuests())
+    if (
+      (await inGuest(guest, "document.visibilityState").catch(
+        () => "hidden",
+      )) === "visible"
+    )
+      return guest;
+  return undefined;
+}
+/** The shown browser page's address. */
+const shownUrl = async () => (await shownGuest())?.url ?? null;
 /** The first frame the page at `url` drew after `down`, in ms after it. */
 async function guestFrame(url, down) {
   const guest = (await siteGuests()).find((t) => t.url === url);
@@ -575,6 +581,23 @@ for (const k of [
 rest.Nodes = after.Nodes;
 rest.JSHeapUsedMB = Math.round(after.JSHeapUsedSize / 1e6);
 console.log(`at rest, document thread: ${JSON.stringify(rest)}`);
+// Where the document's elements are: by region kind, the regions shown and
+// those kept hidden apart (what is kept for Workspaces off screen,
+// `docs/window-and-pages.md`, "Pages of Workspaces not shown recently").
+console.log(
+  `at rest, elements by region: ${JSON.stringify(
+    await page.evaluate(`(() => {
+      const out = { all: document.getElementsByTagName("*").length };
+      for (const region of document.querySelectorAll(".region")) {
+        const key = (region.dataset.region ?? "?") + (region.hasAttribute("data-hidden") ? " hidden" : "");
+        const n = region.getElementsByTagName("*").length + 1;
+        out[key] = (out[key] ?? 0) + n;
+        out[key + " count"] = (out[key + " count"] ?? 0) + 1;
+      }
+      return out;
+    })()`),
+  )}`,
+);
 
 const order = ["alpha", "beta", "gamma", "delta", "alpha"];
 for (let round = 0; round < Number(argv.rounds); round += 1) {
@@ -648,6 +671,20 @@ for (let round = 0; round < Number(argv.rounds); round += 1) {
     `/戻る|Back/u.test(el.getAttribute("aria-label")) && el.closest(".region[data-region='page']") !== null && !el.disabled`,
   );
   record("browser: Back", await measure(() => click(back)));
+  await sleep(500);
+}
+
+// With --extra: to a Workspace not shown recently, whose pages were
+// discarded and are made again (`main/shell/livePages.ts`), from alpha,
+// each extra once (the laps above keep alpha … delta live).
+for (let i = 0; i < Math.min(Number(argv.extra), 4); i += 1) {
+  click(await workspaceRow("alpha"));
+  await sleep(800);
+  const row = await workspaceRow(`extra${String(i)}`);
+  record(
+    "workspace alpha→extra (not shown recently)",
+    await reveal(() => click(row)),
+  );
   await sleep(500);
 }
 

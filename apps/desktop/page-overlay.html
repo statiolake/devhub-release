@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="ja">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- A browser page's overlay (src/pageOverlay/main.tsx): DevHub's own
+         page, drawn over a browser page in boxes. It loads its own script
+         and styles and nothing else. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self' data:; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>DevHub</title>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/pageOverlay/main.tsx"></script>
+  </body>
+</html>

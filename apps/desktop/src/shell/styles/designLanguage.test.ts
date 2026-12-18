@@ -850,40 +850,65 @@ describe("rounded shapes never touch (`docs/design-language.md`, Shape)", () => 
     );
   });
 
-  it("a float's widest is `--float-width`: the command line's menu, the details panel and the dialog", () => {
+  it("a float's widest is `--float-width`: every completion menu, the details panel and the dialog", () => {
     const width = Number(/--float-width:\s*(\d+)px;/u.exec(TOKENS)?.[1]);
     expect(width).toBeGreaterThan(0);
     expect(
       Number(/DETAILS_WIDTH = \{ min: \d+, max: (\d+) \}/u.exec(LOAD)?.[1]),
     ).toBe(width);
+    // One width for every menu (the Editor's and the command line's), fixed
+    // so it does not jump as rows change: no width of the command line's own.
     const menu =
-      /\.devhub-editor-page\.devhub-editor-cmdline \.monaco-editor \.suggest-widget \{([^}]*)\}/u.exec(
+      /\.devhub-editor-page \.monaco-editor \.suggest-widget \{([^}]*)\}/u.exec(
         EDITOR,
       )?.[1] ?? "";
-    expect(menu).toContain("min-width: var(--float-width);");
+    expect(menu).toContain("width: min(var(--float-width), 100%) !important;");
+    expect(menu).not.toMatch(/(?:min|max)-width:|width: auto/u);
+    const sheet = EDITOR.replace(/\/\*[\s\S]*?\*\//gu, "");
+    const widths = [
+      ...sheet.matchAll(/([^{}]*\.suggest-widget\s*)\{([^}]*)\}/gu),
+    ].filter(([, , body]) =>
+      /(?:^|[\s;])(?:min-|max-)?width:/u.test(body ?? ""),
+    );
+    expect(
+      widths.map(([, selector]) =>
+        (selector ?? "").replace(/\s+/gu, " ").trim(),
+      ),
+    ).toEqual([".devhub-editor-page .monaco-editor .suggest-widget"]);
     expect(read("shell/styles/macos.css")).toContain(
       "width: min(var(--float-width), calc(100vw - 2 * var(--gutter)));",
     );
   });
 
-  it("a picker's width is set aside by tokens, never the rows' or the preview's (#320)", () => {
-    expect(TOKENS).toMatch(/--picker-width:\s*640px;/u);
-    expect(TOKENS).toMatch(/--picker-width-preview:\s*960px;/u);
+  it("every picker is one width, set aside for a preview whether or not one comes (#320)", () => {
+    expect(TOKENS).toMatch(/--picker-width:\s*960px;/u);
+    // One width, not one without a preview and another with one: a preview
+    // that came later widened the sheet under the pointer.
+    expect(TOKENS).not.toMatch(/--picker-width-/u);
     const css = read("shell/styles/macos.css");
-    expect(css).toContain(
-      "width: min(var(--picker-width), calc(100vw - 2 * var(--gutter)));",
-    );
-    expect(css).toContain(
-      "width: min(var(--picker-width-preview), calc(100vw - 2 * var(--gutter)));",
-    );
-    // Nothing in the sheet is sized by what it holds.
+    expect(css).not.toMatch(/--picker-width-/u);
     const sheet = css.slice(
       css.indexOf(".picker {"),
       css.indexOf("/* A row that cannot be chosen"),
     );
+    const one =
+      "width: min(var(--picker-width), calc(100vw - 2 * var(--gutter)));";
+    const rule = (selector: string) => {
+      const at = sheet.indexOf(`${selector} {`);
+      expect(at).toBeGreaterThanOrEqual(0);
+      return sheet.slice(at, sheet.indexOf("}", at));
+    };
+    // The sheet on its own layer and the sheet with a preview beside its list
+    // (on that layer, or in a dialog's scrim) are the same width.
+    expect(rule(".picker-layer > .picker")).toContain(one);
+    expect(rule(".picker.has-preview")).toContain(one);
+    // Nothing in the sheet is sized by what it holds.
     expect(sheet).not.toMatch(
       /(?:max-|min-)?width:\s*(?:max|fit|min)-content/u,
     );
+    // The command line is a picker too: the same width.
+    const line = /\.devhub-editor-cmdline \{([^}]*)\}/u.exec(EDITOR)?.[1] ?? "";
+    expect(line).toContain(one);
   });
 
   it("the command line is the list alone: no preview widens it", () => {

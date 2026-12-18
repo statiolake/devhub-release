@@ -35,6 +35,7 @@ const SEAM: PixelSeam = {
   line: { x: 499, y: 0, width: 1, height: 600 },
   split: { x: 0, y: 0, width: 1000, height: 600 },
   shares: [0.5, 0.5],
+  room: 999,
 };
 
 function seamDrawn() {

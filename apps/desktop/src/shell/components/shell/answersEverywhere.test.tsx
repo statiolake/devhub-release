@@ -37,6 +37,7 @@ afterEach(cleanup);
 describe("the order of answers, everywhere DevHub asks", () => {
   it("is one order: in a row the default last and Cancel before it; in a column the default first and Cancel last", () => {
     expect(ANSWER_ROW).toEqual([
+      "contribution",
       "destructive",
       "alternative",
       "cancel",
@@ -47,6 +48,7 @@ describe("the order of answers, everywhere DevHub asks", () => {
       "alternative",
       "destructive",
       "cancel",
+      "contribution",
     ]);
   });
 

@@ -2,20 +2,21 @@
  * A Workspace's pages as panes: a browser tab's pane — its toolbar and what
  * the browser says (`BrowserPage.tsx`) — the group chat
  * (`GroupPage.tsx`) and an extension's page (`PageHostPages.tsx`). A tab's page
- * is a webview under the whole document, seen through the page slot its
- * pane leaves transparent (`.browser-page-slot`); so the chrome is the top
+ * is a view main lays over the document at the page slot its pane leaves
+ * (`.browser-page-slot`, `browserPlaces.ts`); so the chrome is the top
  * of the pane and the rest is only ever an empty state.
  *
  * Drawn from the tokens alone. While an Agent operates the page, the
  * toolbar takes the accent and the page takes none of the person's pointer
- * (`.browser-guard`); while it waits for the person, the waiting colour.
+ * (its overlay's guard, `pageOverlay/`); while it waits for the person, the
+ * waiting colour.
  * Nothing is drawn round the page itself.
  */
 
-/* A browser tab's pane. Its page is seen here: nothing is painted over its
-   webview, the pane's own ground included (`webviewLayer.ts`). What the
-   slot holds instead of a page — a page that shows nothing — is drawn on
-   the ground, over the webview. The pins' amber marks a comment as over the
+/* A browser tab's pane. Its page is seen here: its view is over the
+   slot (`browserPlaces.ts`), the pane's own ground under it. What the slot
+   holds instead of a page — a page that shows nothing — is drawn on the
+   ground, its view hidden. The pins' amber marks a comment as over the
    page, and is not the Agent's accent. */
 .browser-pane {
   --comment-pin: #d97706;
@@ -52,184 +53,6 @@
 .browser-pane:empty,
 .browser-page-slot > .side-empty {
   pointer-events: auto;
-}
-
-/* What is drawn over the browser's page (`BrowserOverlay.tsx`): plain DOM
-   over the webview the slot places, taking no input, so every press reaches
-   the page. The colours are the cursor's own, not the theme's: it reads on
-   any page. */
-.browser-overlay {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-  pointer-events: none;
-  font:
-    600 11px/1.3 system-ui,
-    -apple-system,
-    sans-serif;
-}
-
-.browser-overlay > * {
-  position: absolute;
-  pointer-events: none;
-}
-
-.browser-agent-cursor {
-  left: 0;
-  top: 0;
-  /* The drawing states its own size (`BrowserOverlay.tsx`). */
-  line-height: 0;
-  transition-property: transform;
-  transition-timing-function: var(--ease-standard);
-  will-change: transform;
-}
-
-.browser-agent-cursor svg {
-  filter: drop-shadow(0 1px 2px var(--over-page-shadow));
-}
-
-.browser-agent-cursor path {
-  fill: var(--over-page-agent-deep);
-  stroke: var(--over-page-ink);
-  stroke-width: 1.6;
-  stroke-linejoin: round;
-}
-
-.browser-agent-typing {
-  position: absolute;
-  left: 16px;
-  top: 16px;
-  padding: 1px var(--space-1);
-  border-radius: var(--radius-medium);
-  background: var(--over-page-agent);
-  color: var(--over-page-ink);
-  font-size: var(--text-caption);
-  animation: browser-agent-blink calc(2 * var(--motion-slower)) steps(2)
-    infinite;
-}
-
-@keyframes browser-agent-blink {
-  50% {
-    opacity: 0.55;
-  }
-}
-
-.browser-agent-ripple {
-  width: var(--space-6);
-  height: var(--space-6);
-  margin: calc(-1 * var(--space-3)) 0 0 calc(-1 * var(--space-3));
-  border: 2px solid var(--over-page-agent);
-  border-radius: var(--radius-pill);
-  animation: browser-agent-ripple var(--motion-slower) var(--ease-enter)
-    forwards;
-}
-
-@keyframes browser-agent-ripple {
-  from {
-    opacity: 0.9;
-    transform: scale(0.3);
-  }
-
-  to {
-    opacity: 0;
-    transform: scale(1.4);
-  }
-}
-
-.browser-agent-box {
-  border-radius: var(--radius-medium);
-  box-shadow:
-    0 0 0 2px color-mix(in srgb, var(--over-page-agent) 70%, transparent),
-    0 0 0 var(--space-1)
-      color-mix(in srgb, var(--over-page-agent) 18%, transparent);
-}
-
-.browser-agent-box-label {
-  position: absolute;
-  left: -2px;
-  bottom: calc(100% + 6px);
-  max-width: 320px;
-  overflow: hidden;
-  padding: 2px var(--space-2);
-  border-radius: var(--radius-medium);
-  background: var(--over-page-label);
-  color: var(--over-page-ink);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.browser-agent-box-label[data-below] {
-  top: calc(100% + 6px);
-  bottom: auto;
-}
-
-.browser-agent-look {
-  inset: 0;
-  box-shadow: inset 0 0 0 2px
-    color-mix(in srgb, var(--over-page-agent) 55%, transparent);
-  opacity: 0;
-  animation: browser-agent-look calc(2 * var(--motion-slower)) var(--ease-enter);
-}
-
-@keyframes browser-agent-look {
-  0% {
-    opacity: 0;
-  }
-
-  25% {
-    opacity: 1;
-  }
-
-  100% {
-    opacity: 0;
-  }
-}
-
-.browser-pin-outline {
-  border-radius: var(--radius-small);
-  box-shadow: 0 0 0 2px
-    color-mix(in srgb, var(--over-page-pin) 85%, transparent);
-}
-
-.browser-pin-mark {
-  display: flex;
-  min-width: var(--control-height-small);
-  height: var(--control-height-small);
-  box-sizing: border-box;
-  align-items: center;
-  justify-content: center;
-  margin: calc(-1 * var(--space-2)) 0 0 calc(-1 * var(--space-2));
-  padding: 0 var(--space-1);
-  border-radius: var(--radius-pill);
-  background: var(--over-page-pin);
-  box-shadow:
-    0 0 0 2px var(--over-page-ink),
-    0 1px 2px var(--over-page-shadow);
-  color: var(--over-page-ink);
-  font:
-    700 11px/1 system-ui,
-    -apple-system,
-    sans-serif;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .browser-agent-cursor {
-    transition: none;
-  }
-
-  .browser-agent-typing {
-    animation: none;
-  }
-
-  .browser-agent-ripple {
-    animation: none;
-    opacity: 0.6;
-  }
-
-  .browser-agent-look {
-    animation: none;
-    opacity: 0.7;
-  }
 }
 
 /* The pane's chrome: its toolbar, the browser's notes and the comments,
@@ -405,7 +228,7 @@
   box-shadow: inset 0 0 0 2px var(--focus-ring);
 }
 
-/* The buttons at the toolbar's end: a new tab, close. */
+/* The new tab button at the toolbar's end. */
 .browser-toolbar-end {
   display: inline-flex;
   flex: none;
@@ -455,40 +278,10 @@
   background: var(--surface);
 }
 
-/* A page an Agent operates (`OperatedGuard`): the slot takes every press,
-   scroll and drag, so the page hears none. Nothing is drawn over the page
-   until the person reaches for it; then, at its foot, who has it and the
-   take-over, as a float that arrives in place. */
-.browser-guard {
-  position: absolute;
-  z-index: var(--z-raised);
-  inset: 0;
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  padding: var(--space-3);
-  pointer-events: auto;
-}
-
-.browser-guard-note {
-  max-width: 100%;
-  border-bottom: 0;
-  border-radius: var(--radius-large);
-  box-shadow: var(--elevation-float);
-  opacity: 0;
-  transition: opacity var(--motion-fast) var(--ease-standard);
-}
-
-.browser-guard:hover .browser-guard-note,
-.browser-guard:focus-within .browser-guard-note {
-  opacity: 1;
-}
-
 /* A question (`Question`): a float over the top of the page, which stays
    where it is under it. */
 .browser-question {
   position: absolute;
-  z-index: var(--z-raised);
   top: var(--space-2);
   right: var(--space-2);
   left: var(--space-2);
@@ -496,6 +289,12 @@
   border-radius: var(--radius-large);
   box-shadow: var(--elevation-float);
   pointer-events: auto;
+}
+
+/* A float of the window's: its tier is in the float layer
+   (`window/floats.ts`), and nowhere else. */
+:where(#floats) .browser-question {
+  z-index: var(--z-popover);
 }
 
 /* The link a question is about (`Question`): all of it, the scheme and
@@ -506,6 +305,8 @@
   max-height: calc(4 * var(--leading));
   overflow-y: auto;
   font-family: var(--font-mono);
+  text-autospace: no-autospace;
+  text-spacing-trim: space-all;
   font-size: var(--text-small);
   font-weight: var(--weight-semibold);
   overflow-wrap: anywhere;
@@ -738,7 +539,7 @@
 
 /* ------------------------------------------------- a page that shows nothing */
 
-/* In the page's place (its webview is not shown): what happened,
+/* In the page's place (its view is not shown): what happened,
    and Reload. The empty state's layout, with the address and the error
    allowed to wrap rather than run out of the area. */
 .browser-problem {

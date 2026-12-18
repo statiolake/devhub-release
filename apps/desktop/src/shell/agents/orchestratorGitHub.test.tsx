@@ -42,6 +42,9 @@ vi.stubGlobal(
     disconnect() {}
   },
 );
+// The status bar's card is drawn in the float layer over the bar
+// (`window/floats.ts`), placed only where its bar is seen.
+Element.prototype.checkVisibility = () => true;
 
 afterEach(() => {
   cleanup();

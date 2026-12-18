@@ -25,7 +25,7 @@ import {
   type Signature,
 } from "./commandLine.js";
 import type { Schema } from "./schema.js";
-import { PAGE_KINDS, type PageKind } from "./layoutTree.js";
+import { PAGE_KINDS, type FixWord, type PageKind } from "./layoutTree.js";
 
 export const PANE_COMMAND = "pane";
 export const TERM_COMMAND = "term";
@@ -81,6 +81,13 @@ export type Relative = (typeof RELATIVES)[number];
 /** `pane broadcast`'s word: on, off, or the other of what it is. */
 export const BROADCAST_WORDS = ["on", "off", "toggle"] as const;
 export type BroadcastWord = (typeof BROADCAST_WORDS)[number];
+
+/** `pane fix`'s word: fix the pane's size, free it, or the other of what it is. */
+export const FIX_WORDS = [
+  "on",
+  "off",
+  "toggle",
+] as const satisfies readonly FixWord[];
 
 export const CLOSE_SCOPES = ["pane", "tab", "kind"] as const;
 export type CloseScope = (typeof CLOSE_SCOPES)[number];
@@ -280,6 +287,12 @@ export type PaneRequest =
       readonly height?: SizeSpec;
     }
   | { readonly kind: "equalize" }
+  | {
+      /** A pane keeps its size whatever becomes of the others, or stops (`PaneFixed`). */
+      readonly kind: "fix";
+      readonly pane: PaneSelector;
+      readonly to: FixWord;
+    }
   | { readonly kind: "zoom"; readonly pane: PaneSelector }
   | { readonly kind: "detach"; readonly pane: PaneSelector }
   | {
@@ -658,8 +671,18 @@ export const PANE_DECLARATION: CommandDeclaration = {
       flags: [flag("width", "幅", STRING), flag("height", "高さ", STRING)],
     },
     {
-      title: "画面のタブのペーンを等しくする",
+      title:
+        "画面のタブのペーンを等しくする (サイズを固定したペーンはそのまま)",
       positionals: [literal("equalize")],
+    },
+    {
+      title:
+        "ペーンのサイズを固定する: ほかのペーンを作る・閉じる・リサイズしても、このペーン自身を変えるまで幅 (上下に並ぶなら高さ) を保つ (on、off、toggle)",
+      positionals: [
+        literal("fix"),
+        { name: "to", schema: enumOf(FIX_WORDS) },
+        selector("pane", true),
+      ],
     },
     {
       title:
@@ -1101,6 +1124,10 @@ export function paneRequest(invocation: Invocation): Read {
       }
       case "equalize":
         return { kind: "equalize" };
+      case "fix":
+        return a.pane === undefined
+          ? { kind: "fix", pane: { kind: "focused" }, to: a.to as FixWord }
+          : withPane((pane) => ({ kind: "fix", pane, to: a.to as FixWord }));
       case "broadcast":
         return {
           kind: "broadcast",
@@ -1379,6 +1406,7 @@ export const PANE_DEFAULT_KEYS: readonly {
     pane("w", "focus", "--choose"),
     pane("m", "move", "focused", "--choose"),
     pane("=", "equalize"),
+    pane("F", "fix", "toggle"),
     pane("<Left>", "resize", "focused", "--width", "-5"),
     pane("<Right>", "resize", "focused", "--width", "+5"),
     pane("<Up>", "resize", "focused", "--height", "+5"),

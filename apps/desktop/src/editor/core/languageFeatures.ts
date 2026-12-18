@@ -266,12 +266,6 @@ export interface CompletionItem {
    * apart from the panel's `detail`; `""`: none.
    */
   readonly labelDescription?: string;
-  /**
-   * Right after the label, secondary, in the code role (LSP's
-   * `labelDetails.detail`): on the command line, the name typed for a
-   * command whose label is its title.
-   */
-  readonly labelDetail?: string;
   /** Markdown. */
   readonly documentation?: string;
   /** What accepting it types: plain text (a snippet a server sent anyway is its text). */

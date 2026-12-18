@@ -24,10 +24,13 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useReducer,
   useRef,
   useState,
   type CSSProperties,
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactElement,
   type ReactNode,
   type RefObject,
 } from "react";
@@ -62,7 +65,13 @@ import {
 import { useAgentsPart } from "./AgentsContext";
 import { shellBridge } from "../window/bridge";
 import { focusIsOurs, useNavStack } from "./navStack";
-import { linkMenuHandlers, urlMenu } from "../conversation/linkMenu";
+import {
+  isMenuKey,
+  linkMenuHandlers,
+  openLinkMenu,
+  urlMenu,
+} from "../conversation/linkMenu";
+import { commandById, type CommandId } from "../../model/commands";
 import { RichText, type ThreadPlaces } from "./orchestratorRichText";
 import { splitAttachments } from "../../model/escalationAttachments";
 import { whatStands } from "../../model/forMaster";
@@ -127,7 +136,12 @@ import {
   type PlanGraph,
 } from "./planGraph";
 import { useGraphPriorityDrag } from "./graphPriorityDrag";
-import { memory, releaseOrchestratorMemory } from "./orchestratorMemory";
+import {
+  answerSubject,
+  memory,
+  releaseOrchestratorMemory,
+  type AnswerSubject,
+} from "./orchestratorMemory";
 import { displayKeys } from "../../model/keyNotation";
 
 export { span };
@@ -172,14 +186,22 @@ export function OrchestratorBoard({
 }) {
   const board = useAgentsPart("board");
   const reportFailure = useAgentsPart("reportFailure");
-  // What a finished task or a closed escalation left in the pane's memory
-  // goes as the board stops showing it; main is told the unsent answers
-  // that are left.
+  // What a finished task left in the pane's memory goes as the board stops
+  // showing it; main is told the unsent answers that are left, and the
+  // person is told of every answer that went with its task, its words
+  // with it (statiolake/project-items#110).
   useEffect(() => {
-    if (releaseOrchestratorMemory(board))
-      void shellBridge()
-        .setEscalationDrafts([...memory.drafts.keys()])
-        .catch(reportFailure);
+    const dropped = releaseOrchestratorMemory(board);
+    if (dropped.length === 0) return;
+    void shellBridge()
+      .setEscalationDrafts([...memory.drafts.keys()])
+      .catch(reportFailure);
+    for (const one of dropped)
+      reportFailure(
+        new Error(
+          `%${String(one.question.taskId)} が終わったため、!${String(one.question.id)} への書きかけの回答は送られていません${one.text === "" ? "。" : `: ${one.text}`}`,
+        ),
+      );
   }, [board, reportFailure]);
   const section = useRef<HTMLElement>(null);
   // A task's ended agent's conversation, over the board while it is read.
@@ -464,42 +486,35 @@ function takeTaskKey(
 }
 
 /**
- * The extensions' task entries (`command.task`) offered on this task, under
- * its facts; none drawn when none is offered.
+ * The extensions' task entries (`command.task`) offered on this task, as
+ * buttons for the row of its quick replies (`PopoverFoot`): beside the
+ * recommended answer, not a row of their own.
  */
-function TaskEntries({
-  task,
-  offers,
-}: {
-  readonly task: TaskWire;
-  readonly offers: readonly TaskCommandOffer[];
-}) {
-  const reportFailure = useAgentsPart("reportFailure");
-  if (offers.length === 0) return null;
-  return (
-    <div className="orchestrator-popover-entries">
-      {offers.map((offer) => (
-        <button
-          key={`${offer.repository} ${offer.entry.id}`}
-          type="button"
-          className="mac-button"
-          data-size="small"
-          data-task-entry={`${offer.repository}:${offer.entry.id}`}
-          {...(offer.entry.key === undefined
-            ? {}
-            : {
-                "aria-keyshortcuts": offer.entry.key,
-                title: `${offer.entry.title} (${displayKeys(offer.entry.key)})`,
-              })}
-          onClick={() => {
-            runTaskOffer(task, offer, reportFailure);
-          }}
-        >
-          {offer.entry.title}
-        </button>
-      ))}
-    </div>
-  );
+function taskEntryButtons(
+  task: TaskWire,
+  offers: readonly TaskCommandOffer[],
+  reportFailure: (error: unknown) => void,
+): readonly ReactElement[] {
+  return offers.map((offer) => (
+    <button
+      key={`${offer.repository} ${offer.entry.id}`}
+      type="button"
+      className="mac-button orchestrator-option"
+      data-size="small"
+      data-task-entry={`${offer.repository}:${offer.entry.id}`}
+      {...(offer.entry.key === undefined
+        ? {}
+        : {
+            "aria-keyshortcuts": offer.entry.key,
+            title: `${offer.entry.title} (${displayKeys(offer.entry.key)})`,
+          })}
+      onClick={() => {
+        runTaskOffer(task, offer, reportFailure);
+      }}
+    >
+      {offer.entry.title}
+    </button>
+  ));
 }
 
 const LinkWorkspaces = createContext<AppSnapshot["workspaces"] | undefined>(
@@ -1237,16 +1252,24 @@ const PlanGraphView = memo(function PlanGraphView({
               nodeTask?.agents.find(
                 (one) => one.agentId === nodeTask.primaryAgentId,
               ) ?? nodeTask?.agents.at(-1);
+            // The card's state turns: what an Agent at work would say.
+            const turning =
+              node.state === "processing" &&
+              node.queued !== true &&
+              !troubleStopped(nodeTask);
             const body = (
               <>
                 <span className="orchestrator-node-head">
                   <span className="orchestrator-node-id">{node.label}</span>
                   {/* Its agents' work states, as the sidebar draws them: seen
-                  here without opening it (the popover's pills jump). */}
+                  here without opening it (the popover's pills jump). At work
+                  is the task's 処理中, drawn once by its state. */}
                   {(nodeTask?.agents ?? [])
                     .filter(
                       (one) =>
-                        one !== main && one.live && one.status !== undefined,
+                        one !== main &&
+                        one.live &&
+                        nodeAgentStatus(one.status, turning) !== undefined,
                     )
                     .map((one) => (
                       <span
@@ -1297,7 +1320,7 @@ const PlanGraphView = memo(function PlanGraphView({
                       <PlaceChip
                         kind="agent"
                         size="small"
-                        status={main.status as AgentStatus | undefined}
+                        status={nodeAgentStatus(main.status, turning)}
                         // Too small for more than the name: what it
                         // runs on is said here.
                         title={`${
@@ -1356,6 +1379,10 @@ const PlanGraphView = memo(function PlanGraphView({
             const label = `${node.label} ${node.title}: ${[nodeStateWords(node), ...flags.map((one) => one.word), ...(node.check === undefined ? [] : [checkWords(node.check, now)])].join("、")}`;
             const task =
               node.taskId === undefined ? undefined : tasks.get(node.taskId);
+            const menu =
+              task === undefined
+                ? undefined
+                : taskMenuHandlers(task, reportFailure);
             // Every node opens its popover: the node again closes it.
             const toggle = () => {
               if (pop === node.ref) onClosePop();
@@ -1415,6 +1442,8 @@ const PlanGraphView = memo(function PlanGraphView({
                   aria-haspopup="dialog"
                   aria-expanded={pop === node.ref}
                   {...priority.forNode(task.id, toggle)}
+                  onContextMenu={menu?.onContextMenu}
+                  onKeyDownCapture={menu?.onKeyDown}
                 >
                   {body}
                   {priority.canMove(task.id) ? (
@@ -1478,28 +1507,13 @@ const PlanGraphView = memo(function PlanGraphView({
                   nodes={nodesByRef}
                   onMove={follow}
                 />
-              ) : popTask === undefined ? null : openQuestions(popTask).length >
-                  0 || popTask.troubles !== undefined ? (
-                // An open question is answered here whatever the node says:
-                // a member's run started by an instruction leaves a question
-                // the person is typing to (the node says 処理中 meanwhile).
-                // A trouble is drawn the same way (project-items#191).
-                <QuestionDetails
+              ) : popTask === undefined ? null : (
+                <TaskPopoverBody
                   task={popTask}
                   now={now}
-                  places={taskPlaces(
-                    popTask,
-                    workspaces,
-                    taskBase(popTask, workspaces, board.start.root),
-                  )}
+                  workspaces={workspaces}
+                  root={board.start.root}
                   onAnswered={onClosePopAnswered}
-                  onFocusAgent={onFocusAgent}
-                  onFocusWorkspace={onFocusWorkspace}
-                  onOpenTask={onOpenTask}
-                />
-              ) : (
-                <TaskDetails
-                  task={popTask}
                   onFocusAgent={onFocusAgent}
                   onFocusWorkspace={onFocusWorkspace}
                   onOpenTask={onOpenTask}
@@ -1512,6 +1526,21 @@ const PlanGraphView = memo(function PlanGraphView({
     </div>
   );
 });
+
+/**
+ * An Agent's status as a node's card draws it. At work while the card's
+ * state turns (処理中, `taskStateOf`: a member's run) it is that same fact,
+ * so the Agent stands by its glyph and the card has one spinner; every
+ * other status is its own mark.
+ */
+function nodeAgentStatus(
+  status: string | undefined,
+  turning: boolean,
+): AgentStatus | undefined {
+  return status === undefined || (turning && status === "working")
+    ? undefined
+    : (status as AgentStatus);
+}
 
 /** Each popover's scroll, by history entry and node (`GraphPopover`). */
 const popoverScroll = new Map<string, number>();
@@ -1972,9 +2001,17 @@ function GraphPopover({
 /**
  * Words with every URL in them a link chip (`findUrls`, the conversation's
  * own detector): a gate's note, a met gate's record — 「Waiting forの対象とか
- * url にできるのはして」.
+ * url にできるのはして」 — and a task's title where it is words, not inside
+ * a button (its node, a popover's row: the press is the button's).
  */
-function LinkedWords({ text }: { readonly text: string }) {
+function LinkedWords({
+  text,
+  target,
+}: {
+  readonly text: string;
+  /** Where they open: the task's Workspace (`taskLinkTarget`). */
+  readonly target?: LinkTarget | undefined;
+}) {
   const spans = findUrls(text);
   if (spans.length === 0) return <>{text}</>;
   const parts: ReactNode[] = [];
@@ -1986,6 +2023,7 @@ function LinkedWords({ text }: { readonly text: string }) {
         key={`${String(span.start)}`}
         link={span.href}
         label={span.text}
+        target={target}
       />,
     );
     at = span.end;
@@ -2149,6 +2187,77 @@ function conditionHeading(one: GateWire["conditions"][number]): string {
  * deliveries and its start go as in full whatever the mode, past every
  * cap, and count toward them. Both turn it on and off the same way.
  */
+/**
+ * A task's right-click (its node, its head in the details and on its
+ * page), and Shift+F10 or the menu key on its node: 「タスクを削除…」 and,
+ * when it has a worktree (main reads which, `orchestratorTaskWorktrees`),
+ * 「タスクとワークツリーを削除…」. Each item is the command of that name
+ * (`delete_task`, `delete_task_and_worktree`): main asks first, on the
+ * desktop, then deletes (`main/shell/taskDeletion.ts`). None on a done task.
+ */
+function taskMenuHandlers(
+  task: TaskWire,
+  reportFailure: (error: unknown) => void,
+): {
+  readonly onContextMenu?: (event: ReactMouseEvent<HTMLElement>) => void;
+  readonly onKeyDown?: (event: ReactKeyboardEvent<HTMLElement>) => void;
+} {
+  if (task.done !== undefined) return {};
+  const open = (at: { readonly x: number; readonly y: number }) => {
+    const bridge = shellBridge();
+    const item = (id: CommandId, worktree: boolean) => ({
+      id,
+      label: commandById(id)?.label ?? id,
+      run: () => bridge.deleteOrchestratorTask(task.id, worktree),
+    });
+    void bridge
+      .orchestratorTaskWorktrees(task.id)
+      .then((worktrees) => {
+        openLinkMenu(
+          [
+            item("delete_task", false),
+            ...(worktrees.length === 0
+              ? []
+              : [item("delete_task_and_worktree", true)]),
+          ],
+          at,
+          (request) => bridge.showContextMenu(request),
+          reportFailure,
+        );
+      })
+      .catch(reportFailure);
+  };
+  return {
+    onContextMenu: (event) => {
+      // Text selected in it is copied the ordinary way.
+      const selection = window.getSelection();
+      if (
+        selection !== null &&
+        !selection.isCollapsed &&
+        selection.anchorNode !== null &&
+        event.currentTarget.contains(selection.anchorNode)
+      )
+        return;
+      event.preventDefault();
+      event.stopPropagation();
+      const keyboard = event.clientX === 0 && event.clientY === 0;
+      const box = event.currentTarget.getBoundingClientRect();
+      open(
+        keyboard
+          ? { x: box.left, y: box.bottom }
+          : { x: event.clientX, y: event.clientY },
+      );
+    },
+    onKeyDown: (event) => {
+      if (!isMenuKey(event)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const box = event.currentTarget.getBoundingClientRect();
+      open({ x: box.left, y: box.bottom });
+    },
+  };
+}
+
 function PinToggle({
   task,
   className,
@@ -2207,12 +2316,17 @@ function TaskHead({
   readonly onOpenTask?: (task: TaskWire) => void;
 }) {
   const Title = level;
+  const reportFailure = useAgentsPart("reportFailure");
+  const links = useTaskLinks(task);
   return (
-    <header className="orchestrator-task-head">
+    <header
+      className="orchestrator-task-head"
+      onContextMenu={taskMenuHandlers(task, reportFailure).onContextMenu}
+    >
       <span className="orchestrator-node-id">%{task.id}</span>
       <div className="orchestrator-task-heading">
         <Title className="orchestrator-task-title conversation-selectable">
-          {task.title}
+          <LinkedWords text={task.title} target={links()} />
         </Title>
         {workflowStep(task) === undefined ? null : (
           <p className="orchestrator-task-step">工程: {workflowStep(task)}</p>
@@ -2375,9 +2489,13 @@ function TaskDetails({
         onFocusWorkspace={onFocusWorkspace}
         shortcut
       />
-      <TaskEntries task={task} offers={offers} />
       {/* The instruction, always at the popover's foot. */}
-      <PopoverFoot task={task} question={undefined} onAnswered={noAnswer} />
+      <PopoverFoot
+        task={task}
+        question={undefined}
+        entries={taskEntryButtons(task, offers, reportFailure)}
+        onAnswered={noAnswer}
+      />
     </div>
   );
 }
@@ -2567,8 +2685,80 @@ function AgentPill({
  * section, its pictures and links); the choices and the composer, with
  * 開く for the full view; then the task's facts, secondary, each once.
  */
+/**
+ * What a task's composer answers (`answerSubject`), drawn again when the
+ * person sends, discards or puts aside an answer (`settled`): the only
+ * moves of it that are not an update of the board.
+ */
+function useAnswerSubject(task: TaskWire): {
+  readonly subject: AnswerSubject | undefined;
+  readonly settled: () => void;
+} {
+  const [, redraw] = useReducer((count: number) => count + 1, 0);
+  return {
+    subject: answerSubject(task, openQuestions(task)[0]),
+    settled: redraw,
+  };
+}
+
+/**
+ * A task's popover: what is raised to the person on it — the question
+ * answered (`answerSubject`: an open one, or one the person is writing
+ * to, whatever the node says since), else its trouble (project-items#191)
+ * — or, when nothing is, the task itself.
+ */
+function TaskPopoverBody({
+  task,
+  now,
+  workspaces,
+  root,
+  onAnswered,
+  onFocusAgent,
+  onFocusWorkspace,
+  onOpenTask,
+}: {
+  readonly task: TaskWire;
+  readonly now: number;
+  /** For what is raised's body: where its relative paths and pictures are. */
+  readonly workspaces: AppSnapshot["workspaces"];
+  readonly root: string | undefined;
+  readonly onOpenTask: (task: TaskWire) => void;
+  readonly onAnswered: () => void;
+  readonly onFocusAgent: (agentId: string) => void;
+  readonly onFocusWorkspace: (workspaceId: string) => void;
+}) {
+  const { subject, settled } = useAnswerSubject(task);
+  const trouble = subject === undefined ? task.troubles?.[0] : undefined;
+  if (subject === undefined && trouble === undefined)
+    return (
+      <TaskDetails
+        task={task}
+        onFocusAgent={onFocusAgent}
+        onFocusWorkspace={onFocusWorkspace}
+        onOpenTask={onOpenTask}
+      />
+    );
+  return (
+    <QuestionDetails
+      task={task}
+      subject={subject}
+      trouble={trouble}
+      onSettled={settled}
+      now={now}
+      places={taskPlaces(task, workspaces, taskBase(task, workspaces, root))}
+      onAnswered={onAnswered}
+      onFocusAgent={onFocusAgent}
+      onFocusWorkspace={onFocusWorkspace}
+      onOpenTask={onOpenTask}
+    />
+  );
+}
+
 function QuestionDetails({
   task,
+  subject,
+  trouble,
+  onSettled,
   now,
   places,
   onAnswered,
@@ -2577,6 +2767,12 @@ function QuestionDetails({
   onOpenTask,
 }: {
   readonly task: TaskWire;
+  /** The question answered (`useAnswerSubject`), when one is. */
+  readonly subject: AnswerSubject | undefined;
+  /** Else the trouble that stands. */
+  readonly trouble: NonNullable<TaskWire["troubles"]>[number] | undefined;
+  /** The person sent, discarded or put aside the answer. */
+  readonly onSettled: () => void;
   readonly now: number;
   readonly places: ThreadPlaces;
   readonly onOpenTask: (task: TaskWire) => void;
@@ -2587,11 +2783,10 @@ function QuestionDetails({
   readonly onFocusWorkspace: (workspaceId: string) => void;
 }) {
   const links = useTaskLinks(task);
-  // What stands on it for the master (`whatStands`): its first open trouble
-  // report, else its first open escalation — never both. Either is drawn
-  // the same way, in this one popover (statiolake/project-items#191).
-  const trouble = task.troubles?.[0];
-  const question = trouble === undefined ? openQuestions(task)[0] : undefined;
+  // The question answered, else the trouble that stands — never both.
+  // Either is drawn the same way, in this one popover
+  // (statiolake/project-items#191).
+  const question = subject?.question;
   const workspaces = useTaskWorkspaces(task, question?.agentId);
   const offers = useTaskOffers(task);
   const reportFailure = useAgentsPart("reportFailure");
@@ -2624,9 +2819,7 @@ function QuestionDetails({
             linkTarget={links(undefined)}
           />
         }
-      >
-        <TaskEntries task={task} offers={offers} />
-      </ReportCard>
+      />
     ) : (
       <ReportCard
         kind="escalation"
@@ -2660,9 +2853,7 @@ function QuestionDetails({
             </div>
           )
         }
-      >
-        <TaskEntries task={task} offers={offers} />
-      </ReportCard>
+      />
     );
   return (
     <div
@@ -2695,8 +2886,11 @@ function QuestionDetails({
         }
         task={task}
         question={question}
+        entries={taskEntryButtons(task, offers, reportFailure)}
+        {...(subject?.gone === undefined ? {} : { gone: subject.gone })}
         {...(trouble === undefined ? {} : { actions: troubleActions(trouble) })}
         onAnswered={onAnswered}
+        onSettled={onSettled}
       />
     </div>
   );
@@ -2795,7 +2989,10 @@ const TaskView = memo(function TaskView({
   const root = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const jumps = taskWorkspaces(task, workspaces);
-  const questions = openQuestions(task);
+  // The question answered (`answerSubject`): an open one, or the one the
+  // person is writing to, whatever the board says of it since.
+  const { subject, settled } = useAnswerSubject(task);
+  const questions = subject === undefined ? [] : [subject.question];
   // An open question names the one agent it is from and the answer is for:
   // that pill alone, so whom to talk to is not a guess among several.
   const contact = questions.find((one) => one.agentId !== undefined)?.agentId;
@@ -3041,7 +3238,13 @@ const TaskView = memo(function TaskView({
               />
             }
           >
-            <TaskComposer key={one.id} question={one} onAnswered={onAnswered} />
+            <TaskComposer
+              key={one.id}
+              question={one}
+              {...(subject?.gone === undefined ? {} : { gone: subject.gone })}
+              onAnswered={onAnswered}
+              onSettled={settled}
+            />
           </ReportCard>
         ))}
         {task.done === undefined ? null : (

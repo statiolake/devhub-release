@@ -71,7 +71,7 @@ export function QuickPick({ request, onDismiss }: QuickPickProps) {
                   : [relativeTime(row.session.updatedAt, now)]),
               ].join(" · "),
             }),
-        ...(row.session === undefined
+        ...(row.session === undefined || request.sessionPreview !== true
           ? {}
           : {
               preview: {
@@ -84,7 +84,7 @@ export function QuickPick({ request, onDismiss }: QuickPickProps) {
           ? {}
           : { unavailable: row.unavailable }),
       })),
-    [request.rows, now],
+    [request.rows, request.sessionPreview, now],
   );
   const input = request.input;
   // A program that asks nothing in words is only who it is.
@@ -115,6 +115,9 @@ export function QuickPick({ request, onDismiss }: QuickPickProps) {
     );
   return (
     <Picker
+      // The asker's declaration (`sessionPreview`), never the rows': a
+      // question whose session rows come later has its column from the start.
+      preview={request.sessionPreview === true ? "rows" : "none"}
       title={heading}
       question={sentence === "" ? undefined : sentence}
       items={items}

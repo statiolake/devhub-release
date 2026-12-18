@@ -94,6 +94,7 @@
  * | (command line only)         | `toggle_broadcast`        |
  * | (command line only)         | `orchestrator_full` / `orchestrator_saving` / `orchestrator_off` / `orchestrator_mode` |
  * | (command line only)         | `orchestrator_restart` / `orchestrator_clean_restart` |
+ * | (command line only)         | `delete_task` / `delete_task_and_worktree` |
  * | `Cmd+Q ?`                   | `show_chord_help`         |
  * | `Cmd+Q :`                   | `open_command_line`       |
  * | `Cmd+Q ,` / `.`             | `navigate_back` / `navigate_forward` |
@@ -459,6 +460,8 @@ export type CommandId =
   | "orchestrator_restart"
   | "orchestrator_clean_restart"
   | "orchestrator_recheck"
+  | "delete_task"
+  | "delete_task_and_worktree"
   | "show_chord_help"
   | "open_command_line"
   | "navigate_back"
@@ -1403,6 +1406,25 @@ export const COMMANDS: readonly CommandDefinition[] = [
     defaultKeys: [],
   },
   {
+    // The task open over the board (its popover or its page): the same
+    // acts as its node's right-click menu (`main/shell/taskDeletion.ts`),
+    // asked first. Command line only: see `LINE_ONLY_COMMANDS`.
+    id: "delete_task",
+    label: "タスクを削除…",
+    english: "Delete Task…",
+    needs: "nothing",
+    category: "Orchestrator",
+    defaultKeys: [],
+  },
+  {
+    id: "delete_task_and_worktree",
+    label: "タスクとワークツリーを削除…",
+    english: "Delete Task and Worktree…",
+    needs: "nothing",
+    category: "Orchestrator",
+    defaultKeys: [],
+  },
+  {
     id: "show_chord_help",
     label: "キーボードショートカット",
     english: "Keyboard Shortcuts",
@@ -1552,6 +1574,8 @@ export const LINE_ONLY_COMMANDS: ReadonlySet<CommandId> = new Set([
   "quit",
   "orchestrator_recheck",
   "orchestrator_memory",
+  "delete_task",
+  "delete_task_and_worktree",
 ]);
 
 const BY_ID = new Map<string, CommandDefinition>(

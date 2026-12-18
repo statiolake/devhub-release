@@ -11,6 +11,7 @@ import {
   tooltipRect,
   trafficLightPosition,
   windowRegions,
+  regionKey,
   workbenchRect,
   type LayoutInput,
   type TooltipPlacement,
@@ -531,6 +532,92 @@ describe("the title bar and the traffic lights", () => {
     expect(sidebarRect(WINDOW, state()).y).toBe(bar);
     expect(sidebarRect(WINDOW, state({ titleBar: "hidden" })).y).toBe(bar);
     expect(surfaceRect(WINDOW, state({ titleBar: "hidden" })).y).toBe(0);
+  });
+});
+
+describe("a Workspace whose pages are discarded", () => {
+  // A terminal, an extension's page right of it, and a browser below.
+  const layout = split(
+    split(
+      single({ id: "t1", of: "terminal" }),
+      "t1",
+      "right",
+      { id: "p1", of: "page", page: "owner/review" },
+      { focus: false },
+    ),
+    "t1",
+    "down",
+    { id: "b1", of: "browser", page: "1" },
+    { focus: false },
+  );
+  const of = (
+    children: ReturnType<typeof windowRegions>,
+    workspaceId: string,
+  ) =>
+    children
+      .filter(
+        (one) =>
+          (one.identity.kind === "page" &&
+            one.identity.workspaceId === workspaceId) ||
+          (one.identity.kind === "tree" &&
+            one.identity.editorKey === `/${workspaceId}`),
+      )
+      .map((one) =>
+        one.identity.kind === "page" ? one.identity.of : one.identity.kind,
+      );
+  const trees = (discarded: boolean): TreeEntry[] => [
+    { editorKey: "/a", workspaceId: "a", layout },
+    {
+      editorKey: "/b",
+      workspaceId: "b",
+      layout,
+      ...(discarded ? { discarded: true as const } : {}),
+    },
+  ];
+
+  it("lays none of its tree's regions but its extensions' pages, hidden", () => {
+    const children = windowRegions(input({ trees: trees(true) }));
+    expect(of(children, "a").sort()).toEqual(
+      ["browser", "page", "terminal", "tree"].sort(),
+    );
+    expect(of(children, "b")).toEqual(["page"]);
+    const kept = children.find(
+      (one) => one.identity.kind === "page" && one.identity.workspaceId === "b",
+    );
+    expect(kept?.visible).toBe(false);
+  });
+
+  it("lays it whole again the moment it is on screen, before main says it lives", () => {
+    const children = windowRegions(
+      input({
+        trees: trees(true),
+        state: state({ surface: { kind: "editor", editorKey: "/b" } }),
+      }),
+    );
+    expect(of(children, "b").sort()).toEqual(
+      ["browser", "page", "terminal", "tree"].sort(),
+    );
+    expect(
+      children.find(
+        (one) =>
+          one.identity.kind === "tree" && one.identity.editorKey === "/b",
+      )?.visible,
+    ).toBe(true);
+  });
+
+  it("keeps the extension's page the same region through a discard: its frames are not made again", () => {
+    const key = (children: ReturnType<typeof windowRegions>) =>
+      children
+        .filter(
+          (one) =>
+            one.identity.kind === "page" &&
+            one.identity.workspaceId === "b" &&
+            one.identity.of === "page",
+        )
+        .map((one) => regionKey(one.identity));
+    expect(key(windowRegions(input({ trees: trees(true) })))).toEqual(
+      key(windowRegions(input({ trees: trees(false) }))),
+    );
   });
 });
 

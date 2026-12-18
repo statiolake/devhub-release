@@ -859,6 +859,8 @@ export interface LspServerInfo {
 	readonly enabledBy?: string;
 	/** What a click on its word in the status bar runs (`LspServerConfigWire.statusCommand`). */
 	readonly statusCommand?: string;
+	/** The page a click on its word opens over the status bar (`LspServerConfigWire.statusPage`). */
+	readonly statusPage?: string;
 	/**
 	 * The notifications its part deliberately does not hear, each with why
 	 * (`languages.ignoreNotifications`): no anomaly, listed by `:lsp info`.
@@ -1126,6 +1128,12 @@ export interface LspServerConfigWire {
 	 * from the manifest's `statusCommand`).
 	 */
 	readonly statusCommand?: string;
+	/**
+	 * A part's server: the extension (`owner/repo`) whose page a click on
+	 * its word opens in a card over the status bar, from the manifest's
+	 * `statusPage`. Never with `statusCommand`.
+	 */
+	readonly statusPage?: string;
 	/**
 	 * The words of `command` that named `${root}` (a part's), by index:
 	 * each is judged as a program would be, at the start too.

@@ -116,17 +116,9 @@ function suggestion(
 ): monaco.languages.CompletionItem {
   return {
     label:
-      item.labelDescription === undefined && item.labelDetail === undefined
+      item.labelDescription === undefined
         ? item.label
-        : {
-            label: item.label,
-            ...(item.labelDetail === undefined
-              ? {}
-              : { detail: item.labelDetail }),
-            ...(item.labelDescription === undefined
-              ? {}
-              : { description: item.labelDescription }),
-          },
+        : { label: item.label, description: item.labelDescription },
     kind:
       KINDS.get(item.kind ?? "text") ??
       monaco.languages.CompletionItemKind.Text,

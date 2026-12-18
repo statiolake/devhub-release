@@ -50,6 +50,15 @@ character (`<S-Tab>`). `D` is Command, `M` Option (or Alt), `C` Control.
 | `shell` `sidebar` `agents` `conversations` `terminal` `pageHost` `editor` `modal` | that region of the window (`main/shell/keySurface.ts`)        |
 | `normal` `visual` `operator` `insert` `replace`                                   | the Editor, in that mode (`operator`: after `d`, `c`, `y`, …) |
 | `completion`                                                                      | the Editor in insert mode while its completion menu shows     |
+| `files`                                                                           | the Editor's file tree, with the keys                         |
+
+`files` holds the file tree's file operations (`files:copy`,
+`files:trash`, … : `docs/editor.md` "Files: what the tree does with
+them") and only them; a `files:` command is bound nowhere else. The tree
+looks a key up there before its own list keys (`j` `k` `l` `<CR>` …,
+nvim-tree's, which are the list's, as a picker's arrows are); main's layer
+has taken `global`'s and the `editor` region's first, so a key bound there
+is said as a conflict.
 
 `completion` is looked up before `insert` while the menu shows, so a key
 bound there is the menu's and keeps its `insert` binding without the menu
@@ -68,6 +77,8 @@ A command is a name, and its shape says whose it is:
 - **An extension's**: `ext:<owner/repo>:<id>`, run by the extension
   broker, with `args`.
 - **Your own**: `user:<id>`, a command of your `commands.ts` (below).
+- **The file tree's**: `files:<id>` (`model/fileTreeCommands.ts`), bound
+  in `files` only.
 - **The Editor's**: `<kind>:<id>` (`motion:wordForward`, `operator:delete`,
   `action:…`, `textObject:…`, `insert:…`, `alias:…`), its registry's
   entries, bound in its modes only.
@@ -155,6 +166,7 @@ The defaults are rows of the one table (`PANE_DEFAULT_KEYS` in
 | `D`                                | put the newest alert away                                                                                                                                                                                   | `dismiss_alert`                                                                      |
 | `[`                                | read back through the focused terminal and copy from it (below)                                                                                                                                             | `terminal_scroll_mode`                                                               |
 | `=`                                | make the tab's panes equal                                                                                                                                                                                  | `pane equalize`                                                                      |
+| `F`                                | fix the pane's size, or free it: fixed, it keeps its width (its height, stacked) when other panes come, go or are resized, until it is resized itself (the file tree comes fixed)                           | `pane fix toggle`                                                                    |
 | `<Left>` `<Right>` `<Up>` `<Down>` | narrower, wider / taller, shorter, by five cells                                                                                                                                                            | `pane resize focused --width`, `--height`                                            |
 | `<D-x>`                            | swap the pane with the next in its split                                                                                                                                                                    | `pane swap focused`                                                                  |
 | `<D-o>` / `<M-o>`                  | rotate its split on / back                                                                                                                                                                                  | `pane rotate` (`--reverse`)                                                          |
@@ -215,8 +227,8 @@ the top or bottom, by half pages and pages (`<C-u>` `<C-d>`, `<C-b>`
 `<C-f>`), and to either end (`g`, `G`). `v` begins a selection by
 characters, `V` by lines; `y` (or `<CR>`) copies it and leaves; `<Esc>`
 puts a selection away, then leaves; `q` leaves. Leaving shows the end of
-the history again. A selection is of what the view shows: its beginning
-stays at the view's edge when its text scrolls out.
+the history again. A selection stays on its text however far the view
+scrolls, and `y` copies all of it, the rows that left the screen included.
 
 **Keys act on what has the keyboard.** `x` and `r` close and rename the
 focused thing: with the keyboard in a pane, the pane and its tab; on the
@@ -588,9 +600,13 @@ key it was. The rest follows from two facts, each in one place:
   widget, `page/completion.ts`, drawn by the same rules as in a buffer)
   over the line's language features (`lineFeatures.ts`), which answer from
   the one table (`lineCompletion.ts`, `complete`): a command's name, or what
-  its signatures expect at the caret. A command's row reads its title
-  (「レビュー」), then its name (`show_page:statiolake/review-relay`), and
-  is matched on both. Past the name of a command that reads
+  its signatures expect at the caret. A command's row is laid out as an
+  Editor completion's: its kind's icon, its name as inserted
+  (`show_page:statiolake/review-relay`), then its title (「レビュー」)
+  small and dim at the right; its usage and help (what it does, where it
+  belongs, the keys that reach it) are the details beside the menu. It is
+  matched on its name, its title, its English title and where it belongs.
+  Past the name of a command that reads
   its own line, that command's own completion answers (the Editor's:
   `cmdlineComplete.ts`, files, buffers, settings, an extension's words;
   with no Editor, nothing).

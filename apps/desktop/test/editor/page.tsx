@@ -196,7 +196,6 @@ new MutationObserver((_changes, self) => {
 
 void mountEditor(region, window_.editor(1), {
   instance: 1,
-  mayFocus: () => true,
   statusKey,
   ...editorTreeOptions(window_, WORKSPACE),
 });

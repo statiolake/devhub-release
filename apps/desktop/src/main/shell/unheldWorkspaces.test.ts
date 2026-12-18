@@ -50,7 +50,7 @@ describe("what holds a Workspace open", () => {
 		...overrides,
 	});
 
-	it("is Scratch, the Orchestrator's, the person, the orchestrator or an agent; nothing else", () => {
+	it("is Scratch, the Orchestrator's, the person's rows or an agent; nothing else", () => {
 		const snapshot = {
 			scratchWorkspaceId: "scratch",
 			orchestratorWorkspaceId: "orch",
@@ -63,7 +63,10 @@ describe("what holds a Workspace open", () => {
 				ws({ id: "nobody" }),
 			],
 		};
-		expect(unheldWorkspaces(snapshot).map((one) => one.id)).toEqual(["nobody"]);
+		expect(unheldWorkspaces(snapshot).map((one) => one.id)).toEqual([
+			"managed",
+			"nobody",
+		]);
 	});
 
 	it("a Workspace the done sweep let go of with the person's agent in it is theirs while it is there, and held by nothing once it has gone", () => {
@@ -83,15 +86,20 @@ describe("what holds a Workspace open", () => {
 		expect(unheldIds(model)).toEqual([TREE]);
 	});
 
-	it("a Workspace the person opened, or the orchestrator holds, stays when its last agent goes", () => {
+	it("a Workspace among the person's rows stays when its last agent goes; one only on the orchestrator's side does not", () => {
 		const model = orchestratorsWorktree();
 		model.agentExited(MEMBER);
 		model.agentExited(MINE);
-		// Still the orchestrator's: its done sweep decides (autoClose.ts).
-		expect(unheldIds(model)).toEqual([]);
+		// Managed only: not among the person's rows, so nothing holds it.
+		expect(unheldIds(model)).toEqual([TREE]);
+		// The person opened it: among their rows, managed or not.
 		model.pinWorkspace(TREE);
+		expect(unheldIds(model)).toEqual([]);
 		model.setWorkspaceManaged(TREE, false);
 		expect(unheldIds(model)).toEqual([]);
+		// The person closes it from their rows: off their side, closed.
+		model.unpinWorkspace(TREE);
+		expect(unheldIds(model)).toEqual([TREE]);
 	});
 });
 
@@ -148,7 +156,7 @@ describe("a Workspace nothing holds", () => {
 		expect(h.closed).toEqual(["a"]);
 		expect(h.notes).toEqual([
 			{
-				line: "[workspace.unheld_closed] ws-a: エージェントがいなくなって 60 秒、どこからも保持されていないので閉じた",
+				line: "[workspace.unheld_closed] ws-a: エージェントがいなくなって 60 秒、人のサイドバーにないので閉じた",
 				failed: false,
 			},
 		]);

@@ -8,6 +8,7 @@ import {
 } from "./commands.js";
 import {
   defaultBindings,
+  FILES_PLACE,
   keysForCommand,
   type Binding,
 } from "./keybindings.js";
@@ -206,6 +207,8 @@ describe("the registry itself", () => {
       "quit",
       "orchestrator_recheck",
       "orchestrator_memory",
+      "delete_task",
+      "delete_task_and_worktree",
     ]);
     expect(keysForCommand(bindings, "focus_sidebar")).toEqual([]);
   });
@@ -267,6 +270,7 @@ describe("the registry itself", () => {
       w: "pane focus --choose",
       m: "pane move focused --choose",
       "=": "pane equalize",
+      F: "pane fix toggle",
       "<Left>": "pane resize focused --width -5",
       "<Right>": "pane resize focused --width +5",
       "<Up>": "pane resize focused --height +5",
@@ -352,6 +356,7 @@ describe("the registry itself", () => {
     "agents",
     "conversations",
     "pageHost",
+    FILES_PLACE,
   ]);
   const UNPREFIXED: Readonly<Record<string, string>> = {
     "editor <D-b> toggle_file_tree":
@@ -392,6 +397,36 @@ describe("the registry itself", () => {
       "the terminal page's own text size, as a terminal app's Cmd+0",
     "terminal <D-)> terminal_zoom_reset":
       "the terminal page's own text size, as a terminal app's Cmd+Shift+0",
+    "files a files:newFile":
+      "the file tree's own key, as nvim-tree's: read only while the tree has the keys",
+    "files A files:newFolder":
+      "the file tree's own key, as nvim-tree's: read only while the tree has the keys",
+    "files <D-x> files:cut":
+      "the file tree's own key, as Finder's: read only while the tree has the keys",
+    "files x files:cut":
+      "the file tree's own key, as nvim-tree's: read only while the tree has the keys",
+    "files <D-c> files:copy":
+      "the file tree's own key, as Finder's: read only while the tree has the keys",
+    "files c files:copy":
+      "the file tree's own key, as nvim-tree's: read only while the tree has the keys",
+    "files <D-v> files:paste":
+      "the file tree's own key, as Finder's: read only while the tree has the keys",
+    "files p files:paste":
+      "the file tree's own key, as nvim-tree's: read only while the tree has the keys",
+    "files <D-d> files:duplicate":
+      "the file tree's own key, as Finder's: read only while the tree has the keys",
+    "files r files:rename":
+      "the file tree's own key, as nvim-tree's: read only while the tree has the keys",
+    "files <F2> files:rename":
+      "the file tree's own key, as VS Code's Explorer's: read only while the tree has the keys",
+    "files d files:trash":
+      "the file tree's own key, as nvim-tree's: read only while the tree has the keys",
+    "files <D-BS> files:trash":
+      "the file tree's own key, as Finder's: read only while the tree has the keys",
+    "files gy files:copyPath":
+      "the file tree's own key, as nvim-tree's: read only while the tree has the keys",
+    "files Y files:copyRelativePath":
+      "the file tree's own key, as nvim-tree's: read only while the tree has the keys",
   };
 
   it("takes no key without the prefix but a page's own, each named with why", () => {

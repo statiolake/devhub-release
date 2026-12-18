@@ -264,12 +264,25 @@ describe("the /devhub skill's examples", () => {
 		.map((line) =>
 			line
 				.replace(/\s+# .*$/u, "")
+				// A redirect (`< message.md`) is the shell's, not the command's.
+				.replace(/\s+<\s+\S+$/u, "")
 				.replace(/\[[^\]]*\]/gu, "")
 				.trim(),
 		);
 
 	it("are there", () => {
 		expect(examples.length).toBeGreaterThan(20);
+	});
+
+	it("pass free text as flags, as the parser wants it (agent send --text, trouble new --title/--body)", () => {
+		const verbs = examples.flatMap((example) => {
+			const parsed = parseTellArguments(
+				shellWords(example).slice("devhub --tell".split(" ").length),
+			);
+			return parsed.kind === "tell" ? [parsed.command.verb] : [];
+		});
+		for (const verb of ["agent-send", "trouble-new"])
+			expect(verbs).toContain(verb);
 	});
 
 	it("are every one a command --tell takes", () => {

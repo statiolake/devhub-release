@@ -88,10 +88,19 @@ which `--tell`'s parser and the browser's words under it share):
   argument: `devhub --tell trouble new --help` prints the usage, it files nothing.
 - Before it, a word shaped as an option (`--name`, `--name=value`, `-x`) is
   one: a verb takes the options it knows and **refuses any other, in a
-  positional place too** — never as a title, a name or text. Text that
-  starts with a dash goes after `--` (`agent send a1 -- -v を付けて`); `-`
-  alone (stdin), `-3` and a phrase such as "- one item" are text as they
-  are.
+  positional place too** — never as a title, a name or text. `-3` and a
+  phrase such as "- one item" are positional words as they are.
+- **Text is always a flag's value, never positional words**
+  (statiolake/project-items#350; `TEXT_RULE` in `tell/command.ts`, said in
+  `--help` and in every refusal of text given another way): the words an
+  agent is told are `--text` wherever they go (`agent send`, `agent answer`,
+  `escalation screen … answer`, `notify`, `orchestrator emit`); a title is
+  `--title`, a body `--body`, a starting message `--prompt`, a reason
+  `--reason`, a record `--note`. A flag's value is taken whatever it looks
+  like (`agent send a1 --text "-v を付けて"`), and `-` reads it from stdin
+  (below). Only the verbs that type or press into something else take
+  words as they are: `term type|paste`, `pane`, `browser` (Playwright's own
+  `--text`).
 
 The parsers' tests check it for every command line the usage shows, not
 verb by verb (`args_test.go`, `command.test.ts`).
@@ -110,7 +119,7 @@ The socket, the framing (one JSON line each way, then close — but see
 
 `tell` changes from a parsed command to the words:
 
-    {"kind":"tell","argv":["agent","send","A1","-"],"cwd":"/w","home":"/h",
+    {"kind":"tell","argv":["agent","send","A1","--text","-"],"cwd":"/w","home":"/h",
      "stdin":"…","origin":"…","machine":"ssh:box"}
 
 and its answer says how the command should print it:
@@ -163,14 +172,14 @@ Which `-` is text is the app's to say, in one table: `STDIN_TEXT_FIELDS` in
 `tell/request.ts`, a record over every verb naming the fields where a `-`
 stands for what is piped in (`readsStdin` and `withStdinText` both read it,
 and a verb added without an entry does not compile). Today: `agent send`,
-`notify` and `orchestrator emit` their text, `agent answer` and
-`escalation screen` their `--text`; `agent new`, `issue assign`,
+`notify`, `orchestrator emit`, `agent answer`, `escalation screen` and
+`memory edit` their `--text`; `agent new`, `issue assign`,
 `agent resume` and `orchestrator start` their `--prompt`; `escalation new`,
 `escalation edit`, `escalation reraise`, `task done`, `trouble new` and `trouble edit` their
 `--body`; `trouble separate` and `escalation screen` their `--reason`;
 `agent forward`, `escalation withdraw` and `task gate new|pass|wait|edit`
 their `--note`. `browser` and `secrets set` read stdin on their own terms.
-So `devhub --tell trouble new "…" --body - --task 12 < report.md` and
+So `devhub --tell trouble new --title "…" --body - --task 12 < report.md` and
 `devhub --tell agent resume %12 --prompt - <<<'…'` need nothing new in the
 Go command: a verb that reads stdin is a line in that table. Two `-` in one
 command are refused (there is one stdin), and so is a pipe with nothing in

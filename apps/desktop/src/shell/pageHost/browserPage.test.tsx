@@ -37,6 +37,14 @@ function quiet<T>(own: Record<string, unknown>): T {
 beforeAll(() => {
   // The window's own bridge, which the page's overlay listens on.
   window.devhub = quiet({});
+  // What floats is drawn in the float layer over its origin
+  // (`window/floats.ts`): jsdom lays nothing out and observes no size.
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  Element.prototype.checkVisibility = () => true;
 });
 
 function tabOf(id: number): BrowserTabWire {
@@ -243,12 +251,7 @@ describe("a page an Agent operates", () => {
     const drawn = render(draw(bridge, 1, false));
     await act(() => Promise.resolve());
     const toolbar = drawn.container.querySelector(".browser-toolbar")!;
-    for (const label of [
-      "戻る",
-      "再読み込み",
-      "要素にコメント",
-      "タブを閉じる",
-    ])
+    for (const label of ["戻る", "再読み込み", "要素にコメント"])
       expect(
         toolbar.querySelector(`button[aria-label^="${label}"]`),
         label,

@@ -254,8 +254,8 @@ async function inSettings(expression) {
 }
 /**
  * Whether a menu row (its `aria-label`) offers the command `name`: a row
- * reads the command's title, then its name, then its key and kind, so the
- * name ends the first part, alone or after the title.
+ * reads the command's name, then its title and kind, so the name is the
+ * first part.
  */
 const offers = (row, name) =>
   (row ?? "").split(", ")[0].split(" ").at(-1) === name;
@@ -332,7 +332,7 @@ const open = async () => {
 /** A file in the Editor, the Editor with the keys, in normal mode. */
 async function inEditor(file = "src/core/core0.ts") {
   app.cli([file], paths.workspaceA);
-  await until("the Editor with the keys", () =>
+  await untilWithPanes("the Editor with the keys", paths.workspaceA, () =>
     inDocument(
       `document.hasFocus() && [...document.querySelectorAll(".region[data-of='editor']:not([data-hidden]) .view-lines")].some((el) => el.getBoundingClientRect().width > 0) && document.activeElement?.closest("[data-of='editor']") != null`,
     ),

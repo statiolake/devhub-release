@@ -13,6 +13,7 @@ import {
 	rename,
 	rm,
 	stat,
+	symlink,
 	truncate,
 	unlink,
 	writeFile,
@@ -25,7 +26,10 @@ import { LocalRuntime } from "../runtime/local.js";
 import type { Runtime } from "../runtime/runtime.js";
 import { SshRuntime } from "../runtime/ssh.js";
 import type { ToolDelivery } from "../runtime/toolDelivery.js";
-import type { EditorDirectoryChangeWire } from "../../ipc/contract.js";
+import type {
+	EditorDirectoryChangeWire,
+	EditorTreeOpWire,
+} from "../../ipc/contract.js";
 import {
 	EditorFiles,
 	hashText,
@@ -413,29 +417,159 @@ for (const [name, local, make] of runtimes) {
 			expect(changes).toEqual([]);
 		});
 
-		it("copies a file and a directory with everything in it, never over one (#324)", async () => {
+		it("copies and moves into a folder under a free name, never over one (#324)", async () => {
 			await open();
 			await writeFile(join(dir, "a.txt"), "one\n");
 			await mkdir(join(dir, "src/deep"), { recursive: true });
 			await writeFile(join(dir, "src/deep/x.ts"), "x\n");
+			await mkdir(join(dir, "d"));
+			const copy = (paths: string[], folder: string) =>
+				files.treeOp({
+					kind: "transfer",
+					root: dir,
+					way: "copy",
+					paths,
+					folder,
+				});
 			expect(
-				await files.copy(join(dir, "a.txt"), join(dir, "d/a.txt")),
-			).toEqual({ kind: "done" });
-			expect(await readFile(join(dir, "d/a.txt"), "utf8")).toBe("one\n");
-			expect(await readFile(join(dir, "a.txt"), "utf8")).toBe("one\n");
-			expect(await files.copy(join(dir, "src"), join(dir, "d/src"))).toEqual({
-				kind: "done",
+				await copy([join(dir, "a.txt"), join(dir, "src")], join(dir, "d")),
+			).toEqual({
+				done: [
+					{ from: join(dir, "a.txt"), path: join(dir, "d/a.txt") },
+					{ from: join(dir, "src"), path: join(dir, "d/src") },
+				],
+				failed: [],
 			});
 			expect(await readFile(join(dir, "d/src/deep/x.ts"), "utf8")).toBe("x\n");
-			await writeFile(join(dir, "b.txt"), "mine\n");
-			expect(await files.copy(join(dir, "a.txt"), join(dir, "b.txt"))).toEqual({
-				kind: "failed",
-				reason: "b.txt はすでにあります",
+			// The name taken: Finder's next one, twice.
+			expect((await copy([join(dir, "a.txt")], dir)).done).toEqual([
+				{ from: join(dir, "a.txt"), path: join(dir, "a copy.txt") },
+			]);
+			expect((await copy([join(dir, "a.txt")], dir)).done).toEqual([
+				{ from: join(dir, "a.txt"), path: join(dir, "a copy 2.txt") },
+			]);
+			expect(await readFile(join(dir, "a.txt"), "utf8")).toBe("one\n");
+			// Never into itself.
+			expect(
+				(await copy([join(dir, "src")], join(dir, "src/deep"))).failed,
+			).toEqual([
+				{
+					path: join(dir, "src"),
+					reason: "src をそれ自身の中にコピーすることはできません",
+				},
+			]);
+			// A move into a folder that has the name: the free one, the old gone.
+			await writeFile(join(dir, "d/b.txt"), "mine\n");
+			await writeFile(join(dir, "b.txt"), "moved\n");
+			expect(
+				await files.treeOp({
+					kind: "transfer",
+					root: dir,
+					way: "move",
+					paths: [join(dir, "b.txt")],
+					folder: join(dir, "d"),
+				}),
+			).toEqual({
+				done: [{ from: join(dir, "b.txt"), path: join(dir, "d/b copy.txt") }],
+				failed: [],
 			});
-			expect(await readFile(join(dir, "b.txt"), "utf8")).toBe("mine\n");
-			expect((await files.copy(join(dir, "gone"), join(dir, "x"))).kind).toBe(
-				"failed",
-			);
+			expect(await readFile(join(dir, "d/b.txt"), "utf8")).toBe("mine\n");
+			expect(await readFile(join(dir, "d/b copy.txt"), "utf8")).toBe("moved\n");
+		});
+
+		it("refuses what is outside the tree's root, through a link too, and the root itself", async () => {
+			await open();
+			const root = join(dir, "root");
+			const away = join(dir, "away");
+			await mkdir(root);
+			await mkdir(away);
+			await writeFile(join(away, "secret.txt"), "s\n");
+			await writeFile(join(root, "a.txt"), "a\n");
+			await symlink(away, join(root, "out"));
+			const failed = async (op: EditorTreeOpWire) =>
+				(await files.treeOp(op)).failed.length;
+			expect(
+				await failed({
+					kind: "trash",
+					root,
+					paths: [join(root, "out/secret.txt")],
+				}),
+			).toBe(1);
+			expect(
+				await failed({
+					kind: "transfer",
+					root,
+					way: "move",
+					paths: [join(root, "a.txt")],
+					folder: join(root, "out"),
+				}),
+			).toBe(1);
+			expect(
+				await failed({
+					kind: "create",
+					root,
+					path: join(root, "out/new"),
+					directory: true,
+				}),
+			).toBe(1);
+			expect(
+				await failed({ kind: "rename", root, from: root, to: join(dir, "r2") }),
+			).toBe(1);
+			expect(
+				await failed({
+					kind: "create",
+					root,
+					path: join(root, "../x"),
+					directory: false,
+				}),
+			).toBe(1);
+			expect(await readFile(join(away, "secret.txt"), "utf8")).toBe("s\n");
+			expect(await readFile(join(root, "a.txt"), "utf8")).toBe("a\n");
+			// The link row itself is the tree's: renamed as a link.
+			expect(
+				(
+					await files.treeOp({
+						kind: "rename",
+						root,
+						from: join(root, "out"),
+						to: join(root, "link"),
+					})
+				).done,
+			).toEqual([{ from: join(root, "out"), path: join(root, "link") }]);
+		});
+
+		it("trashes only with a Trash, never deleting for good", async () => {
+			await open();
+			await writeFile(join(dir, "a.txt"), "");
+			const result = await files.treeOp({
+				kind: "trash",
+				root: dir,
+				paths: [join(dir, "a.txt")],
+			});
+			expect(result.done).toEqual([]);
+			expect(result.failed[0]?.reason).toContain("ゴミ箱に入れられません");
+			expect(await readFile(join(dir, "a.txt"), "utf8")).toBe("");
+			const trashed: string[] = [];
+			const withTrash = new EditorFiles(() => Promise.resolve(make()), {
+				local,
+				pollMs: 50,
+				onChange: () => undefined,
+				trash: (path) => {
+					trashed.push(path);
+					return Promise.resolve();
+				},
+			});
+			expect(
+				(
+					await withTrash.treeOp({
+						kind: "trash",
+						root: dir,
+						paths: [join(dir, "a.txt")],
+					})
+				).done,
+			).toEqual([{ path: join(dir, "a.txt") }]);
+			expect(trashed).toEqual([join(dir, "a.txt")]);
+			await withTrash.close();
 		});
 
 		it("deletes a file, and a directory with everything in it", async () => {

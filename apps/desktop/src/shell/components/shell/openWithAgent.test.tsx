@@ -111,6 +111,14 @@ describe("opening a workspace with an agent", () => {
     expect(screen.getByText("ステップ 2")).toBeInTheDocument();
   });
 
+  it("declares no preview column: a Workspace not opened yet has no session", async () => {
+    mount();
+    fireEvent.click(workspaceRow(), { metaKey: true });
+    expect(await screen.findByText("新規エージェント")).toBeInTheDocument();
+    expect(document.querySelector(".picker.has-preview")).toBeNull();
+    expect(document.querySelector(".picker-aside")).toBeNull();
+  });
+
   it("asks the same question on Command-click", async () => {
     mount();
     fireEvent.click(workspaceRow(), { metaKey: true });

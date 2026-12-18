@@ -291,3 +291,45 @@ describe("what the Editor resolves", () => {
     expect(taken).not.toContain("<D-l>");
   });
 });
+
+describe("the file tree's place (files)", () => {
+  it("holds DevHub's file operations, the person's word over them", () => {
+    const specs = [
+      spec("<D-c>", "files", ""),
+      spec("y", "files", "files:copy"),
+    ];
+    const wire = editorKeybindingsWire(specs, new MainKeymap(specs, "mac"));
+    const copy = wire.files
+      .filter((b) => b.command === "files:copy")
+      .map((b) => b.keys);
+    expect(copy).toEqual(["c", "y"]);
+    expect(wire.files.map((b) => b.keys)).toContain("<D-BS>");
+    expect(checkKeybindings(specs, "mac")).toEqual([]);
+  });
+
+  it("refuses a file operation elsewhere and another command in files", () => {
+    expect(
+      checkKeybindings([spec("<D-c>", "normal", "files:copy")], "mac").map(
+        (p) => p.code,
+      ),
+    ).toEqual(["misplaced_command"]);
+    expect(
+      checkKeybindings([spec("t", "files", "show_terminal")], "mac").map(
+        (p) => p.code,
+      ),
+    ).toEqual(["misplaced_command"]);
+    expect(
+      checkKeybindings([spec("x", "files", "files:nothing")], "mac").map(
+        (p) => p.code,
+      ),
+    ).toEqual(["unknown_command"]);
+  });
+
+  it("says a key main's layer takes first, never reaching the tree", () => {
+    expect(
+      checkKeybindings([spec("<D-b>", "files", "files:copy")], "mac").map(
+        (p) => p.code,
+      ),
+    ).toEqual(["conflicting_keys"]);
+  });
+});

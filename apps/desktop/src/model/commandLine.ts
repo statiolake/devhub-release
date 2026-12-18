@@ -958,14 +958,8 @@ export function helpMarkdown(command: CommandDeclaration): string {
 export interface CompletionItem {
   /** What replaces the part being typed. */
   readonly insert: string;
-  /** What the row reads: a command's title, else what it inserts. */
+  /** What the row reads: what it inserts (a command's name), as an Editor completion's label. */
   readonly label: string;
-  /**
-   * The name typed for it, when the label is its title
-   * (`show_page:statiolake/review-relay` under 「レビュー」): after the label,
-   * secondary, in the code role.
-   */
-  readonly name?: string;
   /** What typing is matched against (none: the label): a command's name and its words. */
   readonly match?: string;
   /**
@@ -975,7 +969,8 @@ export interface CompletionItem {
    */
   readonly kind?: string;
   /**
-   * A short second column at the row's right (a key, a value): what tells
+   * A short second column at the row's right, small and dim (a command's
+   * title, a value's type), as an Editor completion's detail: what tells
    * the rows apart, never what every row would say alike.
    */
   readonly detail?: string;
@@ -1077,20 +1072,18 @@ export function complete(
   const head = readHead(table, before);
   const typingName = head.command === undefined || caret <= head.nameEnd;
   if (typingName) {
-    // A row reads what the command does (its title), then its name as
-    // typed, then its first key at the right (where it belongs would read
-    // alike on most rows: it is the details'); its usage and help beside
-    // the menu; matched by name, what it does and where it belongs.
+    // A row is an Editor completion's: its name as inserted, then what it
+    // does (its title) small and dim at the right; its usage and help
+    // (where it belongs, its keys) in the details beside the menu.
+    // Matched by name, what it does and where it belongs.
     const items = table.all().map((c): CompletionItem => {
-      const detail = c.keys?.[0];
       const description = helpMarkdown(c);
       return {
         insert: c.name,
-        label: c.title ?? c.name,
-        ...(c.title === undefined ? {} : { name: c.name }),
+        label: c.name,
         match: `${c.name} ${c.title ?? ""} ${c.english ?? ""} ${c.category ?? ""}`,
         kind: c.needs === "editor" ? "method" : "function",
-        ...(detail === undefined ? {} : { detail }),
+        ...(c.title === undefined ? {} : { detail: c.title }),
         signature: helpUsage(c),
         ...(description === "" ? {} : { description }),
       };

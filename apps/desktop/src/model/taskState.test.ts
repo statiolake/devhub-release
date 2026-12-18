@@ -241,4 +241,29 @@ describe("what the screen says of waiting and of the workflow step", () => {
       workflowStepWords({ project: "acme/1", status: "unread" })?.anomaly,
     ).toBe(false);
   });
+
+  it("says why a step is not read, as the task's state says it: being read, failed with GitHub's words, or held (#171)", async () => {
+    const { workflowStepWords } = await import("./taskState.js");
+    expect(
+      workflowStepWords({ project: "acme/1", status: "unread" })?.step,
+    ).toBe("ステップ未確定 (GitHub から読み込み中)");
+    expect(
+      workflowStepWords({
+        project: "acme/1",
+        status: "unread",
+        unread: { kind: "failed", reason: "Bad credentials" },
+      }),
+    ).toEqual({
+      step: "ステップ未確定 (GitHub から読めない: Bad credentials (巡回ごとに読み直す))",
+      project: "acme/1",
+      anomaly: true,
+    });
+    expect(
+      workflowStepWords({
+        project: "acme/1",
+        status: "unread",
+        unread: { kind: "held", words: "rate limit" },
+      })?.step,
+    ).toBe("ステップ未確定 (rate limit)");
+  });
 });

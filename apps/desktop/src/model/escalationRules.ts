@@ -21,8 +21,9 @@
  *   trouble stands, DevHub's raise is not made.
  * - **An escalation touches no gate, no edge and no plan**: its task
  *   waits on the master, and nothing else.
- * - **The premise** (an `approval`'s). Released, it keeps its task's
- *   `premiseRev` and the pull request's head DevHub read; 「すすめてよい」 on
+ * - **The premise** (an `approval`'s, never held for screening:
+ *   `screenedKind`). Raised, it keeps its task's `premiseRev` and the pull
+ *   request's head DevHub read; 「すすめてよい」 on
  *   a premise that moved records nothing (`stale`), and the leader is told
  *   「前提が変わっていた」 with the answer.
  * - **Idempotence.** An answer to one already closed changes nothing.
@@ -54,6 +55,7 @@ import {
   type EscalationKind,
   type NewEscalation,
 } from "./escalations.js";
+import { REWRITE_WHOLE } from "./ruleCards.js";
 import type { TasksFile } from "./tasks.js";
 import { troubleRef } from "./troubles.js";
 import { overridingTrouble } from "./forMaster.js";
@@ -71,9 +73,9 @@ export interface RaiseOptions {
   /** The agent raising it, whose turn's stop shows its draft; absent: an outside caller. */
   readonly by?: string;
   /**
-   * An `approval` raised straight to the board (the leader's): its pull
+   * An `approval` (raised straight to the board, `screenedKind`): its pull
    * request's head DevHub read now, by the pull request's key, for its
-   * premise, as at release.
+   * premise.
    */
   readonly branches?: Readonly<Record<string, string>>;
 }
@@ -144,21 +146,15 @@ export function raiseEscalation(
 }
 
 /**
- * What its raiser changes of an escalation's words, the one reading for
- * `escalation edit` (a draft) and `escalation reraise` (a withdrawn one
- * asked again, `reraiseRequest`): `title` and `markdown` (`--title`,
- * `--body`) each replace that field whole; `addition` (`--add`) is appended
- * to the body, the kept one or the one given, under its own heading.
- * Whatever is not given is carried as it was (`amendedWords`).
+ * What its raiser changes of a draft's words (`escalation edit`): `title`
+ * and `markdown` (`--title`, `--body`) each replace that field whole;
+ * whatever is not given is carried as it was (`amendedWords`). Nothing is
+ * appended: a body is always written whole (statiolake/project-items#345).
  */
 export interface WordsChanges {
   readonly title?: string;
   readonly markdown?: string;
-  readonly addition?: string;
 }
-
-/** The heading an addition (`--add`) is appended under. */
-export const ADDITION_HEADING = "## 追記";
 
 /**
  * Escalation `was`'s words with `changes` (`WordsChanges`): the whole
@@ -168,19 +164,46 @@ export function amendedWords(
   was: Pick<Escalation, "title" | "question">,
   changes: WordsChanges,
 ): { readonly title: string; readonly markdown: string } {
-  const body =
-    changes.markdown === undefined
-      ? was.question.markdown
-      : checkMarkdown(changes.markdown);
   return {
     title: changes.title === undefined ? was.title : checkTitle(changes.title),
     markdown:
-      changes.addition === undefined
-        ? body
-        : checkMarkdown(
-            `${body}\n\n${ADDITION_HEADING}\n\n${checkMarkdown(changes.addition, "追記")}`,
-          ),
+      changes.markdown === undefined
+        ? was.question.markdown
+        : checkMarkdown(changes.markdown),
   };
+}
+
+/**
+ * How the raiser changes escalation `one`'s words in the state it is in
+ * now — the one fact `escalation edit` and `escalation reraise` both refuse
+ * by, so neither names a command the other refuses (statiolake/project-items#346):
+ *
+ * - a **draft** is its raiser's: amended in place (`editDraft`);
+ * - a **withdrawn** one — a screener's `return` among them — is asked
+ *   again with its words amended the same way (`reraiseRequest`);
+ * - a **shown** one, in screening (the screener's and the leader's to read)
+ *   or on the board (the master's), is no longer amended: what was read
+ *   stays what was read. It is withdrawn when its member runs (the
+ *   raiser is told), or by the leader's `escalation withdraw`, and then
+ *   raised again;
+ * - an **answered** one is followed by a new one.
+ *
+ * Said in the words the raiser reads, the command that works now named.
+ */
+export function howToReword(one: Escalation): string {
+  const id = String(one.id);
+  const words = `--title "…" で題を、--body - で本文をまるごと置き換えます`;
+  switch (escalationState(one)) {
+    case "draft":
+      return `!${id} は下書き (draft) です。上げ直すのではなく escalation edit ${id} で直してください (${words})。`;
+    case "withdrawn":
+      return `!${id} は取り下げられています (withdrawn${one.withdrawn?.note === undefined ? "" : `: ${one.withdrawn.note}`})。escalation edit で直せるのは下書きだけです。まだ要るなら escalation reraise ${id} --title "…" --body - で新しく上げ直してください: ${REWRITE_WHOLE} (種類・ボタン・リンク・添付などは引き継がれます)。`;
+    case "screening":
+    case "open":
+      return `!${id} はもう下書きではないので直せません (${escalationState(one) === "screening" ? "screening: 審査中で、スクリーナーかリーダーが読んでいます" : "open: ボードに出ていて、マスターが読みます"})。読まれている文面は変えません。タスクのメンバーが動き出すと DevHub が取り下げて上げた者に伝えます (リーダーなら escalation withdraw ${id} で取り下げられます)。取り下げられてから escalation reraise ${id} --title "…" --body - で新しく上げ直してください: ${REWRITE_WHOLE}。`;
+    case "answered":
+      return `!${id} には答えが出ています。続きの問いは escalation new で新しく上げてください: ${REWRITE_WHOLE} (答えに書かれたことも、要るなら本文に)。`;
+  }
 }
 
 /** What `escalation edit N` changes of the draft (`WordsChanges`). */
@@ -201,10 +224,7 @@ export function editDraft(
     refuse(
       `!${String(id)} はありません。escalation list で番号を確かめてください。`,
     );
-  if (!isDraft(one))
-    refuse(
-      `!${String(id)} は下書きではないので直せません (状態: ${escalationState(one)}。いまはマスターが答えるものです)。新しいことは、タスクの次のエスカレーションとして上げてください。`,
-    );
+  if (!isDraft(one)) refuse(howToReword(one));
   if (one.draft?.held !== undefined)
     refuse(
       `!${String(id)} は一度マスターに出て、いまは ${heldUnderRef(one.draft.held)} の下で待っているので直せません (マスターが読んだかもしれません)。それが済めば元のまま出ます。もう要ることを言っていなければ escalation withdraw ${String(id)} で取り下げ、新しく上げてください。`,
@@ -213,14 +233,8 @@ export function editDraft(
     refuse(
       `!${String(id)} は ${one.draft?.by === undefined ? "外部の呼び出し元" : one.draft.by} の下書きです。直せるのは上げた本人だけです。`,
     );
-  if (
-    changes.title === undefined &&
-    changes.markdown === undefined &&
-    changes.addition === undefined
-  )
-    refuse(
-      "escalation edit には --title、--body、--add のどれかを付けてください。",
-    );
+  if (changes.title === undefined && changes.markdown === undefined)
+    refuse("escalation edit には --title か --body を付けてください。");
   const words = amendedWords(one, changes);
   const edited: Escalation = {
     ...one,
@@ -449,15 +463,22 @@ export function withdrawInFile(
   };
 }
 
-/** What `escalation reraise N` changes of the withdrawn one (`WordsChanges`). */
-export type ReraiseChanges = WordsChanges;
+/**
+ * What `escalation reraise N` says: the title and the body written whole
+ * again (`REWRITE_WHOLE`), never the withdrawn one's words carried or
+ * appended to.
+ */
+export interface ReraiseChanges {
+  readonly title: string;
+  readonly markdown: string;
+}
 
 /**
  * The escalation to raise again for withdrawn `id` (`escalation reraise`):
- * the same question asked again, complete on its own — its kind, step or
- * event, title, body, buttons, recommendation, links and contact all
- * carried, its words amended as an edit amends them (`amendedWords`); refused
- * when `id` was not withdrawn (an answered one's follow-up is new).
+ * a new escalation complete on its own — its kind, step or event, buttons,
+ * recommendation, links and contact carried, its title and body written
+ * whole again (`ReraiseChanges`); refused when `id` was not withdrawn (an
+ * answered one's follow-up is new).
  * Raising it is `raiseEscalation`'s; its attachments are copied by the
  * caller.
  */
@@ -475,17 +496,12 @@ export function reraiseRequest(
     refuse(
       `!${String(id)} は DevHub が上げたものです。上げた理由がまだマスターを要する間は、DevHub が自分で上げ直します。`,
     );
-  const state = escalationState(old);
-  if (state !== "withdrawn")
-    refuse(
-      state === "answered"
-        ? `!${String(id)} には答えが出ています。続きの問いは escalation new で新しく上げてください。`
-        : `!${String(id)} は ${state} です。上げ直せるのは取り下げられたものだけです。`,
-    );
+  if (escalationState(old) !== "withdrawn") refuse(howToReword(old));
   const kind = old.kind;
   return {
     taskId: old.taskId,
-    ...amendedWords(old, changes),
+    title: checkTitle(changes.title),
+    markdown: checkMarkdown(changes.markdown),
     ...checkLinks(old.links, old.linkLabels),
     ...(old.recommendation === undefined
       ? {}
@@ -505,7 +521,7 @@ export function reraiseRequest(
 /**
  * The leader's screening turn releases escalation `id` to the person
  * (`escalation screen … release`): shown now, as the member wrote it, with
- * its kind's buttons; an `approval`'s premise is taken now. Whether it
+ * its kind's buttons. Never an `approval`'s (`screenedKind`). Whether it
  * was screened is the caller's, before.
  */
 export function releaseScreened(
@@ -514,8 +530,6 @@ export function releaseScreened(
   by: string,
   reason: string,
   now: number,
-  /** An `approval`'s pull request head DevHub read now, by the pull request's key. */
-  branches: Readonly<Record<string, string>> = {},
 ): { readonly file: TasksFile; readonly escalation: Escalation } {
   const was = file.escalations.find((one) => one.id === id);
   if (was === undefined)
@@ -524,25 +538,12 @@ export function releaseScreened(
     );
   const screened = screenEscalation(was, by, reason, now);
   const options = kindOptions(screened.kind);
-  const { premise: _premise, ...rest } = screened;
-  void _premise;
   const passed: Escalation = {
-    ...rest,
+    ...screened,
     question: {
-      ...rest.question,
+      ...screened.question,
       ...(options === undefined ? {} : { options }),
     },
-    // An approval rests on its premise: the task's substance and the pull
-    // request's head DevHub read now, checked again when 「すすめてよい」 arrives.
-    ...(screened.step !== undefined
-      ? {
-          premise: {
-            tasks: revOf(file, screened.taskId),
-            branches,
-            at: now,
-          },
-        }
-      : {}),
   };
   return {
     file: {
@@ -557,10 +558,12 @@ export function releaseScreened(
 
 /**
  * An escalation raised straight to the board (not held for screening: the
- * leader's, DevHub's, `done`) as a release makes it: its kind's buttons
- * unless it brought its own, and an `approval`'s premise taken now.
+ * leader's, DevHub's, `done`, an `approval`) as a release makes it: its
+ * kind's buttons unless it brought its own, and an `approval`'s premise
+ * taken now: the task's substance and the pull request's head DevHub read
+ * (`branches`), checked again when 「すすめてよい」 arrives.
  */
-function onTheBoard(
+export function onTheBoard(
   file: TasksFile,
   made: Escalation,
   now: number,

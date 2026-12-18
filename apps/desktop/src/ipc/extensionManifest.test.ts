@@ -100,6 +100,7 @@ describe("validateManifest", () => {
 			part: "ui",
 			palette: [{ id: "open", title: "Docker: Show Containers" }],
 			task: [],
+			fileTree: [],
 		});
 		expect(manifest.parts.machine?.node).toEqual({
 			fs: { read: ["${root}"], write: [] },
@@ -553,6 +554,31 @@ describe("validateManifest", () => {
 			},
 			`parts.ui.servers[0].statusCommand: "dashboard" を指定していますが、この拡張機能の command.palette の id ではありません`,
 		],
+		[
+			"a server's status page with a status command too",
+			(m) => {
+				m.parts.ui.servers = [
+					{
+						id: "s",
+						command: ["s"],
+						languages: ["*"],
+						statusCommand: "open",
+						statusPage: true,
+					},
+				];
+			},
+			"parts.ui.servers[0].statusPage: statusCommand と同時には指定できません",
+		],
+		[
+			"a server's status page in an extension with no page",
+			(m) => {
+				delete (m as { page?: unknown }).page;
+				m.parts.ui.servers = [
+					{ id: "s", command: ["s"], languages: ["*"], statusPage: true },
+				];
+			},
+			"parts.ui.servers[0].statusPage: この拡張機能には page がありません",
+		],
 	])("refuses %s", (_what, change, expected) => {
 		expect(refusals(change).join("\n")).toContain(expected);
 	});
@@ -930,6 +956,16 @@ describe("no when on the extension side", () => {
 		expect(valid(draft).parts.ui?.servers[0]?.statusCommand).toBe("open");
 	});
 
+	it("takes a server's status page in an extension that has a page", () => {
+		const draft = structuredClone(docker()) as Draft;
+		draft.parts.ui.servers = [
+			{ id: "s", command: ["s"], languages: ["*"], statusPage: true },
+		];
+		const server = valid(draft).parts.ui?.servers[0];
+		expect(server?.statusPage).toBe(true);
+		expect(server?.statusCommand).toBeUndefined();
+	});
+
 	it("shows a page and lists a palette entry with no condition", () => {
 		const manifest = valid(docker());
 		expect(manifest.page).toEqual({
@@ -962,6 +998,35 @@ describe("no when on the extension side", () => {
 			},
 			{ id: "pr", title: "PR を見る", when: { taskHas: "pr" } },
 			{ id: "plain", title: "Plain" },
+		]);
+	});
+
+	it("takes command.fileTree entries, with a row's kind as their when", () => {
+		const draft = docker() as Draft;
+		draft.command.fileTree = [
+			{ id: "lint", title: "Lint" },
+			{ id: "build", title: "Build here", when: { pathIs: "folder" } },
+		];
+		expect(valid(draft).command?.fileTree).toEqual([
+			{ id: "lint", title: "Lint" },
+			{ id: "build", title: "Build here", when: { pathIs: "folder" } },
+		]);
+	});
+
+	it("refuses a file tree entry whose id is taken or whose when is another", () => {
+		expect(
+			refusals((m) => {
+				m.command.task = [{ id: "diff", title: "Diff" }];
+				m.command.fileTree = [
+					{ id: "open", title: "Open" },
+					{ id: "diff", title: "Diff" },
+					{ id: "x", title: "X", when: { pathIs: "link" } },
+				];
+			}),
+		).toEqual([
+			"command.fileTree[0].id: open はこのマニフェストの command.palette、command.task か command.fileTree で既にサブコマンドになっています。1 つの id が実行するサブコマンドは 1 つです",
+			"command.fileTree[1].id: diff はこのマニフェストの command.palette、command.task か command.fileTree で既にサブコマンドになっています。1 つの id が実行するサブコマンドは 1 つです",
+			"command.fileTree[2].when.pathIs: file か folder にしてください",
 		]);
 	});
 

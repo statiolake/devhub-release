@@ -37,11 +37,19 @@ import type {
 	EditorLocalSettingsWire,
 	EditorSettingsWire,
 	EditorThemeWire,
+	EditorFileTreeViewWire,
 	EditorViewWire,
 	ShellOutcomeWire,
 	ShellRequestWire,
+	EditorPathDoneWire,
+	EditorTreeOpWire,
 } from "../../ipc/contract.js";
 import type { EditorCommandWire } from "../../ipc/extensionBroker.js";
+import type {
+	FileTreeCommandContextWire,
+	FileTreeCommandsWire,
+} from "../../ipc/extensionManifest.js";
+import { isWithin } from "../../model/fileTreeCommands.js";
 import { CHANNELS } from "../../ipc/contract.js";
 import {
 	isBrowserOpener,
@@ -183,6 +191,23 @@ export interface EditorHostPorts {
 		workspaceId: string,
 		path: string,
 		where: BrowserOpener,
+	): Promise<void>;
+	/** Put a path of this Mac in the Trash (`shell.trashItem`): the file tree's trash. */
+	trash(path: string): Promise<void>;
+	/** Show a path of this Mac in Finder (`shell.showItemInFolder`). */
+	revealInFinder(path: string): void;
+	/** The enabled extensions' file tree entries (`command.fileTree`), in the configuration's order. */
+	fileTreeEntries(): readonly FileTreeCommandsWire[];
+	/**
+	 * A file tree entry of `repository` chosen in `workspaceId`'s tree: its
+	 * subcommand through the broker with the paths (`AppController`); an
+	 * entry no enabled extension has is refused.
+	 */
+	runFileTreeEntry(
+		workspaceId: string,
+		repository: string,
+		id: string,
+		context: FileTreeCommandContextWire,
 	): Promise<void>;
 }
 
@@ -375,7 +400,11 @@ export class EditorHost {
 				...(hotExit.length === 0 ? {} : { hotExit }),
 				...(kept === undefined
 					? {}
-					: { views: kept.views, settings: kept.settings }),
+					: {
+							views: kept.views,
+							settings: kept.settings,
+							fileTree: kept.fileTree,
+						}),
 			};
 		});
 		handle(
@@ -493,7 +522,7 @@ export class EditorHost {
 		});
 		listen(
 			CHANNELS.editorFlushed,
-			(event, views: unknown, settings: unknown) => {
+			(event, views: unknown, settings: unknown, fileTree: unknown) => {
 				if (!Array.isArray(views))
 					throw new Error("the Editor's views are not a list");
 				if (
@@ -506,6 +535,7 @@ export class EditorHost {
 				this.flushedViews.set(event.sender.id, {
 					views: views as EditorViewWire[],
 					settings: settings as EditorLocalSettingsWire,
+					fileTree: fileTreeView(fileTree),
 				});
 				const waiting = this.flushing.get(event.sender.id) ?? [];
 				this.flushing.delete(event.sender.id);
@@ -565,11 +595,53 @@ export class EditorHost {
 		handle(CHANNELS.renameEditorPath, (event, from: unknown, to: unknown) =>
 			this.filesOf(event.sender).machine.rename(absolute(from), absolute(to)),
 		);
-		handle(CHANNELS.copyEditorPath, (event, from: unknown, to: unknown) =>
-			this.filesOf(event.sender).machine.copy(absolute(from), absolute(to)),
-		);
 		handle(CHANNELS.deleteEditorPath, (event, path: unknown) =>
 			this.filesOf(event.sender).machine.remove(absolute(path)),
+		);
+		handle(CHANNELS.editorTreeOp, (event, op: unknown) =>
+			this.filesOf(event.sender).machine.treeOp(treeOpRequest(op)),
+		);
+		handle(CHANNELS.revealEditorPath, (event, path: unknown) => {
+			const workspace = this.workspaceOf(event.sender);
+			if (workspace.machine !== "local")
+				return {
+					kind: "failed",
+					reason: `このワークスペースは ${workspace.machine.replace(/^ssh:/u, "")} にあるため、Finder では表示できません`,
+				} satisfies EditorPathDoneWire;
+			this.ports.revealInFinder(absolute(path));
+			return { kind: "done" } satisfies EditorPathDoneWire;
+		});
+		handle(CHANNELS.editorFileTreeEntries, (event) => {
+			this.workspaceOf(event.sender);
+			return this.ports.fileTreeEntries();
+		});
+		handle(
+			CHANNELS.runEditorFileTreeEntry,
+			async (
+				event,
+				repository: unknown,
+				id: unknown,
+				root: unknown,
+				paths: unknown,
+			) => {
+				if (typeof repository !== "string" || typeof id !== "string")
+					throw new Error("the file tree's entry names no extension command");
+				if (!Array.isArray(paths) || paths.length === 0)
+					throw new Error("the file tree's entry has no paths");
+				const under = absolute(root);
+				const chosen = paths.map(absolute);
+				const away = chosen.find((one) => !isWithin(one, under));
+				if (away !== undefined)
+					throw new Error(`${away} はツリーのルート (${under}) の外にあります`);
+				this.workspaceOf(event.sender);
+				await this.ports.runFileTreeEntry(
+					event.sender.workspaceId,
+					repository,
+					id,
+					{ fileTree: { root: under, paths: chosen } },
+				);
+				return null;
+			},
 		);
 		listen(CHANNELS.watchEditorDirectories, (event, paths: unknown) => {
 			if (!Array.isArray(paths))
@@ -904,7 +976,7 @@ export class EditorHost {
 
 	/**
 	 * Make `workspaceId`'s Editor page ready to be discarded
-	 * (`main/shell/editorPages.ts`): it sends its session, every modified
+	 * (`main/shell/livePages.ts`): it sends its session, every modified
 	 * buffer and its windows' views, and says so. True when it has (then
 	 * `discarding`, and the view ended); false when it
 	 * runs a command (`:!`) or did not answer within `ms` (said in the log):
@@ -1023,6 +1095,10 @@ export class EditorHost {
 					if (!contents.isDestroyed())
 						contents.send(CHANNELS.editorDirectoryChanged, change);
 				},
+				// The Trash is this Mac's: a Workspace elsewhere has none to offer.
+				...(workspace.machine === "local"
+					? { trash: (path: string) => this.ports.trash(path) }
+					: {}),
 			}),
 			toolchain: new EditorFiles<FilesRuntime>(
 				() => containerFiles(this.ports, workspaceId),
@@ -1204,6 +1280,60 @@ function absolute(path: unknown): string {
 	return path;
 }
 
+/** A list of absolute paths the page sent. */
+function absolutes(paths: unknown): string[] {
+	if (!Array.isArray(paths)) throw new Error("the paths are not a list");
+	return paths.map(absolute);
+}
+
+/** The file tree's operation, as the page sent it; anything else is refused. */
+export function treeOpRequest(op: unknown): EditorTreeOpWire {
+	const r = op as Record<string, unknown> | null;
+	if (typeof r !== "object" || r === null)
+		throw new Error("the file tree's operation is not one");
+	const root = absolute(r["root"]);
+	switch (r["kind"]) {
+		case "create":
+			if (typeof r["directory"] !== "boolean")
+				throw new Error("the file tree's create does not say what it makes");
+			return {
+				kind: "create",
+				root,
+				path: absolute(r["path"]),
+				directory: r["directory"],
+			};
+		case "rename":
+			return {
+				kind: "rename",
+				root,
+				from: absolute(r["from"]),
+				to: absolute(r["to"]),
+			};
+		case "transfer": {
+			const way = r["way"];
+			if (way !== "move" && way !== "copy")
+				throw new Error(
+					"the file tree's transfer is neither a move nor a copy",
+				);
+			const outside = r["outside"] === true;
+			if (outside && way !== "copy")
+				throw new Error("files from outside the tree are only copied in");
+			return {
+				kind: "transfer",
+				root,
+				way,
+				paths: absolutes(r["paths"]),
+				folder: absolute(r["folder"]),
+				...(outside ? { outside: true as const } : {}),
+			};
+		}
+		case "trash":
+			return { kind: "trash", root, paths: absolutes(r["paths"]) };
+		default:
+			throw new Error("the file tree's operation is not one");
+	}
+}
+
 function searchRequest(request: unknown): EditorSearchRequestWire {
 	const r = request as Partial<EditorSearchRequestWire> | null;
 	if (typeof r !== "object" || r === null || typeof r.id !== "number")
@@ -1340,6 +1470,31 @@ export function editorNotice(value: unknown): EditorNoticeWire {
 interface Kept {
 	readonly views: readonly EditorViewWire[];
 	readonly settings: EditorLocalSettingsWire;
+	readonly fileTree: EditorFileTreeViewWire;
+}
+
+/** The file tree a page sent with its flush (`editorFlushed`), read. */
+export function fileTreeView(value: unknown): EditorFileTreeViewWire {
+	const one = value as Partial<Record<keyof EditorFileTreeViewWire, unknown>>;
+	if (
+		typeof value !== "object" ||
+		value === null ||
+		typeof one.root !== "string" ||
+		!Array.isArray(one.expanded) ||
+		!one.expanded.every((path) => typeof path === "string") ||
+		(one.cursor !== undefined && typeof one.cursor !== "string") ||
+		typeof one.scrollTop !== "number" ||
+		!Number.isFinite(one.scrollTop)
+	)
+		throw new Error(
+			"the Editor's file tree is not a root, folders and a scroll",
+		);
+	return {
+		root: one.root,
+		expanded: one.expanded as string[],
+		...(one.cursor === undefined ? {} : { cursor: one.cursor }),
+		scrollTop: one.scrollTop,
+	};
 }
 
 function settingKey(key: unknown): string {

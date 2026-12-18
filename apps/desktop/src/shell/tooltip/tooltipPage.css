@@ -44,7 +44,6 @@
   --tooltip-max-width: 480px;
 
   position: fixed;
-  z-index: var(--z-tooltip);
   visibility: hidden;
   display: block;
   box-sizing: border-box;
@@ -60,6 +59,12 @@
   font-size: var(--text-caption);
   line-height: var(--leading-tight);
   overflow-wrap: break-word;
+}
+
+/* A float of the window's: its tier is in the float layer
+   (`window/floats.ts`), and nowhere else. */
+:where(#floats) .tooltip-box {
+  z-index: var(--z-tooltip);
 }
 
 /* Cut short at its room: the last lines fade out at the box's

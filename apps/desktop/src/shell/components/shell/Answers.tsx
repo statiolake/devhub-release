@@ -12,6 +12,12 @@
  * several other ways on (an escalation's options beside the recommended
  * one) hands them as `alternative` together; they keep their own order.
  *
+ * What an extension contributes to the surface (`contribution`: a task's
+ * entries, review-relay's 差分を開く) is not an answer to the question: in a
+ * row it stands at the leading edge and the answers at the trailing edge, one
+ * row with the space between, so the two read apart; in a column it comes
+ * last.
+ *
  * A row never leaves its surface. When the answers do not fit on one line
  * they stand in a column at the surface's width, the default on top and
  * Cancel last; only then, and only when a label is still wider than the
@@ -28,10 +34,16 @@ import {
   type ReactNode,
 } from "react";
 
-export type AnswerRole = "default" | "alternative" | "destructive" | "cancel";
+export type AnswerRole =
+  | "contribution"
+  | "default"
+  | "alternative"
+  | "destructive"
+  | "cancel";
 
 /** Leading to trailing. */
 export const ANSWER_ROW: readonly AnswerRole[] = [
+  "contribution",
   "destructive",
   "alternative",
   "cancel",
@@ -44,6 +56,7 @@ export const ANSWER_COLUMN: readonly AnswerRole[] = [
   "alternative",
   "destructive",
   "cancel",
+  "contribution",
 ];
 
 /** Whether the answers, side by side at their own widths, are wider than their row. */
@@ -62,6 +75,17 @@ export type AnswerButtons =
   | readonly ReactElement[]
   | null
   | undefined;
+
+/** The leading group of a row: its own box, so the answers can stand apart from it. */
+function ContributionGroup({
+  children,
+}: {
+  readonly children: AnswerButtons;
+}): ReactNode {
+  if (children === null || children === undefined) return null;
+  if (Array.isArray(children) && children.length === 0) return null;
+  return <div className="mac-answers-contribution">{children}</div>;
+}
 
 export function Answers({
   className,
@@ -104,9 +128,13 @@ export function Answers({
       }
       data-column={column ? "" : undefined}
     >
-      {(column ? ANSWER_COLUMN : ANSWER_ROW).map((role) => (
-        <Fragment key={role}>{by[role] ?? null}</Fragment>
-      ))}
+      {(column ? ANSWER_COLUMN : ANSWER_ROW).map((role) =>
+        role === "contribution" && !column ? (
+          <ContributionGroup key={role}>{by[role]}</ContributionGroup>
+        ) : (
+          <Fragment key={role}>{by[role] ?? null}</Fragment>
+        ),
+      )}
     </div>
   );
 }

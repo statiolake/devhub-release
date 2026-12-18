@@ -12,10 +12,13 @@
  * untracked files are the agents' leftovers and are discarded — the log
  * says which — and unpushed commits stay on the branch, which removing a
  * worktree keeps. What keeps it: an agent in it at work, starting or
- * awaiting an answer (it is not done for long), or the person's own agents
- * in it — a mixed Workspace is never closed, and with no managed agent left
- * it leaves the orchestrator's side. Those stay in 待機 marked 要整理, with
- * the reason (`tidyReason`). The person's own Workspaces are never here.
+ * awaiting an answer (it is not done for long), or its being among the
+ * person's rows too — the person opened it (`pinned`) or their own agents
+ * are in it (「人側のサイドバーに表示されているなら残し」). Such a one is never
+ * closed here: with no managed agent left it leaves the orchestrator's side
+ * and stays the person's (`main/shell/unheldWorkspaces.ts` closes it, its
+ * folder kept, once it is on neither side and its last agent has gone).
+ * Those stay in 待機 marked 要整理, with the reason (`tidyReason`).
  */
 
 import { describeFailure } from "../../model/describeFailure.js";
@@ -26,6 +29,8 @@ export const AUTO_CLOSE_DELAY_MS = 60_000;
 export interface DoneWorkspace {
 	readonly id: string;
 	readonly label: string;
+	/** The person opened it (`pinned`): among their rows whatever is in it. */
+	readonly pinned: boolean;
 	/** The person's own agents in it. */
 	readonly personAgents: number;
 	/** The orchestrator's agents in it. */
@@ -43,8 +48,14 @@ export interface DoneWorkspace {
 /** Why a done Workspace is not closed by itself; undefined: it is closed. */
 export function tidyReason(workspace: DoneWorkspace): string | undefined {
 	if (workspace.personAgents > 0) return "人のエージェントあり";
+	if (workspace.pinned) return "人のサイドバーにある";
 	if (workspace.busy) return "エージェントが動作中";
 	return undefined;
+}
+
+/** Among the person's rows too (`sidebarWorkspaces`): theirs, never closed here. */
+function onPersonsSide(workspace: DoneWorkspace): boolean {
+	return workspace.pinned || workspace.personAgents > 0;
 }
 
 /** What a close came to. */
@@ -116,7 +127,7 @@ export class AutoCloser {
 		const closable = new Set<string>();
 		const reasons = new Map<string, string>();
 		for (const workspace of done) {
-			if (workspace.personAgents > 0 && workspace.managedAgents === 0) {
+			if (onPersonsSide(workspace) && workspace.managedAgents === 0) {
 				if (!this.#released.has(workspace.id)) {
 					this.#released.add(workspace.id);
 					this.ports.release(workspace);

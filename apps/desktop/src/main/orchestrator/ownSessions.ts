@@ -14,9 +14,15 @@
  *   (`startOwnSession`); the call that got its id closes it when it ends,
  *   answered, failed or timed out (`quickAsk`'s `finally`, `forks.ts`'s
  *   close).
- * - **Swept at startup.** No call survives DevHub's restart, so every row
- *   the state file brings back marked as DevHub's own is an orphan, and is
- *   closed once the agents are wired (`orphanedOwnSessions`).
+ * - **Reaped when nobody holds it** (statiolake/project-items#358). A
+ *   session is held by the call that started it from its row's creation
+ *   until that call closes it (`OwnSessionPorts.hold`/`close`). A row marked
+ *   as DevHub's own that no call holds is closed: at startup (no call
+ *   survives a restart, so every such row the state file brings back) and
+ *   at each reaping pass after (`OWN_SESSION_REAP_MS`), so a close that
+ *   failed — its row left "stop failed", 後片付けの処理が完了しませんでした —
+ *   is tried again until it goes, never left open in silence
+ *   (`ownSessionsToClose`). One rule for every role and every cause.
  */
 
 /** The meta key that marks a session as DevHub's own, with its role. */
@@ -42,22 +48,47 @@ export function isOwnSession(
 	);
 }
 
-/** The rows a restart brought back that are DevHub's own: every one an orphan. */
-export function orphanedOwnSessions<
-	T extends { readonly meta?: Readonly<Record<string, string>> | undefined },
->(agents: readonly T[]): readonly T[] {
-	return agents.filter((agent) => isOwnSession(agent.meta));
+/** How often rows of DevHub's own that no call holds are closed again. */
+export const OWN_SESSION_REAP_MS = 60_000;
+
+/**
+ * The rows that are DevHub's own and that no call holds (`held`: the ids of
+ * the sessions whose calls are running): each to be closed. One whose stop
+ * is under way is left to it. At startup nothing is held: every such row
+ * the state brought back.
+ */
+export function ownSessionsToClose<
+	T extends {
+		readonly id: string;
+		readonly meta?: Readonly<Record<string, string>> | undefined;
+		readonly controlState: { readonly kind: string };
+	},
+>(agents: readonly T[], held: ReadonlySet<string>): readonly T[] {
+	return agents.filter(
+		(agent) =>
+			isOwnSession(agent.meta) &&
+			!held.has(String(agent.id)) &&
+			agent.controlState.kind !== "stopping",
+	);
 }
 
 /** How one of DevHub's own sessions is started and closed. */
 export interface OwnSessionPorts {
 	/** Make its row: its id. Nothing to close when this throws. */
 	readonly create: () => Promise<string>;
+	/**
+	 * Its row is held by the call starting it, from now until it is closed
+	 * (`close` lets go of it): no reaping pass closes it meanwhile.
+	 */
+	readonly hold: (id: string) => void;
 	/** Mark it as DevHub's own, with its role (`OWN_SESSION_KEY`). */
 	readonly mark: (id: string) => Promise<void>;
 	/** Everything else it needs before it runs: its name, its first message. */
 	readonly setup: (id: string) => Promise<void>;
-	/** Close it: its row goes. Reports its own failure. */
+	/**
+	 * Close it: no call holds it any more, and its row goes. Reports its own
+	 * failure; a row left behind is reaped (`ownSessionsToClose`).
+	 */
 	readonly close: (id: string) => void;
 }
 
@@ -67,6 +98,7 @@ export interface OwnSessionPorts {
  */
 export async function startOwnSession(ports: OwnSessionPorts): Promise<string> {
 	const id = await ports.create();
+	ports.hold(id);
 	try {
 		await ports.mark(id);
 		await ports.setup(id);

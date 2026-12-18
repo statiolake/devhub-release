@@ -18,14 +18,14 @@
  * is on screen: a tab not in front, a page not on screen, waits for nothing.
  *
  * **Never in the page, never in the way.** It is drawn by the window's
- * document over the tab's `<webview>`, taking no input
+ * document in the tab's page slot, taking no input
  * (`shell/pageHost/BrowserOverlay.tsx`), so a page can neither see nor break it
  * and the person's moves and presses reach the page. What it shows comes
  * from the commands an Agent sends through the tab's shared debugger
  * (`DebuggerMux.onAgentCommand`) — the one road the CLI's verbs, scripts and
  * a CDP client all take — and the element boxes from the debugger
  * (`DOM.getContentQuads`), in the page's CSS pixels, scaled by the page's
- * zoom into the webview's. Both are in the document's CSS pixels, so the
+ * zoom into the view's. Both are in the document's CSS pixels, so the
  * screen's pixel ratio is the window's business, not this.
  *
  * **Only while an Agent drives the tab in front**, Agents switched on and
@@ -99,7 +99,7 @@ export function gestureOf(
 
 /**
  * A content quad of the page's (CSS pixels from its viewport's corner) as a
- * box over its webview: scaled by the page's zoom.
+ * box over its view: scaled by the page's zoom.
  */
 export function toPane(quad: readonly number[], zoom: number): PaneRect {
 	const xs = [quad[0]!, quad[2]!, quad[4]!, quad[6]!].map((v) => v * zoom);

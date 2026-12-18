@@ -185,7 +185,6 @@
   position: absolute;
   top: var(--space-3);
   left: var(--space-3);
-  z-index: var(--z-popover);
   display: flex;
   align-items: center;
   max-width: 240px;
@@ -199,6 +198,12 @@
   color: var(--primary);
   pointer-events: none;
   animation: pane-drop-in var(--motion-fast) var(--ease-enter);
+}
+
+/* A float of the window's: its tier is in the float layer
+   (`window/floats.ts`), and nowhere else. */
+:where(#floats) .pane-drag-ghost {
+  z-index: var(--z-popover);
 }
 
 .pane-drag-ghost-label {

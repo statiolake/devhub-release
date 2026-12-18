@@ -1,0 +1,209 @@
+/*
+ * A browser page's overlay (`PageOverlayApp.tsx`): DevHub's own view over a
+ * page an Agent operates (`main/browser/tabViews.ts`, rule e). Its ground is
+ * clear — nothing paints the body — so only what it draws is seen over the
+ * page. The note and its button are the pane's (`pageHost.css`).
+ */
+
+/* The guard: the whole overlay takes every press, scroll and drag, so the
+   page hears none. Nothing of it is drawn over the page until the person
+   reaches for it; then, at its foot, who has it and the take-over, as a
+   float that arrives in place. */
+.browser-guard {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  padding: var(--space-3);
+  pointer-events: auto;
+}
+
+.browser-guard-note {
+  max-width: 100%;
+  border-bottom: 0;
+  border-radius: var(--radius-large);
+  box-shadow: var(--elevation-float);
+  opacity: 0;
+  transition: opacity var(--motion-fast) var(--ease-standard);
+}
+
+.browser-guard:hover .browser-guard-note {
+  opacity: 1;
+}
+
+/* The Agent's cursor and the comment pins, under the guard's note: they
+   take no input of their own. The colours are the cursor's own, not the
+   theme's: it reads on any page. */
+.browser-overlay {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  font:
+    600 11px/1.3 system-ui,
+    -apple-system,
+    sans-serif;
+}
+
+.browser-overlay > * {
+  position: absolute;
+  pointer-events: none;
+}
+
+.browser-agent-cursor {
+  left: 0;
+  top: 0;
+  /* The drawing states its own size (`PageOverlayApp.tsx`). */
+  line-height: 0;
+  transition-property: transform;
+  transition-timing-function: var(--ease-standard);
+  will-change: transform;
+}
+
+.browser-agent-cursor svg {
+  filter: drop-shadow(0 1px 2px var(--over-page-shadow));
+}
+
+.browser-agent-cursor path {
+  fill: var(--over-page-agent-deep);
+  stroke: var(--over-page-ink);
+  stroke-width: 1.6;
+  stroke-linejoin: round;
+}
+
+.browser-agent-typing {
+  position: absolute;
+  left: 16px;
+  top: 16px;
+  padding: 1px var(--space-1);
+  border-radius: var(--radius-medium);
+  background: var(--over-page-agent);
+  color: var(--over-page-ink);
+  font-size: var(--text-caption);
+  animation: browser-agent-blink calc(2 * var(--motion-slower)) steps(2)
+    infinite;
+}
+
+@keyframes browser-agent-blink {
+  50% {
+    opacity: 0.55;
+  }
+}
+
+.browser-agent-ripple {
+  width: var(--space-6);
+  height: var(--space-6);
+  margin: calc(-1 * var(--space-3)) 0 0 calc(-1 * var(--space-3));
+  border: 2px solid var(--over-page-agent);
+  border-radius: var(--radius-pill);
+  animation: browser-agent-ripple var(--motion-slower) var(--ease-enter)
+    forwards;
+}
+
+@keyframes browser-agent-ripple {
+  from {
+    opacity: 0.9;
+    transform: scale(0.3);
+  }
+
+  to {
+    opacity: 0;
+    transform: scale(1.4);
+  }
+}
+
+.browser-agent-box {
+  border-radius: var(--radius-medium);
+  box-shadow:
+    0 0 0 2px color-mix(in srgb, var(--over-page-agent) 70%, transparent),
+    0 0 0 var(--space-1)
+      color-mix(in srgb, var(--over-page-agent) 18%, transparent);
+}
+
+.browser-agent-box-label {
+  position: absolute;
+  left: -2px;
+  bottom: calc(100% + 6px);
+  max-width: 320px;
+  overflow: hidden;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-medium);
+  background: var(--over-page-label);
+  color: var(--over-page-ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.browser-agent-box-label[data-below] {
+  top: calc(100% + 6px);
+  bottom: auto;
+}
+
+.browser-agent-look {
+  inset: 0;
+  box-shadow: inset 0 0 0 2px
+    color-mix(in srgb, var(--over-page-agent) 55%, transparent);
+  opacity: 0;
+  animation: browser-agent-look calc(2 * var(--motion-slower)) var(--ease-enter);
+}
+
+@keyframes browser-agent-look {
+  0% {
+    opacity: 0;
+  }
+
+  25% {
+    opacity: 1;
+  }
+
+  100% {
+    opacity: 0;
+  }
+}
+
+.browser-pin-outline {
+  border-radius: var(--radius-small);
+  box-shadow: 0 0 0 2px
+    color-mix(in srgb, var(--over-page-pin) 85%, transparent);
+}
+
+.browser-pin-mark {
+  display: flex;
+  /* Where it is and how wide, as main lays its box: `model/pinMark.ts`. */
+  height: var(--control-height-small);
+  box-sizing: border-box;
+  align-items: center;
+  justify-content: center;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-pill);
+  background: var(--over-page-pin);
+  box-shadow:
+    0 0 0 2px var(--over-page-ink),
+    0 1px 2px var(--over-page-shadow);
+  color: var(--over-page-ink);
+  font:
+    700 11px/1 system-ui,
+    -apple-system,
+    sans-serif;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .browser-agent-cursor {
+    transition: none;
+  }
+
+  .browser-agent-typing {
+    animation: none;
+  }
+
+  .browser-agent-ripple {
+    animation: none;
+    opacity: 0.6;
+  }
+
+  .browser-agent-look {
+    animation: none;
+    opacity: 0.7;
+  }
+}

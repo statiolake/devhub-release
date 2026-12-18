@@ -31,6 +31,7 @@ import {
 	EXTENSION_CHANNELS,
 	type ExtensionInstalledWire,
 	type ExtensionStatusWire,
+	type UpdateAsk,
 } from "../ipc/extensions.js";
 import {
 	TRUST_CHANNELS,
@@ -117,8 +118,8 @@ const devhubSettings: SettingsApi = {
 			>,
 	},
 	extensions: {
-		status: (refresh: boolean) =>
-			ipcRenderer.invoke(EXTENSION_CHANNELS.status, refresh) as Promise<
+		status: (updates: UpdateAsk) =>
+			ipcRenderer.invoke(EXTENSION_CHANNELS.status, updates) as Promise<
 				readonly ExtensionStatusWire[]
 			>,
 		install: (repository: string, tag: string) =>

@@ -32,6 +32,7 @@ export function RecentlyClosed({ rows, onDismiss }: RecentlyClosedProps) {
 
   return (
     <Picker
+      preview="none"
       title="最近閉じた項目"
       question={undefined}
       items={items}

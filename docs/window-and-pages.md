@@ -27,7 +27,9 @@ and the arrangement to each region's rectangle; the document runs it
 (`shell/window/arrangement.tsx`) against its own size and the `LayoutState`
 main pushes, and draws each region as an absolutely positioned element at
 its rectangle (`ShellDocument.tsx`). A region not on screen is kept, laid
-out where it was, and skipped (`content-visibility: hidden`, `inert`).
+out where it was, and skipped (`content-visibility: hidden`, `inert`),
+while its Workspace was shown recently; every other Workspace's are
+discarded ([Pages of Workspaces not shown recently](#pages-of-workspaces-not-shown-recently)).
 No region makes a stacking context but the floating Sidebar, so a popover,
 a menu, a sheet, a toast and the tooltip sit in **one stacking order**, the
 z tiers of `tokens.css` (`--z-*`); `window/stacking.test.ts` holds
@@ -62,7 +64,7 @@ the notices, the picker — each keyed by the instance id main gave the region
 (`main/shell/regionInstances.ts`), never by which renderer asked.
 
 Only main ends an instance, and only when it decides that the region goes:
-its Workspace closed, its Editor was discarded (`editorPages.ts`), or the
+its Workspace closed, its pages were discarded (`livePages.ts`), or the
 document started over. Starting over means that a new document committed
 in the main frame (`did-navigate`: a reload, or the renderer reloaded after
 a crash). The document's own webviews and frames loading are not a restart
@@ -194,35 +196,49 @@ screen.
 
 ## What holds a Workspace open
 
-A Workspace stays open while one of these holds it, and only these
-(`main/shell/unheldWorkspaces.ts`):
+The rule (the person: 「人側のサイドバーに表示されているなら残し、もうされてな
+いなら閉じる」): once the last Agent in a Workspace has gone, it stays if it
+is among the person's rows of the Sidebar, and is closed if it is not.
+"Among the person's rows" is the Sidebar's own fact
+(`sidebarWorkspaces(...).rows` in `ipc/appShell.ts`), read by the rule and
+never restated: the person opened it (`pinned`: `Cmd+Q F`, `Cmd+Q I`,
+`devhub --tell` from their side), or an Agent of theirs is in it
+(`holdsOwnAgents`). So a Workspace stays open while one of these holds it,
+and only these (`main/shell/unheldWorkspaces.ts`):
 
-| what holds it                                                                          | until                                                                                                                        |
-| -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| it is Scratch, or the Orchestrator row's own                                           | always                                                                                                                       |
-| the person opened it (`pinned`: `Cmd+Q F`, `Cmd+Q I`, `devhub --tell` from their side) | the person closes it; its last Agent closing leaves its row where it is (above)                                              |
-| the orchestrator holds it (`managed`)                                                  | its work is done: DevHub closes it, or leaves it to the person's agents in it (`docs/orchestrator.md`, "Done is not a lane") |
-| an Agent is in it                                                                      | its last Agent has gone                                                                                                      |
+| what holds it                                | until                                                                           |
+| -------------------------------------------- | ------------------------------------------------------------------------------- |
+| it is Scratch, or the Orchestrator row's own | always                                                                          |
+| it is among the person's rows                | the person closes it; its last Agent closing leaves its row where it is (above) |
+| an Agent is in it                            | its last Agent has gone                                                         |
+
+Being the orchestrator's (`managed`) does not hold it. A Workspace drawn
+only under the Orchestrator row is closed like any other once its last
+Agent has gone — one whose task is still open (a stopped member's, 再開可)
+included: resuming that member opens its folder again
+(`model/resumeObstacle.ts`). One whose work is done is the done sweep's
+(`docs/orchestrator.md`, "Done is not a lane"), which closes it its own way,
+its worktree removed; the done sweep never closes one among the person's
+rows, it only leaves it to them. One closer for each Workspace: the very
+last step (what becomes of the worktree) differs, the rule does not.
 
 What decorates a Workspace does not hold it: its terminals, its Editor and
 the buffers it keeps over a restart, its browser tabs (shown or kept), its
 tree and the window's region instances for it, comments and pins.
 They go with it.
 
-A Workspace held only by its Agents is one DevHub opened for them — a
-session resumed by `devhub --tell agent resume` into a folder that was not
-open, or one the orchestrator let go of with the person's agents in it.
-It is among the person's rows while one of theirs is in it
-(`holdsOwnAgents`), and once the last has gone nothing draws it and
-nothing would ever close it, so DevHub does: once it has stayed so for a
-minute (read again then, so an Agent being started in it keeps it), closed
-as `devhub --tell workspace close --worktree keep --terminals close` closes
-it — its folder, a worktree included, kept. Unsaved Editor buffers are not
-discarded: that close is refused, said on the notice, and not tried again
-while it stays so. The rule is read off the projection at every change
+A Workspace nothing holds is closed once it has stayed so for a minute (read
+again then, so an Agent being started in it keeps it), as
+`devhub --tell workspace close --worktree keep --terminals close` closes it
+— its folder, a worktree included, kept: nobody asked for it to go. Unsaved
+Editor buffers are not discarded: that close is refused, said on the notice
+(`[workspace.unheld_close_failed]` with why), and not tried again while it
+stays so. The rule is read off the projection at every change
 (`projectionChanged`), not at one close path, so every way the last Agent
-goes — the person, the orchestrator, a crash — reaches it. The
-orchestrator's done sweep is read the same way.
+goes — the person, the orchestrator, a crash — and every way a Workspace
+leaves the person's rows reaches it: the person closing one the orchestrator
+holds too only unpins it, and once no Agent is left in it the same rule
+closes it. The orchestrator's done sweep is read the same way.
 
 ## What was closed comes back: `Cmd+Q Shift+T`
 
@@ -556,7 +572,15 @@ its keys then go to its guest. A region that was placed while it was hidden
 (a hidden element takes no focus) takes the keys when it comes on screen
 (`regionShown`), and nothing takes the focus by itself from another region
 (`mayTakeFocus`): a terminal mounting, or a field appearing, may take it only
-inside the region it already is in, or in the region main placed.
+inside the region it already is in, or in the region main placed. An Editor
+is one more such taker (`EditorController.mayTakeKeys`): its own steps — a
+window made current, a write or a read landing, a file changed on disk —
+move the focus among its own windows, its chrome and its command line, and
+never out of another pane. Its current window is not where the keys are
+(it stays on its window while a terminal beside it has them); the tree's
+focused pane is. Before, a `:w` landing just after a click into a terminal
+beside the Editor could put the focus back in the Editor, and the tree followed
+it there as if the person had pressed the Editor.
 
 Every move of the focus from one region to another is told back to main
 (`CHANNELS.contentFocused`), which is where the keys' surface comes from
@@ -791,6 +815,79 @@ pane too, unless the person let it have that pane. The browser's
 verbs are in [browser.md](browser.md). The bundled `/devhub-terminal` skill
 says when and how.
 
+## Pages of Workspaces not shown recently
+
+Every open Workspace's tree used to be in the document, its pages with it
+(each terminal, Agent, browser pane and group chat at its pane), and its
+page host and Editor once it had been shown: the DOM, the pty host's views
+and the document's idle work grew with every Workspace open and visited
+(project-items#40 item 6, #275). Now there is **one rule for every
+per-Workspace page** (`main/shell/livePages.ts`): the pages live for the
+Workspace on screen and the others shown most recently, `LIVE_WORKSPACES`
+(4) in all; every other Workspace's are discarded, and made again when it
+is shown.
+
+- **What is discarded**: its tree's regions (`TreeEntry.discarded`:
+  `windowRegions` lays neither the tree's own UI nor its pages), its page
+  host's instance (`RegionInstances`) and its Editor page. A terminal's
+  region going detaches its view, so the pty host's `PtyView` (its engine
+  and history copy) goes too.
+- **What is kept, and where**: what the pages draw was never theirs. A
+  terminal's screen and history are the pty host's, which gives a view made
+  again its snapshot; a conversation, its transcript and its draft are
+  main's (the composer sends its draft as it goes); the browser's tabs are
+  main's views (`tabViews.ts`), and the page host asks for its chrome as it
+  mounts; the group chat is main's and draws nothing while hidden; the
+  board keeps its scroll per entry (`orchestratorHistory.ts`). The Editor
+  page sends everything before it goes (`EditorHost.retire`): its session,
+  its modified buffers, each window's view and the file tree — its folders
+  open, its cursor and its scroll (`FileTree.kept`,
+  `EditorStartWire.fileTree`) — and a page that cannot (a command running,
+  no answer) keeps its whole Workspace live, its windows being panes of
+  that tree ([editor.md](editor.md), "Pages kept").
+- **What only the document held** is how a page was looked at: where a
+  conversation was scrolled to (by entry, as a parked one is) and where a
+  terminal was scrolled back into its history (by its first row among the
+  engine's, `VtFrame.top` and `back`). It is kept in the document, which
+  outlives every region in it, under the page's name, written as the region
+  goes and taken back as it is made again (`shell/window/keptViews.ts`); a
+  view at its default (following the end, at the bottom) is not kept. A
+  document started over has only main's facts, as before.
+- **An extension's page is not discarded** with its Workspace
+  (`DISCARD_KEEPS`): its frames hold what only the extension knows, and the
+  extension API has no way to save and restore it (`Storage` is the
+  extension's, not a page's view). Its region and its Workspace's page host
+  stay while its pane does; everything else of the Workspace goes. A
+  contract for it (a page saying its state as it goes and given it back as
+  it opens) would be the extension API's next step if these pages are
+  found to cost.
+- **Coming back** to a discarded Workspace lays its tree in the same frame
+  the document foresees the move in (`#foresee`: a tree on screen is laid
+  whatever `discarded` says); its terminals attach again, its Editor is made
+  again as `:restart` makes it. The Editor that went stopped hearing the
+  tree and its slots as its region went (`mountEditor`'s stop), so the
+  slots laid again are the new one's alone.
+
+Measured with `test/perf/navigation.mjs --busy` (Xvfb, 4 CPUs, the window
+at rest on alpha after every Workspace was shown once):
+
+| Workspaces besides alpha | DOM nodes before | after | idle thread before | after |
+| ------------------------ | ---------------- | ----- | ------------------ | ----- |
+| 0                        | 1693             | 1693  | 2.9%               | 3.0%  |
+| 8                        | 2595             | 2222  | 2.7%               | 2.6%  |
+| 24                       | 4393             | 3374  | 3.6%               | 3.2%  |
+
+With 8 more, the hidden trees went from 12 regions (417 elements) to 3 (127)
+and the hidden pages from 16 (433) to 5 (136); what still grows with the
+Workspaces is their Sidebar rows (510 of the 1540 elements at 24). The idle
+thread is noise-level either way: hidden regions were already skipped by
+`content-visibility`, so the gain is in the document's size (nodes, heap,
+what a style recalculation walks), not in idle CPU. Switching to a
+Workspace shown recently is unchanged (its tree is still there); to one
+whose pages were discarded took 67 ms to settle (its first frame 17 ms,
+the page's own 87 ms), its regions made again. The compositing cost
+of the hidden regions on macOS's GPU is not measured here.
+
 ## Every command, by name: `Cmd+Q :`
 
 `Cmd+Q :` opens the command line (`open_command_line`), described with its
@@ -1012,7 +1109,10 @@ entry**, as a browser keeps scroll and form state per entry
   per file (`orchestratorMemory.ts`), which is the same thing for them;
 - **a conversation's transcript and a terminal** keep their own: every
   Agent's pane stays mounted while another is shown, so it is where it was
-  left. A terminal's scrollback is tmux's.
+  left; one whose Workspace's pages were discarded is put back where it was
+  from the document's kept views ([Pages of Workspaces not shown
+  recently](#pages-of-workspaces-not-shown-recently)). A terminal's
+  scrollback is the pty host's.
 
 ### The Orchestrator pane and the model
 

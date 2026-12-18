@@ -124,3 +124,44 @@ describe("a line to type", () => {
     expect(onDismiss).toHaveBeenCalledWith();
   });
 });
+
+describe("its preview column (#320)", () => {
+  const session = {
+    place: { kind: "local" as const, path: "/w/api" },
+    profileId: "claude",
+    cli: "Claude",
+    session: "s-1",
+    cwd: "/w/api",
+  };
+
+  it("is there from the first frame where the asker declares it, before any row with a session has come", () => {
+    render(
+      <QuickPick
+        request={{
+          title: "Scratch: 分割",
+          question: "開くもの",
+          rows: [{ label: "新しいターミナル" }],
+          sessionPreview: true,
+        }}
+        onDismiss={() => {}}
+      />,
+    );
+    expect(document.querySelector(".picker.has-preview")).not.toBeNull();
+    expect(document.querySelector(".picker-aside")).not.toBeNull();
+  });
+
+  it("is never there where the asker does not declare it, even for a row that carries a session", () => {
+    render(
+      <QuickPick
+        request={{
+          title: "Scratch: 分割",
+          question: "開くもの",
+          rows: [{ label: "エージェントを再開", session }],
+        }}
+        onDismiss={() => {}}
+      />,
+    );
+    expect(document.querySelector(".picker.has-preview")).toBeNull();
+    expect(document.querySelector(".picker-aside")).toBeNull();
+  });
+});

@@ -13,6 +13,7 @@
 import type { AppearanceBridge } from "../ipc/contract";
 import type { AppAppearance } from "../ipc/appShell";
 import { pageBridge } from "./bridge";
+import { floatLayer } from "./window/floats";
 
 /** How long the badge stays up after the last change. */
 export const SHOWN_MS = 900;
@@ -53,7 +54,8 @@ export function installZoomIndicator(document: Document): () => void {
         fontVariantNumeric: "tabular-nums",
         transition: "opacity 150ms linear",
       } satisfies Partial<CSSStyleDeclaration>);
-      document.body.append(badge);
+      // A float of the window's (`window/floats.ts`).
+      floatLayer(document).append(badge);
     }
     // The page is zoomed by `factor`; the badge is not.
     const px = (n: number) => `${String(n / factor)}px`;

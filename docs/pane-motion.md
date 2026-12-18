@@ -109,16 +109,25 @@ backend, so the frame after the key shows it and the motion starts there
     says the region, the placement's number and how many. A region slow
     to be drawn (a Workspace opening) lands late with no key waiting, and
     nothing is said.
+  - **The bare region holds nothing** (`shell/window/keyboard.ts`,
+    `reached`). A region takes the focus itself only while nothing of it
+    can (a pane laid out before its page is drawn); a key there reaches
+    nothing. So a region registered or shown, and a home drawn in it (a
+    terminal's input mounted or shown, `homeShown`), complete the
+    placement whenever the focus is on the bare region, on what of it is
+    hidden, or nowhere. A surface never decides by itself that it takes
+    the keys (a pane focused in the tree is not where the keyboard is
+    placed): it says its input is drawn, and the placement decides.
   - **A landed placement is checked** (`shell/window/keyboard.ts`,
     `SETTLE_MS`): once the focus has settled, it must still be on the
     placed region's input (a terminal's, a composer) in a document that
     has the focus. One that is not (#288: a new pane drawn as placed, its
-    cursor hollow, the keys going elsewhere) is placed again, once, and
-    main's log says the region, the placement's number, where the focus
-    was and when. One that still does not hold is a notice,
-    「キーがペーンに届いていません。」 with 「もう一度」, until a check holds.
-    A pointer pressed since is the person's move, and ends the check; an
-    unfocused window defers it to when it has the focus.
+    cursor hollow, the keys going elsewhere) is not placed again behind
+    the person's back: main's log says the region, the placement's
+    number, where the focus was and when, and the notice
+    「キーがペーンに届いていません。」 with 「もう一度」 stands until a
+    check holds. A pointer pressed since is the person's move, and ends
+    the check; an unfocused window defers it to when it has the focus.
   - **A move made with the pointer is a move like a key's**: a tab
     pressed, a pane pressed (`paneAct`) begin the same wait as a pane
     command by key (`keyCommandBegan`), so what is typed after the press

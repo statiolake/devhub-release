@@ -33,6 +33,8 @@ export interface ProbeOptions {
   readonly tree: FileTree;
   readonly pickers: Pickers;
   readonly page: HTMLElement;
+  /** What the page draws in the float layer, over its box: its question, float and pickers (`mount.tsx`). */
+  readonly floats: HTMLElement;
   readonly errors: readonly string[];
   readonly cspViolations: readonly string[];
   readonly firstBackground: () => string | undefined;
@@ -58,7 +60,7 @@ function sortedPlaces(
 const plain = (p: Pos) => [p.lineNumber, p.column];
 
 export function installProbe(options: ProbeOptions): void {
-  const { controller: c, page } = options;
+  const { controller: c, page, floats } = options;
   let releaseReads: (() => void) | undefined;
   const m = () => c.current();
   /** Where `el` is in the page, in its pixels. */
@@ -506,7 +508,7 @@ export function installProbe(options: ProbeOptions): void {
             ?.hasAttribute("data-none") ?? false,
         /** A float's text at the cursor (`sayAtCursor`), if one is open. */
         float:
-          page.querySelector(".devhub-editor-float")?.textContent?.trim() ??
+          floats.querySelector(".devhub-editor-float")?.textContent?.trim() ??
           null,
       };
     },
@@ -529,7 +531,7 @@ export function installProbe(options: ProbeOptions): void {
     },
     /** The float as drawn: its box, side, whether it has the keys, its scroll, and its anchor and area. */
     float: () => {
-      const el = page.querySelector<HTMLElement>(".devhub-editor-float");
+      const el = floats.querySelector<HTMLElement>(".devhub-editor-float");
       if (!el) return null;
       const r = el.getBoundingClientRect();
       const p = page.getBoundingClientRect();

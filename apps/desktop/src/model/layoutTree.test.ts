@@ -48,6 +48,7 @@ import {
   type WorkspaceLayout,
   splitPlace,
   edgeSplit,
+  fixSize,
 } from "./layoutTree.js";
 
 const AREA = { cols: 100, rows: 40 };
@@ -1099,5 +1100,131 @@ describe("a split: as asked, a narrow one stacked", () => {
         rows: 4,
       }),
     ).toEqual({ of: "rsplit0", direction: "right" });
+  });
+});
+
+describe("a fixed pane keeps its size whatever becomes of the others", () => {
+  // Cells of 10 x 20 pixels; a pane not fixed keeps 20 columns at least.
+  const area = {
+    cols: 120,
+    rows: 40,
+    least: { cols: 20 },
+    cell: { width: 10, height: 20 },
+  };
+  const tree = { id: "rtree0001", of: "editor" } as const;
+  const widths = (layout: WorkspaceLayout, at = area) =>
+    Object.fromEntries(layOut(layout, at).map((one) => [one.id, one.width]));
+  /** The tree (30 columns, fixed) left of a and b, side by side. */
+  const three = () =>
+    edgeSplit(
+      split(single(t("a")), "a", "right", t("b"), { focus: true }),
+      "a",
+      "left",
+      tree,
+      { cells: 30, focus: false },
+      area,
+    );
+
+  it("the file tree comes fixed: panes made, closed, evened and the window resized leave its width", () => {
+    let layout = three();
+    expect(leaves(layout).find((one) => one.id === tree.id)?.fixed).toEqual({
+      width: 300,
+    });
+    expect(widths(layout)).toEqual({ [tree.id]: 30, a: 45, b: 45 });
+    layout = split(layout, "b", "right", t("c"), { focus: true });
+    expect(widths(layout)[tree.id]).toBe(30);
+    layout = remove(layout, "a")!;
+    layout = remove(layout, "c")!;
+    expect(widths(layout)).toEqual({ [tree.id]: 30, b: 90 });
+    expect(widths(equalize(layout))[tree.id]).toBe(30);
+    expect(widths(layout, { ...area, cols: 200 })).toEqual({
+      [tree.id]: 30,
+      b: 170,
+    });
+  });
+
+  it("only a resize of the pane itself changes its size; another's trades with the panes not fixed", () => {
+    const layout = three();
+    const other = resize(layout, "b", { width: 40 }, area);
+    expect(widths(other)).toEqual({ [tree.id]: 30, a: 50, b: 40 });
+    const own = resize(layout, tree.id, { width: 20 }, area);
+    expect(widths(own)[tree.id]).toBe(20);
+    expect(leaves(own).find((one) => one.id === tree.id)?.fixed).toEqual({
+      width: 200,
+    });
+    // With no pane but fixed ones to trade with, a resize is refused.
+    const alone = remove(layout, "a")!;
+    expect(() => resize(alone, "b", { width: 40 }, area)).toThrow(
+      LayoutRefusal,
+    );
+  });
+
+  it("a border of it dragged sets its size, in pixels", () => {
+    const layout = divide(three(), 0, [], [250, 400, 500]);
+    expect(leaves(layout).find((one) => one.id === tree.id)?.fixed).toEqual({
+      width: 250,
+    });
+    expect(widths(layout)[tree.id]).toBe(25);
+  });
+
+  it("fixing and freeing move nothing", () => {
+    const two = split(single(t("a")), "a", "right", t("b"), {
+      focus: true,
+      share: 1 / 3,
+    });
+    const fixed = fixSize(two, "a", "on", area);
+    expect(leaves(fixed).find((one) => one.id === "a")?.fixed).toEqual({
+      width: 800,
+      height: 800,
+    });
+    expect(widths(fixed)).toEqual(widths(two));
+    expect(fixSize(fixed, "a", "on", area)).toBe(fixed);
+    const freed = fixSize(fixed, "a", "toggle", area);
+    expect(leaves(freed).find((one) => one.id === "a")?.fixed).toBeUndefined();
+    expect(widths(freed)).toEqual(widths(two));
+    // The tree freed keeps its 30 columns, and shares by them from now on:
+    // 30 : 45 of 120 once a is gone.
+    const tree3 = fixSize(three(), tree.id, "off", area);
+    expect(widths(tree3)).toEqual({ [tree.id]: 30, a: 45, b: 45 });
+    expect(widths(remove(tree3, "a")!)[tree.id]).toBe(48);
+  });
+
+  it("the edges: a window too narrow takes from the fixed panes, which come back; all fixed share by weight", () => {
+    const layout = three();
+    // 50 columns: a and b keep their 20 each, the tree gives way to 10.
+    expect(widths(layout, { ...area, cols: 50 })).toEqual({
+      [tree.id]: 10,
+      a: 20,
+      b: 20,
+    });
+    expect(widths(layout)[tree.id]).toBe(30);
+    // Every child fixed: the weights alone.
+    const all = fixSize(
+      fixSize(
+        split(single(t("a")), "a", "right", t("b"), { focus: true }),
+        "a",
+        "on",
+        area,
+      ),
+      "b",
+      "on",
+      { ...area, cols: 100 },
+    );
+    expect(widths(all)).toEqual({ a: 60, b: 60 });
+  });
+
+  it("is placed in pixels by the same rule, and read back from the state file", () => {
+    const layout = three();
+    const { panes } = layOutPixels(
+      layout.tabs[0]!,
+      { x: 0, y: 0, width: 1202, height: 800 },
+      1,
+    );
+    expect(panes.get(tree.id)?.width).toBe(300);
+    expect(panes.get("a")?.width).toBe(450);
+    const back = readLayout(JSON.parse(JSON.stringify(layout)))!;
+    expect(leaves(back).find((one) => one.id === tree.id)?.fixed).toEqual({
+      width: 300,
+    });
   });
 });

@@ -251,6 +251,10 @@ export default defineConfig({
         "token-manager": fileURLToPath(
           new URL("./token-manager.html", import.meta.url),
         ),
+        // A browser page's overlay (`src/pageOverlay/main.tsx`).
+        "page-overlay": fileURLToPath(
+          new URL("./page-overlay.html", import.meta.url),
+        ),
         // The window's diagrams frame (`src/shell/conversation/mermaid.ts`).
         "mermaid-frame": fileURLToPath(
           new URL("./mermaid-frame.html", import.meta.url),

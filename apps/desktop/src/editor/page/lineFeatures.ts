@@ -47,10 +47,9 @@ export function lineFeatures(
             endColumn: completions.to + 1,
           };
           const items: CompletionItem[] = completions.items.map((item, i) => ({
-            // A command's row is its title, then its name as typed (the
-            // label's own detail), matched on both.
+            // A row is an Editor completion's: what it inserts, then the
+            // short detail small and dim at the right.
             label: item.label,
-            ...(item.name === undefined ? {} : { labelDetail: item.name }),
             insertText: item.insert,
             filterText: item.match ?? item.label,
             sortText: String(i).padStart(4, "0"),

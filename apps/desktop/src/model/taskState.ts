@@ -319,6 +319,8 @@ export interface WorkflowStepFacts {
   readonly status: "matched" | "unmatched" | "unread" | "ambiguous";
   readonly name?: string | undefined;
   readonly candidates?: readonly string[] | undefined;
+  /** `unread`: why (absent: a read on its way). */
+  readonly unread?: CardsUnread | undefined;
 }
 
 /**
@@ -350,11 +352,15 @@ export function workflowStepWords(workflow: WorkflowStepFacts | undefined):
         project,
         anomaly: false,
       };
-    case "unread":
+    // A fact not read: read through at once, so 読み込み中 — or why not
+    // (the read failed, the rate limit), as the task's state says it.
+    case "unread": {
+      const why = workflow.unread ?? { kind: "reading" };
       return {
-        step: "ステップ未確定 (GitHub から読み込み中)",
+        step: `ステップ未確定 (${cardsUnreadWords(why)})`,
         project,
-        anomaly: false,
+        anomaly: why.kind === "failed",
       };
+    }
   }
 }

@@ -32,16 +32,19 @@ import type { DocumentTarget } from "../shell/documentOutbox.js";
 import {
 	CHANNELS,
 	type BrowserChromeWire,
-	type BrowserGuestWire,
-	type BrowserGuestsWire,
-	type BrowserCursorArrivedWire,
-	type BrowserPageClosedWire,
-	type BrowserOverlayWire,
+	type PageOverlayAct,
+	type PageOverlayWire,
+	type BrowserPlacesWire,
+	type BrowserPlaceWire,
+	type BrowserStillWire,
+	type DrawnPin,
+	type PaneRect,
 	type BrowserTabRef,
 	type PageHostAction,
 	type PageHostWire,
 } from "../../ipc/contract.js";
 import { electron } from "../electron.js";
+import { openOutside } from "../shell/systemHandoff.js";
 import {
 	JsonShapeRefused,
 	readJsonFile,
@@ -68,7 +71,11 @@ import {
 import type { BrowserFileChooser, BrowserTab } from "./types.js";
 import { isQuitting } from "../shell/lifecycle.js";
 import type { RegionInstance } from "../shell/regionInstances.js";
-import { guardWebviews } from "./webviews.js";
+import { TabViews, type PagePlace, type ViewRect } from "./tabViews.js";
+import { markBox } from "../../model/pinMark.js";
+import { APP_ROOT } from "../shell/appRoot.js";
+import { SHELL_ORIGIN } from "../shell/shellPageProtocol.js";
+import type { ShellPalette } from "../../ipc/palette.js";
 import {
 	fileInside,
 	localPartition,
@@ -185,8 +192,12 @@ export interface BrowserAskOf {
 /** What the host needs of the window. */
 export interface BrowserHostShell {
 	readonly window: Electron.BrowserWindow;
-	/** The window's document: the one renderer whose webviews are tabs. */
+	/** The window's document: the one renderer that lays the tabs' pages. */
 	readonly contents: Electron.WebContents;
+	/** Whether the keys may be moved within the window now (its one gate). */
+	mayMoveKeyboard(): boolean;
+	/** Give the window's document the keys back, through the same gate. */
+	giveDocumentKeys(): void;
 	/**
 	 * The same document as it is told things: with the rest of the turn
 	 * (`main/shell/documentOutbox.ts`).
@@ -198,8 +209,6 @@ export interface BrowserHostShell {
 	pageHostInstance(id: number): RegionInstance;
 	/** The Workspaces whose page host has a page, a browser of theirs or not. */
 	pageHostWorkspaces(): readonly string[];
-	/** Whether a pane shows a Workspace's tab live, in a shown window. */
-	browserOnScreen(workspaceId: string, tab: number): boolean;
 }
 
 interface Prompt {
@@ -309,6 +318,29 @@ function readKept(value: unknown): KeptTabs | undefined {
 export class BrowserHost {
 	private readonly ports: BrowserHostPorts;
 	private readonly browsers = new Map<string, WorkspaceBrowserImpl>();
+	/**
+	 * Every tab's page, a view of DevHub's window (`tabViews.ts`), laid
+	 * where the document says (`lay`).
+	 */
+	readonly views = new TabViews({
+		window: () => this.ports.shell()?.window,
+		mayFocus: () => this.ports.shell()?.mayMoveKeyboard() ?? false,
+		focusHost: () => {
+			this.ports.shell()?.giveDocumentKeys();
+		},
+		focusChanged: (contents, focused) => {
+			this.pageFocusChanged(contents, focused);
+		},
+		overlayPage: () => ({
+			url: `${SHELL_ORIGIN}/page-overlay.html`,
+			preload: join(APP_ROOT, "out", "preload", "pageOverlay.js"),
+		}),
+		seenChanged: () => {
+			// The cursor is on screen where its overlay draws it, and the
+			// pins over the live page in front.
+			this.screenChanged();
+		},
+	});
 	private readonly drivers = new Map<string, BrowserDriver>();
 	private readonly prompts = new Map<string, Prompt[]>();
 	private readonly audit: AuditLog;
@@ -528,8 +560,24 @@ export class BrowserHost {
 			},
 			localProfile: (root) => this.localProfile(root),
 			audit: this.audit,
+			pages: {
+				make: (partition) => this.views.make(partition),
+				end: (contents) => {
+					this.views.end(contents);
+				},
+			},
+			targetUrl: (tab, url) => {
+				this.ports.shell()?.document.send(CHANNELS.browserTargetUrl, {
+					workspaceId,
+					tab: tab.id,
+					url,
+				});
+			},
 			agentsOn: this.agentsOn(workspaceId),
 			changed: () => {
+				// A tab came or went, or its page shows nothing now: the pages
+				// are laid again where the document last said.
+				this.relay();
 				const layoutFollows = this.tabsSaid(workspaceId);
 				this.keep(workspaceId);
 				this.comments.changed(workspaceId);
@@ -545,21 +593,40 @@ export class BrowserHost {
 					});
 			},
 			onScreen: (): boolean => {
+				// What is drawn over the page is seen, and drawing, only in
+				// its overlay over the live page (`tabViews.ts`, rule e).
 				const front = browser.activeTab();
 				return (
-					front !== undefined &&
-					(this.ports.shell()?.browserOnScreen(workspaceId, front.id) ?? false)
+					front !== undefined && this.views.overlayOnScreen(front.contents)
 				);
 			},
+			pageOnScreen: (): boolean => {
+				const front = browser.activeTab();
+				return front !== undefined && this.views.pageOnScreen(front.contents);
+			},
 			overlay: (part) => {
-				const document = this.ports.shell()?.document;
-				if (document === undefined || document.isDestroyed()) return;
-				const wire: BrowserOverlayWire = { workspaceId, ...part };
-				document.send(CHANNELS.browserOverlay, wire);
+				const before = this.overDrawn.get(workspaceId) ?? { pins: [] };
+				this.overDrawn.set(
+					workspaceId,
+					"pins" in part
+						? { ...before, pins: part.pins }
+						: {
+								...before,
+								cursor: {
+									state: part.cursor,
+									glideMs: part.glideMs,
+									glide: part.glide,
+								},
+							},
+				);
+				// Pins moved: their boxes are laid again (`relay`), which says
+				// what each draws.
+				if ("pins" in part) this.relay();
+				else this.sayOverlays(workspaceId);
 			},
 			popupParent: () => this.ports.shell()?.window,
-			external: (url) => {
-				this.external(workspaceId, url);
+			external: (url, tab) => {
+				this.external(workspaceId, url, tab.id);
 			},
 			keys: (tab, event, input) => this.keys(workspaceId, tab, event, input),
 			history: (tab, direction) => {
@@ -577,6 +644,10 @@ export class BrowserHost {
 					browser.activate(tab.id);
 					this.ports.showTab(workspaceId, tab.id, true);
 				}
+			},
+			cameForward: (tab) => {
+				this.publish(workspaceId);
+				this.ports.showTab(workspaceId, tab.id, true);
 			},
 			zoomFor: (where, url) => this.zoomOf(workspaceId, where, url),
 			zoomStep: (tab, step) => {
@@ -743,7 +814,7 @@ export class BrowserHost {
 		this.modeOf.delete(workspaceId);
 		this.fileSendingOf.delete(workspaceId);
 		browser.dispose();
-		this.publishGuests(workspaceId);
+		this.relay();
 	}
 
 	/**
@@ -1020,6 +1091,8 @@ export class BrowserHost {
 	 */
 	operationsChanged(): void {
 		for (const browser of this.browsers.values()) browser.operationsChanged();
+		// A page held or let go is parked or hidden where no one sees it.
+		this.relay();
 	}
 
 	/**
@@ -1041,47 +1114,267 @@ export class BrowserHost {
 	}
 
 	/**
-	 * The window's document started over (a reload, its renderer gone): its
-	 * webviews went with it. Every browser makes its tabs again
-	 * (`documentRestarted`), and the new document hears of them.
+	 * The window's document started over (a reload, its renderer gone): the
+	 * tabs' pages are as they were, and are seen again once the new
+	 * document lays them; what it draws over them is said again.
 	 */
 	documentRestarted(): void {
-		this.publishedGuests.clear();
-		for (const browser of this.browsers.values()) browser.documentRestarted();
+		this.places = [];
+		this.stills.clear();
+		this.relay();
+		for (const browser of this.browsers.values()) browser.pins.redraw();
 	}
 
-	/** What the document was last told of each browser's webviews. */
-	private readonly publishedGuests = new Map<string, string>();
+	// -------------------------------------------------------- the pages
 
-	/** A browser's webviews as the document is to hold them. */
-	guests(workspaceId: string): BrowserGuestsWire {
-		return {
-			workspaceId,
-			guests: this.browsers.get(workspaceId)?.guests() ?? [],
-		};
-	}
+	/** Where the document last said each page on screen is (`BrowserPlacesWire`). */
+	private places: BrowserPlacesWire["pages"] = [];
+	/**
+	 * The pages whose still is asked for, or sent, while their place is
+	 * covered: each with the place it was taken for (a place that moved
+	 * takes another).
+	 */
+	private readonly stills = new Map<Electron.WebContents, string>();
 
-	/** Tell the document a browser's webviews, when they changed. */
-	private publishGuests(workspaceId: string): void {
-		const document = this.ports.shell()?.document;
-		if (document === undefined || document.isDestroyed()) return;
-		const wire = this.guests(workspaceId);
-		const said = JSON.stringify(wire);
-		if (this.publishedGuests.get(workspaceId) === said) return;
-		this.publishedGuests.set(workspaceId, said);
-		document.send(CHANNELS.browserGuestsChanged, wire);
+	/** The tab a place names: one whose page is a view (never a popup's window). */
+	private tabAt(workspaceId: string, id: number): BrowserTab | undefined {
+		return this.browsers
+			.get(workspaceId)
+			?.tabs()
+			.find((tab) => tab.id === id && tab.popupWindow === undefined);
 	}
 
 	/**
-	 * Hold the window's document to the webview rules (`webviews.ts`): only a
-	 * partition a browser decided a tab in may attach.
+	 * The document said where the pages on screen are: each laid there,
+	 * live, or kept until its still is drawn (`BrowserPlaceWire.show`); a
+	 * page whose place is covered gets its still taken and sent.
 	 */
-	guard(document: Electron.WebContents): void {
-		guardWebviews(document, (partition) =>
-			[...this.browsers.values()].some((browser) =>
-				browser.ownsPartition(partition),
-			),
-		);
+	private placed(wire: BrowserPlacesWire): void {
+		this.places = wire.pages;
+		for (const place of wire.pages) {
+			const tab = this.tabAt(place.workspaceId, place.tab);
+			if (tab === undefined) continue;
+			const at = JSON.stringify(place.rect);
+			if (place.show === "live") this.stills.delete(tab.contents);
+			else if (this.stills.get(tab.contents) !== at) {
+				this.stills.set(tab.contents, at);
+				void this.sendStill(place.workspaceId, tab);
+			}
+		}
+		this.relay();
+	}
+
+	private async sendStill(workspaceId: string, tab: BrowserTab): Promise<void> {
+		let url: string | undefined;
+		try {
+			url = await this.views.still(tab.contents);
+		} catch (error) {
+			// Said, not hidden: the page shows its last frame under what
+			// covers it until it is live again.
+			console.error(
+				`[devhub] browser: no still of tab ${String(tab.id)}'s page: ${String(error)}`,
+			);
+		}
+		if (url === undefined || !this.stills.has(tab.contents)) return;
+		const wire: BrowserStillWire = { workspaceId, tab: tab.id, url };
+		this.ports.shell()?.document.send(CHANNELS.browserStill, wire);
+	}
+
+	/**
+	 * Lay every page again where the document last said, as the tabs are
+	 * now: one that shows nothing (its pane says why) is not seen, and one
+	 * an Agent works on goes on drawing where no one sees it.
+	 */
+	private relay(): void {
+		const shell = this.ports.shell();
+		if (shell === undefined) return;
+		// The document's CSS pixels are the window's at its zoom.
+		const scale = shell.contents.isDestroyed()
+			? 1
+			: shell.contents.getZoomFactor();
+		const pages: PagePlace[] = [];
+		const operated = new Set<Electron.WebContents>();
+		for (const browser of this.browsers.values())
+			for (const tab of browser.operated().keys()) operated.add(tab.contents);
+		this.marks.clear();
+		for (const place of this.places) {
+			const tab = this.tabAt(place.workspaceId, place.tab);
+			if (tab === undefined || tab.contents.isDestroyed()) continue;
+			const rect = place.rect;
+			const at = {
+				x: Math.round(rect.x * scale),
+				y: Math.round(rect.y * scale),
+				width: Math.round(rect.width * scale),
+				height: Math.round(rect.height * scale),
+			};
+			const overlay =
+				tab.problem !== undefined
+					? undefined
+					: this.overlayBoxes(place, tab, operated, at, scale);
+			pages.push({
+				contents: tab.contents,
+				rect: at,
+				visible: place.show !== "picture" && tab.problem === undefined,
+				...(overlay === undefined ? {} : { overlay }),
+			});
+		}
+		this.views.lay(pages, (contents) => operated.has(contents), scale);
+		for (const workspaceId of this.browsers.keys())
+			this.sayOverlays(workspaceId);
+	}
+
+	/**
+	 * What is over a page at its place (`tabViews.ts`, rule e), shown while
+	 * the page is live: over an operated page, the one box over its whole
+	 * place (the guard, the cursor, the pins); over the tab in front of a
+	 * browser no Agent operates, one box per pin's mark (`model/pinMark.ts`),
+	 * cut to the page, in the window's pixels at `rect` (its place there)
+	 * and DevHub's zoom; nothing over any other.
+	 */
+	private overlayBoxes(
+		place: BrowserPlaceWire,
+		tab: BrowserTab,
+		operated: ReadonlySet<Electron.WebContents>,
+		rect: ViewRect,
+		scale: number,
+	): PagePlace["overlay"] {
+		const state = place.show === "live" ? "shown" : "kept";
+		if (operated.has(tab.contents)) return { state, boxes: "whole" };
+		const browser = this.browsers.get(place.workspaceId);
+		if (browser?.activeTab() !== tab) return undefined;
+		const pins = this.overDrawn.get(place.workspaceId)?.pins ?? [];
+		const marks = pins.flatMap((pin) => {
+			const box = markBox(pin, rect.width / scale, rect.height / scale);
+			return box === undefined ? [] : [{ pin, at: box }];
+		});
+		if (marks.length === 0) return undefined;
+		this.marks.set(tab.contents, marks);
+		return {
+			state,
+			boxes: marks.map(({ at }) => ({
+				x: rect.x + Math.round(at.x * scale),
+				y: rect.y + Math.round(at.y * scale),
+				width: Math.round(at.width * scale),
+				height: Math.round(at.height * scale),
+			})),
+		};
+	}
+
+	// ------------------------------------------------- what is over a page
+
+	/** What main last said is drawn over each Workspace's tab in front. */
+	private readonly overDrawn = new Map<
+		string,
+		{
+			readonly cursor?: PageOverlayWire["cursor"];
+			readonly pins: PageOverlayWire["pins"];
+		}
+	>();
+	/**
+	 * The pins' marks over each page no Agent operates, as its boxes were
+	 * last laid (`overlayBoxes`): each box's pin, and where the box is in
+	 * the page's place.
+	 */
+	private readonly marks = new Map<
+		Electron.WebContents,
+		readonly { readonly pin: DrawnPin; readonly at: PaneRect }[]
+	>();
+	/** What each overlay was last told, so it is told only what changed. */
+	private readonly toldOverlay = new WeakMap<Electron.WebContents, string>();
+
+	/**
+	 * Tell each overlay box over a Workspace's pages what it draws: over an
+	 * operated page, who operates it, and over the tab in front, the cursor
+	 * and the pins; over any other, its pin's mark, where its box is.
+	 */
+	private sayOverlays(workspaceId: string): void {
+		const browser = this.browsers.get(workspaceId);
+		if (browser === undefined) return;
+		const operated = browser.operated();
+		const front = browser.activeTab();
+		const drawn = this.overDrawn.get(workspaceId) ?? { pins: [] };
+		for (const tab of browser.tabs()) {
+			const boxes = this.views.overlayOf(tab.contents);
+			const agentId = operated.get(tab);
+			const marks = this.marks.get(tab.contents) ?? [];
+			boxes.forEach((overlay, index) => {
+				const mark = marks[index];
+				const wire: PageOverlayWire | undefined =
+					agentId !== undefined
+						? {
+								over: { kind: "guard", actor: this.ports.agentName(agentId) },
+								...(tab === front && drawn.cursor !== undefined
+									? { cursor: drawn.cursor }
+									: {}),
+								pins: tab === front ? drawn.pins : [],
+							}
+						: mark === undefined
+							? undefined
+							: {
+									over: { kind: "mark", at: { x: mark.at.x, y: mark.at.y } },
+									pins: [mark.pin],
+								};
+				if (wire === undefined) return;
+				const said = JSON.stringify(wire);
+				if (this.toldOverlay.get(overlay) === said) return;
+				this.toldOverlay.set(overlay, said);
+				overlay.send(CHANNELS.pageOverlay, wire);
+			});
+		}
+	}
+
+	/** An overlay said something: about the page it is over, and no other. */
+	private overlayAct(sender: Electron.WebContents, act: PageOverlayAct): void {
+		const page = this.views.pageUnder(sender);
+		if (page === undefined)
+			throw new Error("Only a browser page's overlay speaks for it.");
+		const [workspaceId, browser] =
+			[...this.browsers].find(([, one]) =>
+				one.tabs().some((tab) => tab.contents === page),
+			) ?? [];
+		if (workspaceId === undefined || browser === undefined) return;
+		switch (act.kind) {
+			case "listening":
+				this.toldOverlay.delete(sender);
+				this.views.overlayListening(sender);
+				this.sayOverlays(workspaceId);
+				return;
+			case "arrived":
+				browser.cursor.arrived(act.glide);
+				return;
+			case "person-moved":
+				if (browser.activeTab()?.contents === page)
+					browser.cursor.personMoved();
+				return;
+			case "take-over":
+				this.takeOver(workspaceId);
+				return;
+		}
+	}
+
+	/** The theme changed: every overlay wears it too. */
+	themeChanged(palette: ShellPalette): void {
+		for (const overlay of this.views.overlayContents())
+			overlay.send(CHANNELS.themeChanged, palette);
+	}
+
+	/** A page took the keys, or let them go: the document hears which. */
+	private pageFocusChanged(
+		contents: Electron.WebContents,
+		focused: boolean,
+	): void {
+		const document = this.ports.shell()?.document;
+		if (document === undefined || document.isDestroyed()) return;
+		let page: BrowserTabRef | undefined;
+		if (focused)
+			for (const [workspaceId, browser] of this.browsers) {
+				const tab = browser.tabs().find((one) => one.contents === contents);
+				if (tab !== undefined) page = { workspaceId, tab: tab.id };
+			}
+		// Only the page that holds them is said; a blur after another
+		// page's focus says nothing.
+		if (!focused && this.views.focused() !== undefined) return;
+		document.send(CHANNELS.browserPageFocus, page ?? null);
 	}
 
 	/** The page host's pages: what they draw, and what they do. */
@@ -1092,6 +1385,10 @@ export class BrowserHost {
 				event: Electron.IpcMainInvokeEvent,
 				...args: never[]
 			) => unknown,
+		) => void,
+		receive: (
+			channel: string,
+			listener: (event: Electron.IpcMainEvent, ...args: never[]) => void,
 		) => void,
 	): void {
 		const workspaceOf = (id: number): string => {
@@ -1111,42 +1408,29 @@ export class BrowserHost {
 				await this.act(workspaceOf(instance), action);
 			},
 		);
-		handle(CHANNELS.getBrowserGuests, () =>
-			[...this.browsers.keys()].map((workspaceId) => this.guests(workspaceId)),
-		);
-		handle(CHANNELS.browserGuestAttached, (event, guest: BrowserGuestWire) => {
+		const fromDocument = (event: Electron.IpcMainEvent): boolean => {
 			const shell = this.ports.shell();
-			if (shell === undefined || event.sender !== shell.contents)
-				throw new Error("Only the window's document holds browser tabs.");
-			const contents = electron.webContents.fromId(guest.webContentsId);
-			if (contents === undefined || contents.hostWebContents !== shell.contents)
-				throw new Error(
-					`The page of tab ${String(guest.tab)} is not a webview of the window's document.`,
-				);
-			const browser = this.browsers.get(guest.workspaceId);
-			if (browser === undefined)
-				throw new Error(`${guest.workspaceId} has no browser.`);
-			browser.attachGuest(guest.tab, contents);
+			return shell !== undefined && event.sender === shell.contents;
+		};
+		receive(CHANNELS.browserPlaces, (event, wire: BrowserPlacesWire) => {
+			if (!fromDocument(event))
+				throw new Error("Only the window's document lays the browser pages.");
+			this.placed(wire);
 		});
-		handle(
-			CHANNELS.browserCursorArrived,
-			(event, arrived: BrowserCursorArrivedWire) => {
-				const shell = this.ports.shell();
-				if (shell === undefined || event.sender !== shell.contents)
-					throw new Error(
-						"Only the window's document draws the Agent's cursor.",
-					);
-				// Gone already (its Workspace closed) waits for nothing.
-				this.browsers.get(arrived.workspaceId)?.cursor.arrived(arrived.glide);
-			},
-		);
-		handle(CHANNELS.browserPageClosed, (event, page: BrowserPageClosedWire) => {
-			const shell = this.ports.shell();
-			if (shell === undefined || event.sender !== shell.contents)
-				throw new Error("Only the window's document holds browser tabs.");
-			// Gone already (DevHub closed it, or its browser with its
-			// Workspace) is what the page asked for.
-			this.browsers.get(page.workspaceId)?.closeTab(page.tab);
+		receive(CHANNELS.focusBrowserPage, (event, page: BrowserTabRef) => {
+			if (!fromDocument(event))
+				throw new Error("Only the window's document places the keys.");
+			const tab = this.tabAt(page.workspaceId, page.tab);
+			if (tab !== undefined) this.views.focus(tab.contents);
+		});
+		receive(CHANNELS.documentTookKeys, (event) => {
+			if (!fromDocument(event))
+				throw new Error("Only the window's document places the keys.");
+			if (this.views.focused() !== undefined)
+				this.ports.shell()?.giveDocumentKeys();
+		});
+		handle(CHANNELS.pageOverlayAct, (event, act: PageOverlayAct) => {
+			this.overlayAct(event.sender, act);
 		});
 	}
 
@@ -1197,7 +1481,6 @@ export class BrowserHost {
 			const chrome = this.chrome(workspaceId);
 			for (const listener of this.listeners) listener(workspaceId, chrome);
 		}
-		this.publishGuests(workspaceId);
 		const host = this.ports.shell()?.pageHost(workspaceId);
 		if (host === undefined || host.isDestroyed()) return;
 		const wire = this.pageHost(workspaceId);
@@ -1378,13 +1661,13 @@ export class BrowserHost {
 			case "new-tab": {
 				// Shown with the keys: a blank page's pane puts them in its
 				// address (`BrowserPage`).
-				const made = await browser.openTab("about:blank", {
+				await browser.openTab("about:blank", {
+					person: true,
 					incognito: action.incognito,
 					...(action.container === undefined
 						? {}
 						: { container: action.container }),
 				});
-				this.ports.showTab(workspaceId, made.id, true);
 				return;
 			}
 			case "move-tab":
@@ -1459,9 +1742,8 @@ export class BrowserHost {
 		if (!opensInTheBrowser(url))
 			throw new Error(`${url} is not a web page DevHub's browser can open.`);
 		this.outside.personActed();
+		// Shown at its pane with the keys as it comes forward (`cameForward`).
 		await this.browser(workspaceId).openOrActivate(url, FULL_SESSION);
-		this.publish(workspaceId);
-		this.showFront(workspaceId, true);
 	}
 
 	/**
@@ -1500,8 +1782,6 @@ export class BrowserHost {
 		if (!fileUrl.startsWith("file:///"))
 			throw new Error(`${fileUrl} is not a local file's address.`);
 		await this.browser(workspaceId).openLocal(fileUrl, root);
-		this.publish(workspaceId);
-		this.showFront(workspaceId, true);
 	}
 
 	/**
@@ -1564,7 +1844,8 @@ export class BrowserHost {
 
 	/** A new tab in a Workspace's browser, for a pane, at `url` (absent: blank): its id. */
 	async newTab(workspaceId: string, url = "about:blank"): Promise<number> {
-		// For a pane the person opened: shown as soon as it is a tab.
+		// For a pane the person opened: shown as soon as it is a tab. Not
+		// `person`: the layout puts it in the pane it is making.
 		const tab = await this.browser(workspaceId).openTab(url, {
 			until: "shown",
 		});
@@ -1624,7 +1905,7 @@ export class BrowserHost {
 		// is still an HTML file inside its folder (`localFiles.ts`).
 		const link = outsideLink(url);
 		if (link.kind === "web") {
-			await electron.shell.openExternal(url);
+			await openOutside(url, "システムブラウザで開く (a tab's page)");
 			return;
 		}
 		const root = tab === undefined ? undefined : this.localRootOf(tab);
@@ -1635,7 +1916,10 @@ export class BrowserHost {
 					? link.why
 					: `${url} はウェブのページではないため、システムブラウザでは開きません。`,
 			);
-		await electron.shell.openExternal(pathToFileURL(real).href);
+		await openOutside(
+			pathToFileURL(real).href,
+			"システムブラウザで開く (a local folder's page)",
+		);
 	}
 
 	/** The folder of the local profile `tab` is in, if it is one (`localFiles.ts`). */
@@ -1693,8 +1977,8 @@ export class BrowserHost {
 	 * (one an Agent follows is refused before it gets here,
 	 * `WorkspaceBrowserImpl.handOut`).
 	 */
-	private external(workspaceId: string, url: string): void {
-		this.askExternal(workspaceId, url, "page").catch((error: unknown) => {
+	private external(workspaceId: string, url: string, tab: number): void {
+		this.askExternal(workspaceId, url, "page", tab).catch((error: unknown) => {
 			// Said, not hidden: the page's link was not asked.
 			console.error(
 				`[devhub] browser: a page's link to another app was not asked: ${String(error)}`,
@@ -1709,20 +1993,33 @@ export class BrowserHost {
 	 * opened outside (`file:`, `data:`, DevHub's own) is refused, not asked.
 	 *
 	 * The app opens here only, from the yes. Whether this is a new question
-	 * is `OutsideQuestions`' to say (#201, #229): one already waiting is
-	 * shown where it waits, and a page asking by itself about what the
-	 * person already answered is not asked again.
+	 * is `OutsideQuestions`' to say (#201, #229, #370): one already waiting
+	 * is shown where it waits, a tab's page has one question at a time
+	 * (`tab`, the tab whose page asked), and a page asking by itself about
+	 * what the person already answered is not asked again.
+	 *
+	 * A page's question is shown, never given the keys: a page asks by
+	 * itself, as it loads (a tab opened again at start), and the person's
+	 * typing elsewhere is not an answer. A page asking again while its
+	 * question waits changes nothing on screen. The person's own click in
+	 * DevHub brings the question forward with the keys.
 	 */
 	async askExternal(
 		workspaceId: string,
 		url: string,
 		by: OutsideAsker = "person",
+		tab?: number,
 	): Promise<void> {
 		const link = outsideLink(url);
 		if (link.kind === "refused") throw new Error(link.why);
-		const verdict = this.outside.ask(url, workspaceId, by);
+		const subject = {
+			url,
+			...(tab === undefined ? {} : { tab: `${workspaceId} ${String(tab)}` }),
+		};
+		const verdict = this.outside.ask(subject, workspaceId, by);
 		if (verdict.kind === "answered") return;
 		if (verdict.kind === "waiting") {
+			if (by === "page") return;
 			this.publish(verdict.workspaceId);
 			this.showFront(verdict.workspaceId, true);
 			return;
@@ -1735,7 +2032,7 @@ export class BrowserHost {
 			if (browser.activeTab() === undefined)
 				await browser.openTab("about:blank");
 		} catch (error) {
-			this.outside.withdraw(url);
+			this.outside.withdraw(subject);
 			throw error;
 		}
 		const queue = this.prompts.get(workspaceId) ?? [];
@@ -1745,16 +2042,19 @@ export class BrowserHost {
 			origin: originOf(url),
 			url,
 			answer: (allow) => {
-				this.outside.answer(url, allow);
+				this.outside.answer(subject, allow);
 				if (!allow) return;
-				electron.shell.openExternal(url).catch((error: unknown) => {
+				openOutside(
+					url,
+					`the person's 開く (${by === "page" ? "a page's link" : "a link in DevHub"})`,
+				).catch((error: unknown) => {
 					this.ports.failed(error, "別のアプリのリンクを開く処理");
 				});
 			},
 		});
 		this.prompts.set(workspaceId, queue);
 		this.publish(workspaceId);
-		this.showFront(workspaceId, true);
+		this.showFront(workspaceId, by === "person");
 	}
 
 	/**

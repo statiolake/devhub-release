@@ -328,12 +328,35 @@ terminal from its own tree.**
   two, and one terminal surface per page (`page:<workspace>:<id>`),
   a `PtyView` like an Agent's. Every page stays mounted while it
   lives, keyed by its id, so a tab change, split, zoom or move never
-  attaches again. What the pointer does is a `pane` command (a tab chosen,
+  attaches again (a Workspace not shown recently has its pages discarded
+  and made again: `docs/window-and-pages.md`, "Pages of Workspaces not
+  shown recently"). What the pointer does is a `pane` command (a tab chosen,
   moved or made, a pane clicked, a border double-clicked: equalize), so
   keys, the `:` line and `devhub pane …` do the same; a border dragged is
-  `divide` (`model/layoutTree.ts`), the split's new shares. The page tells
-  main its area in cells (`paneShown`), which is the size new panes are
-  spawned at and starts the terminal when it has none.
+  `divide` (`model/layoutTree.ts`), each child's new size in pixels. The
+  page tells main its area in cells and its cell's size in pixels
+  (`paneShown`), which is the size new panes are spawned at and starts the
+  terminal when it has none.
+- **A fixed pane** (`pane fix`, `<D-q>F`; Vim's 'winfixwidth' and
+  'winfixheight') keeps its size whatever becomes of the other panes:
+  made, closed, resized, the tab evened, the window resized. Only a
+  resize of the pane itself changes it: `pane resize` aimed at it, or a
+  border of it dragged. The size is the pane's (`PaneFixed`, in CSS
+  pixels: its width while it is in a row split, its height in a column
+  split), and one rule shares every split out (`splitShares`), read by
+  both placements (`layOut` in cells, `layOutPixels` in pixels) and by
+  `pane resize`: a fixed child takes its size, the others share the rest
+  by their weights. The edges, one rule: when the others would be left
+  under the least a pane keeps (240 pixels wide, the design's narrowest
+  pane; no least height), the fixed children give way, in proportion to
+  their sizes, until they are not, and come back with the room (their
+  sizes are kept); a split whose children are all fixed, or that cannot
+  give the others even that, is shared by the weights alone. `pane
+resize` of a pane that is not fixed trades with its siblings that are
+  not, and is refused when every one is. Only a pane directly in a split
+  holds its size: a split inside a split is never fixed. Fixing and
+  freeing move nothing (freed, its split is weighted by the sizes it has
+  then). The file tree comes fixed at its 30 columns (`edgeSplit`).
 - **Scratch's terminal** is a page like any other: a program left
   running in it survives a restart of DevHub (seen in simulated use, with
   a loop in Scratch and one in a Workspace's second tab, both ticking

@@ -10,6 +10,7 @@
  */
 
 import { PRIMARY_MEMBER } from "../../../model/primaryMember.js";
+import { memoryLines } from "../../../model/leaderMemory.js";
 import type { GroupWire } from "../../../ipc/contract.js";
 import {
 	apiLimited,
@@ -26,7 +27,10 @@ import {
 	closedRefusal,
 	type Closed,
 } from "../../../model/archive.js";
-import type { ExtensionStatusWire } from "../../../ipc/extensions.js";
+import type {
+	ExtensionStatusWire,
+	UpdateAsk,
+} from "../../../ipc/extensions.js";
 import { readFile } from "node:fs/promises";
 import {
 	branchIssueMark,
@@ -84,10 +88,11 @@ import {
 } from "../../../model/gateConditions.js";
 import { CardStateRefusal, type NodeRef } from "../../../model/plan.js";
 import { priorityWords, type PriorityPlace } from "../../../model/priority.js";
-import { taskStateWords } from "../../../model/taskState.js";
+import { taskStateWords, workflowStepWords } from "../../../model/taskState.js";
 import {
 	causeWords,
 	permissionRule,
+	screenedKind,
 	type EscalationKind,
 	type EventSuppression,
 	type AskedKind,
@@ -97,6 +102,7 @@ import type { DecoyCounts } from "../../../model/decoys.js";
 import {
 	TROUBLE_IS,
 	ESCALATION_IS,
+	LEADERS_OWN,
 	screenerLine,
 	VERB_CARDS,
 	type CardedVerb,
@@ -140,7 +146,10 @@ import type {
 	TokenReportWire,
 } from "../../../ipc/tokenUsage.js";
 import { ORCHESTRATOR_CANNOT_CLOSE } from "./windowActs.js";
-import type { WordsChanges } from "../../../model/escalationRules.js";
+import type {
+	ReraiseChanges,
+	WordsChanges,
+} from "../../../model/escalationRules.js";
 import {
 	ISSUE_LINK_KEY,
 	itemLinkKey,
@@ -773,7 +782,7 @@ export interface TellPorts {
 	readonly secrets?: Pick<SecretStore, "label" | "set" | "list" | "delete">;
 	/** The extensions (`main/extensions/service.ts`); absent: none here. */
 	readonly extensions?: {
-		status(refresh: boolean): Promise<readonly ExtensionStatusWire[]>;
+		status(updates: UpdateAsk): Promise<readonly ExtensionStatusWire[]>;
 		/** Whether the lock held one; the broker is told. */
 		forget(repository: string): boolean;
 	};
@@ -1258,14 +1267,21 @@ export interface TellOrchestratorPorts {
 	 * or its request of the leader.
 	 */
 	tellLeader(taskId: number, text: string): void;
-	/** `trouble "…" [--blocking]`: an agent's trouble (`OrchestratorService.raiseTrouble`). */
+	/**
+	 * `trouble "…" [--blocking]`: an agent's trouble, checked against the
+	 * open ones first (`OrchestratorService.raiseTrouble`): filed, or not
+	 * filed as the same defect as an open one.
+	 */
 	raiseTrouble(request: {
 		readonly taskId: number;
 		readonly blocking: boolean;
 		readonly title: string;
 		readonly markdown: string;
 		readonly agentId?: string;
-	}): Trouble;
+	}): Promise<
+		| { readonly kind: "raised"; readonly report: Trouble }
+		| { readonly kind: "same"; readonly report: Trouble }
+	>;
 	/** `trouble separate N`: a blocking report moved to a task of its own. */
 	separateTrouble(
 		id: number,
@@ -1284,7 +1300,7 @@ export interface TellOrchestratorPorts {
 	/** `escalation reraise N`: a withdrawn one raised again (`OrchestratorService.reraiseEscalation`). */
 	reraiseEscalation(
 		id: number,
-		changes: WordsChanges,
+		changes: ReraiseChanges,
 		raisedBy: string | undefined,
 	): EscalationWire;
 	/**
@@ -1297,6 +1313,13 @@ export interface TellOrchestratorPorts {
 		by: string | undefined,
 	): EscalationWire;
 	withdraw(id: number, note: string | undefined): EscalationWire;
+	/**
+	 * `memory edit|forget`: the leader's memory as `text` (a line each), made
+	 * on the list whose digest was `digest` (`OrchestratorService.editMemory`,
+	 * the person's own save): refused in words when it changed meanwhile or
+	 * does not fit. `by`: who, for the log.
+	 */
+	editMemory(text: string, digest: string, by: string): void;
 	/** `agent forward A REQUEST`: a member's question onto the board. */
 	forwardQuestion(
 		agentId: string,
@@ -2016,6 +2039,17 @@ export class TellService {
 		if (verdict?.refusal !== undefined) throw new Error(verdict.refusal);
 		const direct = this.#background ? undefined : this.directRefusal(command);
 		if (direct !== undefined) throw new Error(direct);
+		// The leader's and the master's alone (`LEADERS_OWN`): any other
+		// agent's is refused, whatever its role.
+		if (
+			caller?.agentId !== undefined &&
+			LEADERS_OWN.has(command.verb as CardedVerb) &&
+			!this.callerIsOrchestrator() &&
+			!this.callerIsFork()
+		)
+			throw new Error(
+				`${VERB_CARDS[command.verb as CardedVerb].spelled} はリーダーとマスターの操作で、ほかのエージェントは実行できません。要ることはリーダーかマスターに伝えてください。`,
+			);
 		if (verdict?.route === "request" && context !== undefined)
 			return this.askLeader(command, context);
 		this.#context =
@@ -2384,6 +2418,11 @@ export class TellService {
 				return this.troubleList(command.task);
 			case "trouble-show":
 				return this.troubleShow(command.id);
+			case "memory-show":
+				return this.memoryShow();
+			case "memory-edit":
+			case "memory-forget":
+				return this.memoryChange(command);
 			case "trouble-separate":
 				return this.troubleSeparate(command);
 			case "trouble-resolve": {
@@ -2425,10 +2464,6 @@ export class TellService {
 				const one = this.escalation(command.id);
 				if (command.body !== undefined && command.body.trim() === "")
 					throw new Error("本文が空です。書くことを --body に渡してください。");
-				if (command.addition !== undefined && command.addition.trim() === "")
-					throw new Error(
-						"足す文が空です。足すことを --add に渡してください。",
-					);
 				const edited = this.ports.orchestrator.editEscalation(
 					command.id,
 					{
@@ -2439,17 +2474,12 @@ export class TellService {
 								}),
 						...(command.title === undefined ? {} : { title: command.title }),
 						...(command.body === undefined ? {} : { markdown: command.body }),
-						...(command.addition === undefined
-							? {}
-							: { addition: command.addition }),
 					},
 					this.caller?.agentId,
 				);
 				return {
 					message: [
-						...(command.title === undefined &&
-						command.body === undefined &&
-						command.addition === undefined
+						...(command.title === undefined && command.body === undefined
 							? []
 							: [
 									`下書き !${String(edited.id)}「${edited.title}」を直しました。あなたの番が終わると出ます。`,
@@ -3312,7 +3342,7 @@ export class TellService {
 		const tasks = this.ports.orchestrator.tasks();
 		return {
 			message: planText(tasks, board, this.clock.now()),
-			// `task plan --json` (docs/orchestrator.md, "The plan as data"):
+			// `--json task plan` (docs/orchestrator.md, "The plan as data"):
 			// what a review needs to read and edit the plan.
 			data: {
 				tasks: tasks
@@ -3568,7 +3598,7 @@ export class TellService {
 		});
 		this.memory.markAnswerSeen(callerKey(this.caller), made.id);
 		return {
-			message: `!${String(made.id)}「${made.title}」(${made.kind}) を %${String(task.id)} の下書きとして上げました。${draftWords(made.id, memberId !== undefined)}${attachedWords(attachments)}${checksWords(made.checks)}`,
+			message: `!${String(made.id)}「${made.title}」(${made.kind}) を %${String(task.id)} の下書きとして上げました。${draftWords(made.id, made.origin === "member" && screenedKind(made.kind), this.caller?.agentId !== undefined)}${attachedWords(attachments)}${checksWords(made.checks)}`,
 			data: made,
 		};
 	}
@@ -3581,17 +3611,21 @@ export class TellService {
 	 * The task is always said (`--task T`, or `--no-task`), never filled
 	 * from the caller's context. A task already done never refuses it: the
 	 * report goes separate, about no task, the task named in its body.
+	 * One the `quick_text` check reads as the same defect as an open report
+	 * is not raised: the answer names that one and how to add to it
+	 * (statiolake/project-items#343) — an answer, not a refusal, so it
+	 * does not end with the line that says to raise a 困りごと.
 	 */
-	private troubleNew(
+	private async troubleNew(
 		command: Extract<TellCommand, { verb: "trouble-new" }>,
-	): TellAnswer {
+	): Promise<TellAnswer> {
 		const callerId = this.caller?.agentId;
 		const named =
 			command.task === undefined ? undefined : this.task(command.task);
 		const done = named?.state === "done" ? named : undefined;
 		const task = done === undefined ? named : undefined;
 		const blocking = command.blocking && task !== undefined;
-		const made = this.ports.orchestrator.raiseTrouble({
+		const raise = await this.ports.orchestrator.raiseTrouble({
 			// A separate report from no task names none (0, as DevHub's own).
 			taskId: task?.id ?? 0,
 			blocking,
@@ -3602,6 +3636,15 @@ export class TellService {
 					: `> %${String(done.id)}「${done.title}」(完了済み) から\n\n${command.body}`,
 			...(callerId === undefined ? {} : { agentId: callerId }),
 		});
+		if (raise.kind === "same") {
+			const same = raise.report;
+			const n = String(same.id);
+			return {
+				message: `困りごとは上げていません: すでに開いている困りごと trouble ${n}「${same.title}」と同じ不具合だと判断しました (quick_text)。足すことがあれば trouble show ${n} で読み、trouble edit ${n} --body - で書き足してください (本文は置き換わるので、元の本文も含めて書く)。${blocking ? `%${String(task?.id ?? 0)} は止めていません。` : ""}作業を続けてください。`,
+				data: same,
+			};
+		}
+		const made = raise.report;
 		const doneWords =
 			done === undefined
 				? ""
@@ -3712,6 +3755,67 @@ export class TellService {
 	}
 
 	/** `escalation screen ID release`: the leader's proxy turn's release. */
+	/** `memory show`: the leader's memory, a numbered line each. */
+	private memoryShow(): TellAnswer {
+		const lines = memoryLines(this.ports.orchestrator.board().memory.text);
+		return {
+			message:
+				lines.length === 0
+					? "リーダーの記憶は空です (0 行)。"
+					: [
+							`リーダーの記憶 (${String(lines.length)} 行。直すなら memory edit <n> --text "…"、消すなら memory forget <n>):`,
+							...lines.map((line, at) => `${String(at + 1)}. ${line}`),
+						].join("\n"),
+			data: { lines },
+		};
+	}
+
+	/**
+	 * `memory edit N` / `memory forget N`: line N of the leader's memory
+	 * rewritten or gone, through the person's own save
+	 * (`OrchestratorService.editMemory`). The leader's and the master's
+	 * alone (`LEADERS_OWN`, refused before this). The answer names the line as it was, so a number read from
+	 * an older list is seen at once.
+	 */
+	private memoryChange(
+		command: Extract<
+			TellCommand,
+			{ verb: "memory-edit" } | { verb: "memory-forget" }
+		>,
+	): TellAnswer {
+		// No agent: the master's (a refused agent never gets here).
+		const agentId =
+			this.caller?.paneless === true ? undefined : this.caller?.agentId;
+		const { text, digest } = this.ports.orchestrator.board().memory;
+		const lines = memoryLines(text);
+		const was = lines[command.line - 1];
+		if (was === undefined)
+			throw new Error(
+				`リーダーの記憶に ${String(command.line)} 行目はありません (いま ${String(lines.length)} 行)。memory show で番号を確かめてください。`,
+			);
+		if (command.verb === "memory-edit" && /[\r\n]/u.test(command.text.trim()))
+			throw new Error(
+				"記憶は 1 行 1 件です。--text は 1 行で書いてください (分けるなら別の行を書き直してください)。",
+			);
+		const now =
+			command.verb === "memory-edit" ? command.text.trim() : undefined;
+		const next = lines.flatMap((line, at) =>
+			at !== command.line - 1 ? [line] : now === undefined ? [] : [now],
+		);
+		this.ports.orchestrator.editMemory(
+			next.join("\n"),
+			digest,
+			agentId === undefined ? "the master (CLI)" : `the leader (${agentId})`,
+		);
+		return {
+			message:
+				now === undefined
+					? `リーダーの記憶の ${String(command.line)} 行目「${was}」を消しました (いま ${String(next.length)} 行)。`
+					: `リーダーの記憶の ${String(command.line)} 行目「${was}」を「${now}」に書き直しました。`,
+			data: { line: command.line, was, ...(now === undefined ? {} : { now }) },
+		};
+	}
+
 	private async screenEscalation(
 		command: Extract<TellCommand, { verb: "escalation-screen" }>,
 	): Promise<TellAnswer> {
@@ -3806,35 +3910,16 @@ export class TellService {
 	private async reraiseEscalation(
 		command: Extract<TellCommand, { verb: "escalation-reraise" }>,
 	): Promise<TellAnswer> {
-		for (const [what, text] of [
-			["body", command.body],
-			["addition", command.addition],
-		] as const)
-			if (text !== undefined) {
-				if (text.trim() === "")
-					throw new Error(
-						what === "body"
-							? "本文が空です。書くことを --body に渡してください。"
-							: "足す文が空です。足すことを --add に渡してください。",
-					);
-				await this.checkedLinks([], text);
-			}
-		const old = this.ports.orchestrator
-			.escalations()
-			.find((one) => one.id === command.id);
+		if (command.body.trim() === "")
+			throw new Error("本文が空です。書くことを --body に渡してください。");
+		await this.checkedLinks([], command.body);
 		const raised = this.ports.orchestrator.reraiseEscalation(
 			command.id,
-			{
-				...(command.body === undefined ? {} : { markdown: command.body }),
-				...(command.title === undefined ? {} : { title: command.title }),
-				...(command.addition === undefined
-					? {}
-					: { addition: command.addition }),
-			},
+			{ title: command.title, markdown: command.body },
 			this.caller?.agentId,
 		);
 		return {
-			message: `!${String(command.id)} を下書き !${String(raised.id)}「${raised.title}」(${raised.kind}) として上げ直しました。${draftWords(raised.id, old?.origin === "member" && raised.kind !== "done")}`,
+			message: `!${String(command.id)} を下書き !${String(raised.id)}「${raised.title}」(${raised.kind}) として上げ直しました。${draftWords(raised.id, raised.origin === "member" && screenedKind(raised.kind))}`,
 			data: raised,
 		};
 	}
@@ -7180,7 +7265,7 @@ export class TellService {
 			const handle = holder.id.slice(0, 8);
 			const chosen = pickedWords(target.pick, "は開いている");
 			return {
-				message: `${chosen}${token} のエージェント ${holder.name} (${handle}) は起動中で、再開するものはない。話しかけるには devhub --tell agent send ${handle} … を使う。プロファイルを替えるには devhub --tell agent restart ${handle} --profile <プロファイル> (同じ会話のまま、同じ CLI のプロファイルに切り替わる: devhub --tell profile list)。モデルを替えるには devhub --tell agent stop ${handle} で止めてから、devhub --tell agent resume ${handle} --model <モデル> で再開する。`,
+				message: `${chosen}${token} のエージェント ${holder.name} (${handle}) は起動中で、再開するものはない。話しかけるには devhub --tell agent send ${handle} --text "…" を使う。プロファイルを替えるには devhub --tell agent restart ${handle} --profile <プロファイル> (同じ会話のまま、同じ CLI のプロファイルに切り替わる: devhub --tell profile list)。モデルを替えるには devhub --tell agent stop ${handle} で止めてから、devhub --tell agent resume ${handle} --model <モデル> で再開する。`,
 				data: {
 					agentId: holder.id,
 					task: target.task.id,
@@ -7648,7 +7733,9 @@ export class TellService {
 				data: { repository: command.repository, forgotten },
 			};
 		}
-		const rows = await extensions.status(command.verb === "extensions-update");
+		const rows = await extensions.status(
+			command.verb === "extensions-update" ? "now" : "daily",
+		);
 		return {
 			message:
 				rows.length === 0
@@ -8377,7 +8464,7 @@ const ASKS_IN_THE_WINDOW: Readonly<Record<string, string>> = {
 	open_issue_picker:
 		"issue assign <url> を使ってください (アクションは issue actions)。",
 	open_tab_picker: "focus <agent|workspace> を使ってください。",
-	send_agent_action: "agent send <a> <text> を使ってください。",
+	send_agent_action: "agent send <a> --text <t> を使ってください。",
 	rename_selection:
 		"エージェントなら agent rename <a> <name>、画面のタブなら pane tab rename <name> を使ってください。",
 	close_selection:
@@ -9150,7 +9237,7 @@ function taskDetailLines(task: TaskWire, now: number): string[] {
 		...(task.workflow === undefined
 			? []
 			: [
-					`workflow (${task.workflow.project}): ${task.workflow.name ?? `ステップ未確定 (${task.workflow.status})`}`,
+					`workflow (${task.workflow.project}): ${workflowStepWords(task.workflow)?.step ?? ""}`,
 					...(task.workflow.instruction === undefined
 						? []
 						: [task.workflow.instruction]),
@@ -9828,9 +9915,13 @@ function personActs(verb: string): boolean {
 /**
  * What becomes of draft `id` (docs/orchestrator.md, "Drafts"): shown once
  * its raiser's turn ends, its task's member is not running and the task
- * shows no other — `screened`, to a leader turn first.
+ * shows no other — `screened`, to a leader turn first. `byAgent`: an
+ * agent raised it; one raised by no agent has no turn to wait for, nor
+ * a raiser to amend it.
  */
-function draftWords(id: number, screened: boolean): string {
+function draftWords(id: number, screened: boolean, byAgent = true): string {
+	if (!byAgent)
+		return "タスクのメンバーが動いておらず、ほかのエスカレーションが出ていなければ、そのままマスターのボードに出ます (スクリーナーは通りません)。答えはリーダーに届き、リーダーが続きを決めます。";
 	return `下書きです。あなたの番が終わると${screened ? "スクリーナーが読み、リーダーかマスターが答えます" : "マスターのボードに出ます"}。それまでは escalation edit ${String(id)} --title <t> --body - で直せます。ほかの作業を続けてください (答えはリーダーに届きます)。`;
 }
 

@@ -9,7 +9,8 @@
  * review). Each sheet is drawn from the same projections the regions read.
  * While one is open, main puts the keyboard on this layer
  * (`keyboardChild`), and nothing under it takes a click: the dim is a
- * fixed layer over the whole window, a page's webview included.
+ * fixed layer over the whole window, in the float layer, a browser page
+ * included (the pages are stills while it is up, `window/floats.ts`).
  */
 
 import { PickerProvider } from "./PickerContext";

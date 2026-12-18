@@ -284,6 +284,8 @@ export interface ChordHost {
 	quit(): void;
 	/** The Orchestrator's recheck of every escalation and its plan. */
 	recheckOrchestrator(): void;
+	/** タスクを削除… / タスクとワークツリーを削除… (`taskDeletion.ts`): asked first. */
+	deleteTask(taskId: number, worktree: boolean): void;
 	/** The Orchestrator screen, its request composer open. */
 	openOrchestratorRequest(): void;
 	/** 「リーダーの記憶…」: the Orchestrator screen, its memory editor open. */
@@ -582,6 +584,9 @@ function performEffect(
 			return;
 		case "orchestrator-recheck":
 			host.recheckOrchestrator();
+			return;
+		case "delete-task":
+			host.deleteTask(effect.taskId, effect.worktree);
 			return;
 		case "orchestrator-request":
 			host.openOrchestratorRequest();

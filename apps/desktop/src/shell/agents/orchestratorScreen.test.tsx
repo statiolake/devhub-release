@@ -1019,7 +1019,7 @@ describe("a task's entries", () => {
   });
   const workspaces = [{ id: "w1", label: "app", agents: [{ id: "m1" }] }];
 
-  it("offers an extension's entry under the task's facts, and runs it by a click or its key", () => {
+  it("offers an extension's entry in the row of the task's quick replies, and runs it by a click or its key", () => {
     runTaskCommand.mockClear();
     motion(true);
     mount(withAgent("w1"), workspaces, REVIEW);
@@ -1030,7 +1030,7 @@ describe("a task's entries", () => {
     )!;
     const buttons = [
       ...popover.querySelectorAll<HTMLElement>(
-        ".orchestrator-popover-entries button",
+        ".orchestrator-popover-foot .orchestrator-options [data-task-entry]",
       ),
     ].map((one) => [one.textContent, one.title]);
     // The face is the name; the key is in the tooltip.
@@ -1055,7 +1055,7 @@ describe("a task's entries", () => {
     toGraph();
     fireEvent.click(document.querySelector<HTMLElement>('[data-task-id="2"]')!);
     expect(screen.queryByRole("button", { name: /差分を開く/u })).toBeNull();
-    expect(document.querySelector(".orchestrator-popover-entries")).toBeNull();
+    expect(document.querySelector("[data-task-entry]")).toBeNull();
     fireEvent.keyDown(
       document.querySelector<HTMLElement>(".orchestrator-popover-body")!,
       { key: "d" },

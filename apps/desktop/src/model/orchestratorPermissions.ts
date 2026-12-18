@@ -59,6 +59,11 @@ export const DEFAULT_ORCHESTRATOR_PERMISSIONS: readonly string[] = [
   "trouble separate",
   "trouble resolve",
   "trouble pass",
+  // The leader's memory: read, a line rewritten or forgotten (never
+  // `delete`, a word the grant never carries).
+  "memory show",
+  "memory edit",
+  "memory forget",
   // `task gate …` is under `task`: there is no `gate` verb.
   "task",
   "orchestrator",

@@ -10,18 +10,25 @@ import { describe, expect, it, vi } from "vitest";
 
 class FakeContents extends EventEmitter {
 	destroyed = false;
-	// Its element's own empty page, until a load commits.
-	url = "about:blank";
+	// No page until a load commits.
+	url = "";
 	loads: string[] = [];
 	reloads = 0;
 	constructor(readonly session: unknown) {
 		super();
 	}
 	isDestroyed = () => this.destroyed;
-	getType = () => "webview";
-	// Its element's own empty page has loaded: the tab may be sent on.
 	isLoadingMainFrame = () => false;
-	setWindowOpenHandler = () => undefined;
+	zoom = 1;
+	getZoomFactor = () => this.zoom;
+	setZoomFactor = (factor: number) => {
+		this.zoom = factor;
+	};
+	/** What its page's `window.open` and links with a target meet. */
+	openHandler: ((details: unknown) => unknown) | undefined;
+	setWindowOpenHandler = (handler: (details: unknown) => unknown) => {
+		this.openHandler = handler;
+	};
 	getURL = () => this.url;
 	loadURL = (url: string) => {
 		this.loads.push(url);
@@ -38,27 +45,6 @@ class FakeContents extends EventEmitter {
 }
 
 vi.mock("../electron.js", () => ({ electron: {} }));
-
-/**
- * The window's document, stood in for: it makes the guest of every tab
- * main asks for (`guests`) and says when it is there (`attachGuest`), in the
- * session of the partition main decided, as `shell/pageHost/webviewLayer.ts`
- * does.
- */
-function attachEveryGuest(
-	impl: InstanceType<typeof WorkspaceBrowserImpl>,
-	sessions: Map<string, unknown>,
-): void {
-	queueMicrotask(() => {
-		for (const guest of impl.guests()) {
-			if (impl.tabs().some((tab) => tab.id === guest.tab)) continue;
-			impl.attachGuest(
-				guest.tab,
-				new FakeContents(sessions.get(guest.partition)) as never,
-			);
-		}
-	});
-}
 
 import { linkTabAction, samePageKey } from "./tabReuse.js";
 import {
@@ -171,9 +157,13 @@ describe("which tab answers a link", () => {
 	});
 });
 
-function browser(
-	attach: { now: boolean; sessions?: Map<string, unknown> } = { now: true },
-) {
+interface Attach {
+	sessions?: Map<string, unknown>;
+	/** The tabs that came forward for the person (`cameForward`), by id. */
+	forward?: number[];
+}
+
+function browser(attach: Attach = {}) {
 	const sessions = new Map<string, unknown>([["persist:w1", { name: "full" }]]);
 	attach.sessions = sessions;
 	const impl: InstanceType<typeof WorkspaceBrowserImpl> =
@@ -196,17 +186,26 @@ function browser(
 				return { session: session as unknown as Electron.Session, partition };
 			},
 			audit: {} as never,
-			agentsOn: false,
-			changed: () => {
-				if (attach.now) attachEveryGuest(impl, sessions);
+			// Where the tabs' pages are made (`tabViews.ts`), stood in for.
+			pages: {
+				make: (partition) => new FakeContents(sessions.get(partition)) as never,
+				end: (contents) => {
+					(contents as unknown as FakeContents).close();
+				},
 			},
+			agentsOn: false,
+			changed: () => undefined,
 			onScreen: () => false,
+			pageOnScreen: () => false,
 			overlay: () => undefined,
 			popupParent: () => undefined,
 			external: () => undefined,
 			keys: () => undefined,
 			history: () => undefined,
 			personInput: () => undefined,
+			cameForward: (tab) => {
+				attach.forward?.push(tab.id);
+			},
 			touched: () => undefined,
 			operator: () => undefined,
 			zoomFor: () => 1,
@@ -234,7 +233,8 @@ describe("a link in the Workspace's browser", () => {
 	it("finds the tab a click just opened, before Chromium names its page", async () => {
 		const impl = browser();
 		const first = await impl.openOrActivate(PR, FULL_SESSION);
-		expect(contentsOf(first).getURL()).toBe("about:blank");
+		// A new view's contents is at no URL until its first load commits.
+		expect(contentsOf(first).getURL()).toBe("");
 		expect(await impl.openOrActivate(PR, FULL_SESSION)).toBe(first);
 		expect(impl.tabs()).toHaveLength(1);
 	});
@@ -275,42 +275,80 @@ describe("a link in the Workspace's browser", () => {
 	});
 });
 
-describe("a tab gone with the document", () => {
-	it("is still that tab, by its id and page, until it is made again", async () => {
-		const attach: { now: boolean; sessions?: Map<string, unknown> } = {
-			now: true,
-		};
-		const impl = browser(attach);
-		const pr = await impl.openOrActivate(PR, FULL_SESSION);
-		contentsOf(pr).url = PR;
-		expect(impl.comingBack()).toEqual([]);
-		// The document starts over; its new guests are not there yet.
-		attach.now = false;
-		impl.documentRestarted();
-		expect(impl.tabs()).toEqual([]);
-		expect(impl.comingBack()).toEqual([{ id: pr.id, url: PR }]);
-		// Made again: a tab, no longer coming back.
-		attachEveryGuest(impl, attach.sessions!);
-		await vi.waitFor(() => {
-			expect(impl.tabs().map((tab) => tab.id)).toEqual([pr.id]);
-		});
-		expect(impl.comingBack()).toEqual([]);
+describe("a link to a tab not in the strip yet", () => {
+	it("is the tab a click just decided, before its page has committed", async () => {
+		const impl = browser();
+		const first = impl.openOrActivate(PR, FULL_SESSION);
+		const again = impl.openOrActivate(PR, FULL_SESSION);
+		expect(await again).toBe(await first);
+		expect(impl.tabs()).toHaveLength(1);
 	});
 
-	it("is still that tab when its page ends before the document starts over", async () => {
-		const attach: { now: boolean; sessions?: Map<string, unknown> } = {
-			now: true,
-		};
+	it("is a kept tab of the last run, still to come", async () => {
+		const attach: Attach = {};
+		const impl = browser(attach);
+		void impl.reopen({ urls: [PR], ids: [7], front: 0 }).catch(() => undefined);
+		const opened = impl.openOrActivate(`${PR}/`, FULL_SESSION);
+		expect((await opened).id).toBe(7);
+		expect(impl.tabs()).toHaveLength(1);
+	});
+});
+
+describe("where a new tab goes", () => {
+	it("comes forward for the person when they open it, or a link of theirs brings it", async () => {
+		const attach: Attach = { forward: [] };
 		const impl = browser(attach);
 		const pr = await impl.openOrActivate(PR, FULL_SESSION);
 		contentsOf(pr).url = PR;
-		// The document's renderer went: the guest's page ends first.
-		attach.now = false;
-		contentsOf(pr).destroyed = true;
-		contentsOf(pr).emit("destroyed");
-		expect(impl.tabs()).toEqual([]);
-		expect(impl.comingBack()).toEqual([{ id: pr.id, url: PR }]);
-		impl.documentRestarted();
-		expect(impl.comingBack()).toEqual([{ id: pr.id, url: PR }]);
+		expect(attach.forward).toEqual([pr.id]);
+		const other = await impl.openTab("https://example.com/", { person: true });
+		expect(impl.activeTab()).toBe(other);
+		expect(attach.forward).toEqual([pr.id, other.id]);
+		await impl.openOrActivate(PR, FULL_SESSION);
+		expect(attach.forward).toEqual([pr.id, other.id, pr.id]);
+	});
+
+	it("is in front but not brought to a pane when an Agent opens it, and behind when asked", async () => {
+		const attach: Attach = { forward: [] };
+		const impl = browser(attach);
+		const agents = await impl.openTab(PR);
+		expect(impl.activeTab()).toBe(agents);
+		const behind = await impl.openTab("https://example.com/", {
+			person: true,
+			disposition: "background",
+		});
+		expect(impl.activeTab()).toBe(agents);
+		expect(impl.tabs()).toContain(behind);
+		expect(attach.forward).toEqual([]);
+	});
+
+	it("follows the disposition of a page's own open", async () => {
+		const attach: Attach = { forward: [] };
+		const impl = browser(attach);
+		const opener = await impl.openTab(PR, { person: true });
+		attach.forward = [];
+		const open = (disposition: string, url: string) =>
+			contentsOf(opener).openHandler!({
+				url,
+				disposition,
+				features: "",
+				frameName: "",
+				referrer: { url: PR, policy: "default" },
+			});
+		expect(open("background-tab", "https://example.com/behind")).toEqual({
+			action: "deny",
+		});
+		await vi.waitFor(() => {
+			expect(impl.tabs()).toHaveLength(2);
+		});
+		expect(impl.activeTab()).toBe(opener);
+		expect(attach.forward).toEqual([]);
+		open("foreground-tab", "https://example.com/front");
+		await vi.waitFor(() => {
+			expect(impl.tabs()).toHaveLength(3);
+		});
+		const front = impl.tabs().find((tab) => tab.id === attach.forward?.[0]);
+		expect(front).toBeDefined();
+		expect(impl.activeTab()).toBe(front);
 	});
 });

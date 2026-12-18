@@ -24,6 +24,7 @@ import {
   askHow,
   kindsTable,
   memberSkillKinds,
+  LEADERS_OWN,
   VERB_CARDS,
   VERDICT_CARDS,
   verbsTable,
@@ -167,6 +168,14 @@ describe("the verb cards", () => {
     ).toEqual([]);
   });
 
+  it("tell a verb only the leader and the master may run to the leader alone", () => {
+    expect(
+      [...LEADERS_OWN].filter(
+        (verb) => VERB_CARDS[verb].for.join() !== "leader",
+      ),
+    ).toEqual([]);
+  });
+
   it("are the only commands the charter and the skills name", () => {
     const named = [
       ...commandsIn(SURFACES.leader, false),
@@ -194,7 +203,7 @@ describe("the kind cards", () => {
     // adds to its first button, chosen by what it is about — never a kind
     // named (statiolake/project-items#194).
     expect(charterKinds()).toMatch(
-      /^\*\*エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い \(言葉とボタン\) で、答えはすべてリーダーに届く。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ\*\*/u,
+      /^\*\*エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い \(言葉とボタン\) で、答えはリーダーに届く \(DevHub が規則で済ませるボタンだけの答え、たとえば task done への「完了」だけは届かない\)。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ\*\*/u,
     );
     expect(charterKinds()).toContain(askHow());
     expect(charterKinds()).toContain("種類を名前で選ぶことはない");

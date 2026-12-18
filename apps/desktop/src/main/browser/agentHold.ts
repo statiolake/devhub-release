@@ -21,10 +21,11 @@
  *
  * While held, a page gets three things, and loses them when the hold ends:
  * - It is not throttled: `setBackgroundThrottling(false)` on its contents.
- *   Its timers and `requestAnimationFrame` run at their rate in a hidden
- *   window.
- * - It is told it is visible (`tellVisible`): a `<webview>`'s page reads
- *   its window's visibility, not its own.
+ *   Its timers and `requestAnimationFrame` run at their rate, and it reads
+ *   `visible`, whatever is on screen.
+ * - It goes on drawing where no one sees it: its view is laid in the park
+ *   when it is not on screen, or the window is hidden, where a hidden view
+ *   would not answer a screenshot (`tabViews.ts`, rule c).
  * - It has the focus: focus emulation is on for every attachment
  *   (`DebuggerMux`).
  * While any page is held, the app is kept from being suspended: on macOS,
@@ -36,11 +37,7 @@
  * and its renderer takes the visibility the browser last sent.
  */
 
-import { electron } from "../electron.js";
 import type { BrowserTab } from "./types.js";
-
-const hostWindow = (host: Electron.WebContents) =>
-	electron.BrowserWindow.fromWebContents(host) ?? undefined;
 
 /** What holds the app awake while some page is held: macOS's power-save blocker. */
 export interface AppAwake {
@@ -124,73 +121,6 @@ export function applyHolds(
 		applied.set(tab, on);
 		if (tab.contents.isDestroyed()) continue;
 		tab.contents.setBackgroundThrottling(!on);
-		tellVisible(tab.contents, on);
 	}
 	settleAwake();
-}
-
-/**
- * Electron's channel to a `<webview>`'s page for its `document.hidden` and
- * `visibilityState`. These are Electron's, not Chromium's: Electron
- * defines them on the guest's `document` from the embedder window's
- * `isVisible() && !isMinimized()`, sent on every show, hide, minimize and
- * restore and on each `dom-ready` (its `guest-view-manager` and
- * `window-setup`, read in 44.12.2's source). The page's throttling does
- * not reach them, so a held guest in a hidden window drew at full rate and
- * read `hidden` (measured). There is no public API for them.
- */
-const GUEST_VISIBILITY = "GUEST_INSTANCE_VISIBILITY_CHANGE";
-
-interface GuestInternals {
-	_sendInternal?: (channel: string, ...args: unknown[]) => void;
-	[SENT]?: (channel: string, ...args: unknown[]) => void;
-}
-const SENT = Symbol("devhub.agentHold.sendInternal");
-/** Guests told they are visible now, whatever their window says. */
-const toldVisible = new WeakSet<object>();
-/** What Electron last told each guest of its window, while it was held. */
-const windowSaid = new WeakMap<object, unknown>();
-
-/**
- * Tell a guest's page it is visible (`on`) for as long as it is held, or
- * what its window says once the hold ends. Electron's own messages to a
- * held guest are kept back, and the last one is said when it ends. Not a
- * guest (a popup's window, a stand-in): nothing to do, its visibility is
- * Chromium's and its throttling covers it.
- */
-function tellVisible(contents: Electron.WebContents, on: boolean): void {
-	const guest = contents as unknown as GuestInternals;
-	if (typeof guest._sendInternal !== "function") return;
-	if (contents.getType() !== "webview") return;
-	if (guest[SENT] === undefined) {
-		const send = guest._sendInternal.bind(contents);
-		guest[SENT] = send;
-		guest._sendInternal = (channel: string, ...args: unknown[]) => {
-			if (channel === GUEST_VISIBILITY && toldVisible.has(contents)) {
-				windowSaid.set(contents, args[0]);
-				return;
-			}
-			send(channel, ...args);
-		};
-	}
-	const send = guest[SENT];
-	if (on) {
-		toldVisible.add(contents);
-		send(GUEST_VISIBILITY, "visible");
-		return;
-	}
-	toldVisible.delete(contents);
-	const said = windowSaid.get(contents);
-	windowSaid.delete(contents);
-	if (said !== undefined) send(GUEST_VISIBILITY, said);
-	else send(GUEST_VISIBILITY, windowVisibility(contents));
-}
-
-/** What Electron would tell a guest of its window now. */
-function windowVisibility(contents: Electron.WebContents): string {
-	const host = contents.hostWebContents as Electron.WebContents | null;
-	const window = host === null ? undefined : hostWindow(host);
-	return window === undefined || (window.isVisible() && !window.isMinimized())
-		? "visible"
-		: "hidden";
 }

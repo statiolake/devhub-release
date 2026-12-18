@@ -11,9 +11,11 @@
  */
 
 import "@testing-library/jest-dom/vitest";
-import { cleanup, fireEvent, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { useRef } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { markScrollIntent } from "./followScroll";
+import { markScrollIntent, useFollowScroll } from "./followScroll";
+import { keepView, takeView } from "../window/keptViews";
 import { draw, fakeResizeObserver } from "./surfaceTestKit";
 import { assistant, put, transcriptOf, user } from "./transcriptFixtures";
 
@@ -312,5 +314,87 @@ describe("following the end", () => {
     redraw(transcriptOf(second), false);
     expect(box.top).toBe(120);
     expect(wayDown()).toHaveAccessibleName("新しい出力");
+  });
+});
+
+/**
+ * A transcript of three entries 300 px tall each, its view kept under
+ * `name` while it is not mounted (`keptViews.ts`).
+ */
+function KeptTranscript({ name }: { readonly name: string }) {
+  const scroller = useRef<HTMLDivElement>(null);
+  const content = useRef<HTMLDivElement>(null);
+  useFollowScroll({
+    scroller,
+    content,
+    hidden: false,
+    revision: 0,
+    kept: name,
+  });
+  return (
+    <div ref={scroller} className="kept-scroller">
+      <div ref={content} className="kept-content">
+        {["e1", "e2", "e3"].map((id, index) => (
+          <div
+            key={id}
+            data-entry-id={id}
+            ref={(element) => {
+              if (element === null) return;
+              Object.defineProperty(element, "offsetTop", {
+                get: () => index * 300,
+                configurable: true,
+              });
+              Object.defineProperty(element, "offsetHeight", {
+                get: () => 300,
+                configurable: true,
+              });
+            }}
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+describe("a transcript whose region goes and comes back", () => {
+  const keptScroller = () =>
+    document.querySelector<HTMLElement>(".kept-scroller")!;
+  const keptContent = () =>
+    document.querySelector<HTMLElement>(".kept-content")!;
+
+  it("comes back on the entry it was read at, not following", () => {
+    const first = render(<KeptTranscript name="conversation:a1" />);
+    const box = geometry(keptScroller());
+    box.wheelTo(350);
+    later();
+    expect(keptScroller()).not.toHaveAttribute("data-following");
+    first.unmount();
+
+    render(<KeptTranscript name="conversation:a1" />);
+    // The new scroller starts at the end, and says so before anything is
+    // laid out: that is not the person, and the kept place stands.
+    const again = geometry(keptScroller());
+    observers.resized(keptContent());
+    expect(again.top).toBe(350);
+    again.moved();
+    expect(keptScroller()).not.toHaveAttribute("data-following");
+    // Taken once: nothing is left to put back.
+    expect(takeView("conversation:a1")).toBeUndefined();
+  });
+
+  it("keeps nothing for a transcript following its end", () => {
+    const first = render(<KeptTranscript name="conversation:a2" />);
+    geometry(keptScroller());
+    first.unmount();
+    expect(takeView("conversation:a2")).toBeUndefined();
+  });
+
+  it("lets the person's own scroll win over a place not put back yet", () => {
+    keepView("conversation:a3", { entry: "e2", offset: 10 });
+    render(<KeptTranscript name="conversation:a3" />);
+    const box = geometry(keptScroller());
+    box.wheelTo(100);
+    observers.resized(keptContent());
+    expect(box.top).toBe(100);
   });
 });

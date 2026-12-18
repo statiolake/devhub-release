@@ -23,6 +23,7 @@ const SAID = [
   "settings",
   "taskManager",
   "tokenManager",
+  "pageOverlay",
   "web",
   "editor/page",
   "model",

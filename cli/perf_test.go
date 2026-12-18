@@ -58,7 +58,7 @@ func TestTellAsksAgainOnTheSameConnection(t *testing.T) {
 			}
 		}
 	}()
-	code, stdout, stderr := run(t, []string{"--tell", "agent", "send", "A1", "-"}, localEnv(socket), "hello\n", false)
+	code, stdout, stderr := run(t, []string{"--tell", "agent", "send", "A1", "--text", "-"}, localEnv(socket), "hello\n", false)
 	<-done
 	if code != 0 || stdout != "sent\n" {
 		t.Fatalf("code %d stdout %q stderr %q", code, stdout, stderr)

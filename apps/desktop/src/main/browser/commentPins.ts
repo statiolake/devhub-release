@@ -1,12 +1,15 @@
 /**
  * The person's comments, drawn as pins over the page (`docs/browser.md`,
  * "Comments on a page"): a numbered mark at each commented element's corner
- * and a thin outline round it, where the element is now.
+ * (and, over an operated page, a thin outline round it), where the element
+ * is now.
  *
  * **Never in the page.** As the Agent's cursor is (`agentCursor.ts`), the
- * pins are drawn by the window's document over the tab's `<webview>`, taking
- * no input (`shell/pageHost/BrowserOverlay.tsx`), so every press reaches the page
- * and the page can neither see nor break them. Where each element is comes
+ * pins are drawn by the page's overlay, a view of DevHub's own over it
+ * (`tabViews.ts`, rule e): over a page no Agent operates, only in a box at
+ * each mark (`model/pinMark.ts`), so every press beside a mark reaches the
+ * page; the page can neither see nor break them. They are worked out while
+ * the page in front is live on screen (`place`). Where each element is comes
  * from DevHub's isolated world (`browserComments.ts`), in the page's CSS
  * pixels, scaled there by the zoom DevHub set.
  *

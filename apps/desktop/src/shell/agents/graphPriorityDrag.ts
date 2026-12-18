@@ -94,6 +94,8 @@ export function useGraphPriorityDrag(
                 event.target.closest(".orchestrator-priority-grip")
               )) ||
             event.button !== 0 ||
+            // Ctrl-click on a Mac is the right-click: the menu, not a drag.
+            event.ctrlKey ||
             (drag.current !== undefined &&
               roots.some(
                 (candidate) => candidate.taskId === drag.current?.task.taskId,

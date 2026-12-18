@@ -14,9 +14,9 @@
  *
  * A DevHub page is the main frame of a web contents in the default session,
  * showing a document of DevHub's own scheme (`devhub-app://shell`,
- * `shell/shellPageProtocol.ts`). A browser tab is a `<webview>` guest in
- * another session (the browser's profile, a secret container's, a local
- * folder's; `browser/webviews.ts` refuses any other) with no preload, and a
+ * `shell/shellPageProtocol.ts`). A browser tab is a view's web contents
+ * in another session (the browser's profile, a secret container's, a local
+ * folder's; `browser/tabViews.ts` makes no other) with no preload, and a
  * frame inside a page (an extension's, the diagrams frame) is not its main
  * frame: neither is answered.
  *

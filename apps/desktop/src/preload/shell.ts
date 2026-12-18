@@ -29,6 +29,7 @@ import {
 	type EditorOpensWire,
 	type EditorPaneAskWire,
 	type EditorPathDoneWire,
+	type EditorTreeDoneWire,
 	type EditorSearchEventWire,
 	type EditorShowExtensionWire,
 	type EditorStartWire,
@@ -38,9 +39,9 @@ import {
 	type GroupAction,
 	type GroupWire,
 	type KeyboardPlacementWire,
-	type BrowserGuestsWire,
-	type BrowserOverlayWire,
+	type BrowserStillWire,
 	type BrowserTabRef,
+	type BrowserTargetUrlWire,
 	type MenuCommand,
 	type NoticeSettingsWire,
 	type OpenModal,
@@ -57,6 +58,7 @@ import {
 	type ClosedLinkWire,
 	type EndedConversationWire,
 } from "../ipc/contract.js";
+import type { FileTreeCommandsWire } from "../ipc/extensionManifest.js";
 import type { LineAnswer } from "../model/commandLine.js";
 import type { AppOutcome } from "../ipc/appShell.js";
 import type { EmbedFileWire } from "../ipc/conversation.js";
@@ -362,8 +364,8 @@ function editorBridge(instance: number): EditorBridge {
 			invokeFor<EmbedFileWire | null>(instance, CHANNELS.readEditorEmbed, path),
 		editorEmbedSignature: (path) =>
 			invokeFor<string | null>(instance, CHANNELS.editorEmbedSignature, path),
-		editorFlushed: (views, settings) => {
-			sendFor(instance, CHANNELS.editorFlushed, views, settings);
+		editorFlushed: (views, settings, fileTree) => {
+			sendFor(instance, CHANNELS.editorFlushed, views, settings, fileTree);
 		},
 		listEditorDirectory: (path) =>
 			invokeFor<EditorListingWire>(
@@ -385,15 +387,27 @@ function editorBridge(instance: number): EditorBridge {
 				from,
 				to,
 			),
-		copyEditorPath: (from, to) =>
-			invokeFor<EditorPathDoneWire>(
-				instance,
-				CHANNELS.copyEditorPath,
-				from,
-				to,
-			),
 		deleteEditorPath: (path) =>
 			invokeFor<EditorPathDoneWire>(instance, CHANNELS.deleteEditorPath, path),
+		editorTreeOp: (op) =>
+			invokeFor<EditorTreeDoneWire>(instance, CHANNELS.editorTreeOp, op),
+		revealEditorPath: (path) =>
+			invokeFor<EditorPathDoneWire>(instance, CHANNELS.revealEditorPath, path),
+		editorFileTreeEntries: () =>
+			invokeFor<readonly FileTreeCommandsWire[]>(
+				instance,
+				CHANNELS.editorFileTreeEntries,
+			),
+		runEditorFileTreeEntry: async (repository, id, root, paths) => {
+			await invokeFor<null>(
+				instance,
+				CHANNELS.runEditorFileTreeEntry,
+				repository,
+				id,
+				root,
+				paths,
+			);
+		},
 		watchEditorDirectories: (paths) => {
 			sendFor(instance, CHANNELS.watchEditorDirectories, paths);
 		},
@@ -580,6 +594,16 @@ const api: ShellBridge = {
 			task,
 			pinned,
 		) as Promise<void>,
+	orchestratorTaskWorktrees: (task) =>
+		ipcRenderer.invoke(CHANNELS.orchestratorTaskWorktrees, task) as Promise<
+			readonly string[]
+		>,
+	deleteOrchestratorTask: (task, worktree) =>
+		ipcRenderer.invoke(
+			CHANNELS.deleteOrchestratorTask,
+			task,
+			worktree,
+		) as Promise<void>,
 	runTaskCommand: (task, repository, id) =>
 		ipcRenderer.invoke(
 			CHANNELS.runTaskCommand,
@@ -757,30 +781,23 @@ const api: ShellBridge = {
 	},
 
 	// The browsers.
-	browserGuestAttached: (guest) =>
-		ipcRenderer.invoke(CHANNELS.browserGuestAttached, guest) as Promise<void>,
-	browserPageClosed: (page) =>
-		ipcRenderer.invoke(CHANNELS.browserPageClosed, page) as Promise<void>,
-	onBrowserOverlay: (listener) =>
-		on<BrowserOverlayWire>(CHANNELS.browserOverlay, listener),
-	browserCursorArrived: (arrived) =>
-		ipcRenderer.invoke(CHANNELS.browserCursorArrived, arrived) as Promise<void>,
-	onBrowserGuests: (listener) => {
-		// Every browser's webviews as they are now, then each as it changes.
-		let listening = true;
-		const stop = on<BrowserGuestsWire>(CHANNELS.browserGuestsChanged, listener);
-		void (
-			ipcRenderer.invoke(CHANNELS.getBrowserGuests) as Promise<
-				BrowserGuestsWire[]
-			>
-		).then((all) => {
-			if (listening) for (const one of all) listener(one);
-		});
-		return () => {
-			listening = false;
-			stop();
-		};
+	browserPlaces: (places) => {
+		ipcRenderer.send(CHANNELS.browserPlaces, places);
 	},
+	onBrowserStill: (listener) =>
+		on<BrowserStillWire>(CHANNELS.browserStill, listener),
+	focusBrowserPage: (page) => {
+		ipcRenderer.send(CHANNELS.focusBrowserPage, page);
+	},
+	documentTookKeys: () => {
+		ipcRenderer.send(CHANNELS.documentTookKeys);
+	},
+	onBrowserPageFocus: (listener) =>
+		on<BrowserTabRef | undefined>(CHANNELS.browserPageFocus, (page) => {
+			listener(page ?? undefined);
+		}),
+	onBrowserTargetUrl: (listener) =>
+		on<BrowserTargetUrlWire>(CHANNELS.browserTargetUrl, listener),
 
 	// The regions main keeps state for, by instance.
 	pageHost: pageHostBridge,
@@ -793,13 +810,13 @@ const api: ShellBridge = {
 		on(CHANNELS.lockRefused, () => {
 			listener();
 		}),
-	paneDivide: (workspaceId, tab, path, weights) =>
+	paneDivide: (workspaceId, tab, path, sizes) =>
 		ipcRenderer.invoke(
 			CHANNELS.paneDivide,
 			workspaceId,
 			tab,
 			path,
-			weights,
+			sizes,
 		) as Promise<void>,
 	runBoundCommand: (command, args) =>
 		ipcRenderer.invoke(

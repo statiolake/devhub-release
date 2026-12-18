@@ -38,6 +38,25 @@ export const ESCALATION_IS =
 export const TROUBLE_IS =
   "困りごと (trouble N) は、行き詰まった・動かない・断られた・通知や断りが不適当で何もできないという知らせ";
 /**
+ * How a follow-up is written, in the words its raiser reads
+ * (statiolake/project-items#345): a new escalation that stands on its own —
+ * what is still needed restated whole, the earlier information and what is
+ * asked now in one ask — never the earlier text with something appended.
+ * Said where the raiser re-raises (`howToReword`, the sent-back notice,
+ * the skill, the charter, `escalation reraise`'s help) and judged by the
+ * screener (`SCREENER_CRITERIA.selfContained`).
+ */
+/**
+ * The bound on applying the master's answer to other open escalations
+ * (the leader's `answered_next`, the charter): what only the master may
+ * judge is never answered for them, however alike it looks
+ * (statiolake/project-items#372).
+ */
+export const NO_PROXY_FOR_MASTERS_OWN =
+  "ただし、マスターしか判断してはいけないとされている内容は、同じに見えても代理回答しないでください";
+export const REWRITE_WHOLE =
+  "前の文面に書き足すのではなく、前の情報と新しく分かったこと・聞きたいことを合わせて、いま確認したいことを 1 つの問いとして題 (--title) と本文 (--body -) をまるごと書き直してください";
+/**
  * How an agent asks, in one line (`--help`, refusals, the charter, the
  * skill): a plain question needs nothing more; a step's approval names the
  * step; muting an event names the event.
@@ -73,7 +92,7 @@ export function charterKinds(): string {
       .join("");
     return `${kind} (${means.ja}${examples === undefined ? "" : `: ${examples.ja}`}${buttons === "" ? "" : `。${buttons}`}${effect})`;
   };
-  return `**エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い (言葉とボタン) で、答えはすべてリーダーに届く。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ**: 工程について問えば (--step) 「すすめてよい」で承認が記録され、イベントについて問えば (--event) 「通知を止めてよい」で止まり、task done の問いは「完了」でタスクを閉じる。何も付けなければただの問いで、何も記録しない。${askHow()}。種類を名前で選ぶことはない (マスターの一括再確認はどの種類も取り下げる。困ったこと・断られたこと・通知や断りが不適当で何もできないことはエスカレーションではなく困りごと (devhub --tell trouble new))。${(Object.keys(KIND_CARDS) as EscalationKind[]).map(one).join("、")}。`;
+  return `**エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い (言葉とボタン) で、答えはリーダーに届く (DevHub が規則で済ませるボタンだけの答え、たとえば task done への「完了」だけは届かない)。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ**: 工程について問えば (--step) 「すすめてよい」で承認が記録され、イベントについて問えば (--event) 「通知を止めてよい」で止まり、task done の問いは「完了」でタスクを閉じる。何も付けなければただの問いで、何も記録しない。${askHow()}。種類を名前で選ぶことはない (マスターの一括再確認はどの種類も取り下げる。困ったこと・断られたこと・通知や断りが不適当で何もできないことはエスカレーションではなく困りごと (devhub --tell trouble new))。${(Object.keys(KIND_CARDS) as EscalationKind[]).map(one).join("、")}。`;
 }
 
 /** The member's skill's list of what it may ask (Japanese Markdown). */
@@ -135,7 +154,7 @@ export const VERDICT_CARDS: readonly VerdictCard[] = [
     args: { ja: ' --text "<メンバーへの言葉>"', en: " --text T" },
     when: {
       ja: "原則。言葉はメンバーへの指示として届く",
-      en: "the rule: the leader answers for the master by the master's past decisions (the leader's memory in its conversation, 「■ リーダーの記憶」) — everything but what only the master can decide",
+      en: "the rule: the leader answers for the master by the master's past decisions (the leader's memory in its conversation, 「■ リーダーの記憶」) — everything but what only the master can decide; never with 「通知を止めてよい」 on a mute, a button only the master may press (refused, telling it to answer otherwise or release; a step's approval, the other such button, never reaches it)",
     },
     then: "answered; the leader's words go to the member (its `instruction`, 「リーダーより: …」)",
   },
@@ -143,10 +162,10 @@ export const VERDICT_CARDS: readonly VerdictCard[] = [
     verdict: "release",
     args: { ja: "", en: "" },
     when: {
-      ja: "例外。回答してはいけない部類 (マスターにしか決められない) のときだけ、--reason に理由を書く。報告がそのままボードに出る",
-      en: "the exception: it is not the leader's to answer (only the master can decide it), said with why",
+      ja: "例外。回答してはいけない部類 (マスターにしか決められない) のときだけ、--reason に理由を書く。報告がそのままボードに出る。対象 (Issue、PR、ファイルなど) が特定できないものは release しない: まず answer で、特定に要るもの (URL など) を書いて上げ直すようメンバーに頼む",
+      en: "the exception: it is not the leader's to answer (only the master can decide it), said with why. Never one whose subject cannot be identified: answer it first, asking the member to raise it again with what identifies it (the URL)",
     },
-    then: "on the board as the member wrote it, with its buttons; an approval (`--step`) takes its premise now (the task's `premiseRev`, the pull request's head DevHub reads)",
+    then: "on the board as the member wrote it, with its buttons",
   },
 ];
 
@@ -193,18 +212,36 @@ export function verdictsTable(decoyText: string): string {
  */
 export const SCREENER_CRITERIA = {
   selfContained: {
-    ja: "自己完結している: 経緯を知らない人がこの文面だけで判断できる。外を指す言葉 (「前回の件」「先ほどの」「上記」) がなく、Issue や PR は URL で書かれ、何が起きたか、何を決めてほしいか、選択肢ごとに何が起きるかが書いてある",
-    en: "self-contained: someone who knows nothing of its history can decide from this text alone — no pointer outside it (「前回の件」, 「先ほどの」, 「上記」), every Issue or pull request as its URL, what happened, what is to be decided and what each option leads to",
+    ja: "自己完結している: 経緯を知らない人がこの文面だけで判断できる。何についての問いか (対象の Issue、PR、ファイル、ブランチ、環境など) が特定できる。外を指す言葉 (「前回の件」「先ほどの」「上記」) がなく、Issue や PR は URL で書かれ、何が起きたか、何を決めてほしいか、選択肢ごとに何が起きるかが書いてある。前の問いの文面に「追記」「追加の質問」などを後から書き足した形 (前の問いと足したものを読み合わせないと、いま何を決めてほしいのかが分からない) は自己完結していない: 前の情報と新しい問いを合わせ、いま確認したいことを 1 つの問いに書き直してもらう",
+    en: "self-contained: someone who knows nothing of its history can decide from this text alone — what it is about (the Issue, pull request, file, branch or environment) can be identified, no pointer outside it (「前回の件」, 「先ほどの」, 「上記」), every Issue or pull request as its URL, what happened, what is to be decided and what each option leads to. An earlier question with additions appended after it (「追記」, a further question tacked on — what is asked now readable only by putting the two together) is not self-contained: it is to be written again as one ask, the earlier information and the new question together",
   },
   worth: {
     ja: "エスカレーションに値する: 上げた本人が自分の作業では決められない、進められない問いがある (経過報告、調べれば分かること、自分で決めてよい実装上の選択ではない)",
     en: "worth escalating: it asks what its raiser cannot settle or do by its own work — not a progress report, not something it can find out, not an implementation choice it may make itself",
   },
   toMaster: {
-    ja: "マスターにしか決められない: 取り消せない外への作用 (本番への apply、マージ、リリース、デプロイ、削除、誰かへの連絡、お金)、マスターにしかないもの (サインイン、鍵やトークン、OAuth の承認、アクセス権)、ワークフローの工程の承認 (--step)、イベントの通知を止める許し (--event)。これ以外 (設計・実装・方針の選び方、順番や優先度、どのエージェントに任せるか、マスターの決定から決まること、取り消せる選択) はリーダーがマスターの代わりに決める",
-    en: "only the master can decide it: an irreversible effect outside (a production apply, a merge, release, deploy, deletion, a message to someone, money), what only the master has (a sign-in, a key or token, an OAuth approval, access), the approval of a workflow step (`--step`), or muting an event (`--event`). Everything else — a design, implementation or plan choice, an order or priority, which agent does what, what follows from the master's decisions, any choice that can be undone — the leader decides for the master",
+    ja: "マスターにしか決められない: 取り消せない外への作用 (本番への apply、マージ、リリース、デプロイ、削除、誰かへの連絡、お金)、マスターにしかないもの (サインイン、鍵やトークン、OAuth の承認、アクセス権)、イベントの通知を止める許し (--event)。これ以外 (設計・実装・方針の選び方、順番や優先度、どのエージェントに任せるか、マスターの決定から決まること、取り消せる選択) はリーダーがマスターの代わりに決める",
+    en: "only the master can decide it: an irreversible effect outside (a production apply, a merge, release, deploy, deletion, a message to someone, money), what only the master has (a sign-in, a key or token, an OAuth approval, access), or muting an event (`--event`). Everything else — a design, implementation or plan choice, an order or priority, which agent does what, what follows from the master's decisions, any choice that can be undone — the leader decides for the master",
+  },
+  stepless: {
+    ja: "工程の承認を工程なしで求めていない: タスクのワークフローに、まだマスターの承認がない工程 (--step) があるとき、その工程が守る動き (その状態に入る・今の状態から出る。たとえばレビューの公開、マージ、次の段階へ進むこと) をしてよいかを --step のないふつうの問いで聞いていない。ふつうの問いへの「はい」は工程の承認を記録せず、メンバーは承認のないまま工程の守ることをしてしまう。そう読めるものは差し戻し、理由に escalation new --task <タスク> --step <工程> で上げ直すよう工程の名前つきで書く",
+    en: "it does not ask for a step's approval without the step: while the task's workflow has a step the master has not approved (`--step`), it does not ask, as a plain question with no `--step`, whether to make the move that step gates (entering its state or leaving the current one — publishing a review, merging, going on to the next stage). A yes to a plain question records no approval, and the member would do what the step guards unapproved; such a one is sent back, its reason naming the step to raise it with (`escalation new --task T --step S`)",
   },
 } as const satisfies Readonly<Record<string, Words>>;
+
+/**
+ * The order the screener's criteria are judged in
+ * (statiolake/project-items#362): what fails 1, 2 or 4 goes back to its
+ * raiser first, even when what it asks would be the master's (3) — an
+ * escalation whose subject cannot be identified is made clear before
+ * anyone above decides it. `master` and `leader` are chosen only among
+ * what passes 1, 2 and 4. Read by the screener's prompt, the charter, the
+ * member's skill and the spec.
+ */
+export const SCREENER_ORDER = {
+  ja: "判定の順: まず基準 1・2・4 を見る。どれかを満たさなければ、ほかにマスターにしか決められない内容 (基準 3) が含まれていても、マスターにもリーダーにも回さず return で差し戻す。とくに対象 (Issue、PR、ファイル、ブランチ、環境など) が特定できない (URL や名前がない) ものは、何が要るかを理由に書いてまず明確化させる。master か leader かは、基準 1・2・4 を満たしたものの中でだけ選ぶ",
+  en: "the order: 1, 2 and 4 first. What fails one of them goes back to its raiser (`return`), even when it also asks what only the master can decide (3) — above all one whose subject (an Issue, pull request, file, branch or environment) cannot be identified, its reason saying what is missing. `master` or `leader` is chosen only among what passes 1, 2 and 4",
+} as const satisfies Words;
 
 /** A screener verdict's card. */
 export interface ScreenerCard {
@@ -222,10 +259,10 @@ export const SCREENER_CARDS: Readonly<Record<ScreenerVerdict, ScreenerCard>> = {
     verdict: "return",
     label: "差し戻し",
     when: {
-      ja: "自己完結していない、またはエスカレーションに値しない。理由には何が足りないか、なぜ値しないかを書く",
-      en: "not self-contained, or not worth escalating",
+      ja: "自己完結していない (対象が特定できないものを含む)、エスカレーションに値しない、または工程の承認を工程なしで求めている (基準 4)。マスターにしか決められない内容を含んでいても、こちらが先。理由には何が足りないか、なぜ値しないかを書く (前の文面に書き足した形なら、1 つの問いに書き直すよう書く。工程の承認なら escalation new --task <タスク> --step <工程> で上げ直すよう書く)",
+      en: "not self-contained (its subject not identifiable among them), not worth escalating, or asking for a step's approval without the step — first, even when it also asks what only the master can decide",
     },
-    then: "withdrawn; its reason goes to the raiser (its `instruction`), which completes it and raises it again (`escalation reraise N --add -`) or goes on by itself",
+    then: "withdrawn; its reason goes to the raiser (its `instruction`), which writes it again whole and raises it again (`escalation reraise N --title T --body -`: the earlier information and what is asked now in one ask, never the old text with something appended) or goes on by itself",
   },
   master: {
     verdict: "master",
@@ -234,7 +271,7 @@ export const SCREENER_CARDS: Readonly<Record<ScreenerVerdict, ScreenerCard>> = {
       ja: "自己完結していてエスカレーションに値し、マスターにしか決められない (基準 3)。理由には、なぜリーダーには決められないかを書く",
       en: "self-contained, worth escalating, and only the master can decide it",
     },
-    then: "on the board as the member wrote it, past the leader (DevHub's pre-checks were in the screener's question, never a rule that sends it back; an approval's head not read yet hands it to the leader)",
+    then: "on the board as the member wrote it, past the leader (DevHub's pre-checks were in the screener's question, never a rule that sends it back)",
   },
   leader: {
     verdict: "leader",
@@ -254,13 +291,12 @@ export const SCREENER_FAILED_LABEL = "スクリーナー失敗";
 export function screenerLine(screener: {
   readonly verdict: ScreenerVerdict | "failed";
   readonly reason: string;
-  readonly refused?: string;
 }): string {
   const label =
     screener.verdict === "failed"
       ? `${SCREENER_FAILED_LABEL} (リーダーへ)`
       : SCREENER_CARDS[screener.verdict].label;
-  return `${label}: ${screener.reason}${screener.refused === undefined ? "" : ` — DevHub が出せなかった: ${screener.refused}`}`;
+  return `${label}: ${screener.reason}`;
 }
 
 /**
@@ -269,17 +305,18 @@ export function screenerLine(screener: {
  * sent back, and what only the master can decide (what release is for).
  */
 export function charterScreener(): string {
-  return `**メンバーのエスカレーションはまずスクリーナーが読む** (経緯を知らず文面だけを見る新しいセッション): 文面だけで判断できないもの・上げるに値しないものはメンバーに差し戻し、マスターにしか決められないものはマスターへ、ほかはあなたへ回す (${SCREENER_FAILED_LABEL}のときもあなたへ)。マスターにしか決められないのは、${SCREENER_CRITERIA.toMaster.ja.replace(/^マスターにしか決められない: /u, "")}。`;
+  return `**メンバーのエスカレーションはまずスクリーナーが読む** (経緯を知らず文面だけを見る新しいセッション): 文面だけで判断できないもの (対象が特定できないものを含む)・上げるに値しないものは、マスターにしか決められない内容を含んでいても先にメンバーに差し戻し、残りのうちマスターにしか決められないものはマスターへ、ほかはあなたへ回す (${SCREENER_FAILED_LABEL}のときもあなたへ)。マスターにしか決められないのは、${SCREENER_CRITERIA.toMaster.ja.replace(/^マスターにしか決められない: /u, "")}。**工程の承認は --step 付きのものだけがスクリーナーを通らずマスターに上がる**。あなたに回った --step のない問いが、まだ承認のない工程 (事前確認に出る) が守る動きをしてよいかを聞いているなら、「はい」と代理回答しない: 工程の承認は記録されず、メンバーが承認のないまま進んでしまう。answer で、escalation new --task <タスク> --step <工程> で上げ直すよう伝える。`;
 }
 
 /** The member skill's lines on the flow (Japanese Markdown). */
 export function memberSkillScreener(): string {
   const { selfContained, worth, toMaster } = SCREENER_CRITERIA;
   return [
-    "上げたエスカレーションは、まずスクリーナー (経緯もトランスクリプトも知らず、文面だけを読む新しいセッション) が読む。次の 2 つを満たさなければ、理由をつけてあなたに差し戻す:",
+    "上げたエスカレーションは、まずスクリーナー (経緯もトランスクリプトも知らず、文面だけを読む新しいセッション) が読む。次の 2 つを満たさなければ、マスターにしか決められない内容を含んでいても先に、理由をつけてあなたに差し戻す (対象の Issue や PR は URL で書く):",
     `- ${selfContained.ja}。`,
     `- ${worth.ja}。`,
     `マスターに上がるのは次に当たるものだけ: ${toMaster.ja}。`,
+    "工程の承認 (--step) はスクリーナーを通らず、そのままマスターのボードに出る。工程が守る動き (状態を進める、レビューを公開する、マージする等) をしてよいかを聞くときは、マスターに事前に「よい」と言われていても、必ず --step <工程> を付けて上げる: --step のない問いは差し戻される。",
   ].join("\n");
 }
 
@@ -930,6 +967,24 @@ export const VERB_CARDS = {
     for: ["leader", "member", "anyone"],
     class: "read",
   },
+  "memory-show": {
+    spelled: "memory show",
+    help: "memory show",
+    for: ["leader"],
+    class: "read",
+  },
+  "memory-edit": {
+    spelled: "memory edit",
+    help: "memory edit",
+    for: ["leader"],
+    class: "upkeep",
+  },
+  "memory-forget": {
+    spelled: "memory forget",
+    help: "memory forget",
+    for: ["leader"],
+    class: "upkeep",
+  },
   "trouble-separate": {
     spelled: "trouble separate",
     help: "trouble separate",
@@ -1075,6 +1130,17 @@ export const VERB_CARDS = {
     class: "read",
   },
 } as const satisfies Readonly<Record<string, VerbCard>>;
+
+/**
+ * The verbs only the leader (the main leader, a fork) and the master (a
+ * caller that is no agent) may run: any other agent's call is refused
+ * (`TellService`). Their cards tell the leader alone, so no text teaches
+ * them to a reader that cannot use them (`ruleCards.test.ts`).
+ */
+export const LEADERS_OWN: ReadonlySet<CardedVerb> = new Set<CardedVerb>([
+  "memory-edit",
+  "memory-forget",
+]);
 
 /** The verbs that have a card. */
 export type CardedVerb = keyof typeof VERB_CARDS;

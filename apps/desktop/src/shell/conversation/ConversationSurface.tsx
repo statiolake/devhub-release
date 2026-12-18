@@ -81,7 +81,11 @@ import { useFreshEntries, useNoReplayOnShow } from "./freshEntries";
 import { IssueHistoryProvider, useIssueHistory } from "./issueHistory";
 import { IssuePlaceProvider, type IssuePlace } from "./issueLinks";
 import { PathLinks, PathLinksProvider } from "./pathLinks";
-import { QueuedMessages, usePendingEdits } from "./QueuedMessages";
+import {
+  QueuedMessages,
+  usePendingEdits,
+  useSendInFlight,
+} from "./QueuedMessages";
 import { ArrowDownIcon, ArrowUpIcon } from "./icons";
 import { SEND_KEY } from "./messageKeys";
 import { perfProbe } from "../perfProbe";
@@ -143,6 +147,7 @@ export function ConversationSurface({
   issues,
   ended,
   composerSend,
+  kept,
 }: {
   readonly transcript: Transcript;
   readonly actions: ConversationActions;
@@ -169,6 +174,11 @@ export function ConversationSurface({
   readonly label: string;
   /** Filled with what sends the composer's words now (`ComposerSend`). */
   readonly composerSend?: RefObject<ComposerSend>;
+  /**
+   * The name where it was scrolled to is kept under while it is not
+   * mounted (`useFollowScroll`, `shell/window/keptViews.ts`).
+   */
+  readonly kept?: string;
 }) {
   const previousTree = useRef<EntryTree | undefined>(undefined);
   const tree = useMemo(() => {
@@ -212,6 +222,7 @@ export function ConversationSurface({
     hidden: hidden || maximized !== undefined,
     revision: transcript,
     arrivals,
+    ...(kept === undefined ? {} : { kept }),
   });
   useLayoutEffect(() => {
     if (!hidden) {
@@ -237,6 +248,7 @@ export function ConversationSurface({
   const { edits, reportEdit } = usePendingEdits();
   const draftFlush = useRef<() => void>(() => undefined);
   const flushDraft = useCallback(() => draftFlush.current(), []);
+  const sending = useSendInFlight();
 
   const focusComposer = useCallback(() => {
     composer.current?.focus();
@@ -551,6 +563,7 @@ export function ConversationSurface({
                                           state={transcript.state}
                                           reportEdit={reportEdit}
                                           flushDraft={flushDraft}
+                                          sending={sending}
                                         />
                                       </div>
                                     </div>
@@ -616,6 +629,7 @@ export function ConversationSurface({
                                       edits={edits}
                                       draftFlush={draftFlush}
                                       composerSend={composerSend}
+                                      sending={sending}
                                       onSend={jumpToLatest}
                                     />
                                   ) : null}

@@ -103,6 +103,22 @@ function fromLibrary(): boolean {
   restores.push(snapshotOwn(document));
   restores.push(snapshotOwn(window.navigator));
 
+  // What every browser page has and jsdom lacks, that an app module reads
+  // as it is imported: `monaco/load.ts` makes Monaco's services then, and
+  // its theme service reads `CSS.escape` and the OS colour scheme
+  // (`matchMedia`, light here). Given after the snapshot, so taken back
+  // with the file and given again to the next.
+  (globalThis as { CSS?: unknown }).CSS ??= {
+    escape: (v: string) => v,
+  };
+  window.matchMedia ??= (() => ({
+    matches: false,
+    addEventListener() {},
+    removeEventListener() {},
+    addListener() {},
+    removeListener() {},
+  })) as unknown as typeof window.matchMedia;
+
   // Listeners and timers, taken back when the file ends.
   const listeners: [EventTarget, string, unknown, unknown][] = [];
   const add = EventTarget.prototype.addEventListener;

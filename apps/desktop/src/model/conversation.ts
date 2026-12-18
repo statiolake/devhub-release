@@ -2722,6 +2722,33 @@ export function questionAsk(
 }
 
 /**
+ * The answer that declines question request `request` with `words`, for
+ * the Agent to read (statiolake/project-items#373: an orchestrated member's
+ * question is declined, never left waiting): its CLI's own decline where it
+ * offers one that carries words (Claude's AskUserQuestion: a deny, its
+ * message `words`); else, where the protocol has none (Codex's
+ * requestUserInput takes only answers), `words` as the answer to each
+ * question. Undefined: `request` asks no questions.
+ */
+export function declineQuestions(
+  request: PendingRequest,
+  words: string,
+): RequestAnswer | undefined {
+  if (request.subject.kind !== "question") return undefined;
+  const decline = request.choices.find(
+    (one) => one.tone === "deny" && one.takesText,
+  );
+  if (decline !== undefined)
+    return { kind: "choice", choiceId: decline.id, text: words };
+  return {
+    kind: "answers",
+    values: Object.fromEntries(
+      request.subject.questions.map((one) => [one.id, words]),
+    ),
+  };
+}
+
+/**
  * The first open request that is a permission prompt — a tool call, a
  * command or a file change; never a question or an MCP form.
  */

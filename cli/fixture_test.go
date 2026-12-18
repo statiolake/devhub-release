@@ -40,10 +40,10 @@ func TestRequestFixture(t *testing.T) {
 	}
 	open, _ := RequestFor(Command{Kind: KindOpen, Path: "~/notes.md"}, "/work", "/home/u", "/tmp/devhub-wait-0a/marker", caller)
 	add(open)
-	tell, _ := RequestFor(Command{Kind: KindTell, Args: []string{"agent", "send", "A1", "-"}}, "/srv/app", "/home/u", "", caller)
+	tell, _ := RequestFor(Command{Kind: KindTell, Args: []string{"agent", "send", "A1", "--text", "-"}}, "/srv/app", "/home/u", "", caller)
 	tell.Stdin = &piped
 	add(tell)
-	trouble, _ := RequestFor(Command{Kind: KindTell, Args: []string{"trouble", "new", "Wrong pane", "--body", "-", "--no-task"}}, "/srv/app", "/home/u", "", caller)
+	trouble, _ := RequestFor(Command{Kind: KindTell, Args: []string{"trouble", "new", "--title", "Wrong pane", "--body", "-", "--no-task"}}, "/srv/app", "/home/u", "", caller)
 	report := "what I saw\n"
 	trouble.Stdin = &report
 	add(trouble)

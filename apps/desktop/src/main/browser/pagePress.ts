@@ -2,8 +2,9 @@
  * An Agent's press on a page, pressed inside the page: never the keyboard
  * taken from the person (#335).
  *
- * A tab's page is a `<webview>` guest in the window's document, and
- * Chromium answers a trusted press on a guest — whatever road it came by —
+ * A tab's page was a `<webview>` guest in the window's document when this
+ * was measured (it is a view over the window now, `tabViews.ts`; the rule
+ * is kept until measured otherwise), and Chromium answers a trusted press on a guest — whatever road it came by —
  * by making the guest the focused web contents of the whole window: the
  * document's field the person was typing in loses the focus, its IME
  * composition is ended mid-word, and the keys go to the page. Measured on

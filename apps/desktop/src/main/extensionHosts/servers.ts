@@ -408,13 +408,18 @@ async function nodeFor(
  * A part's server's gate (`enabledBy`) by its full key, the extension's
  * name before the setting's (`extensionSettingDeclarations`), and its
  * status command (`statusCommand`) as a binding names it
- * (`ext:<owner/repo>:<id>`).
+ * (`ext:<owner/repo>:<id>`), or the page its word opens over the status
+ * bar (`statusPage`), as its repository.
  */
 function gate(
 	extension: string,
 	repository: string,
 	server: ServerDeclaration,
-): { readonly enabledBy?: string; readonly statusCommand?: string } {
+): {
+	readonly enabledBy?: string;
+	readonly statusCommand?: string;
+	readonly statusPage?: string;
+} {
 	return {
 		...(server.enabledBy === undefined
 			? {}
@@ -424,6 +429,7 @@ function gate(
 			: {
 					statusCommand: extensionCommandId(repository, server.statusCommand),
 				}),
+		...(server.statusPage === true ? { statusPage: repository } : {}),
 	};
 }
 

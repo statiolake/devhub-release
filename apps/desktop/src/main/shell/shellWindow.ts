@@ -63,9 +63,9 @@ import type { ShellPalette } from "../../ipc/palette.js";
  * the bar DevHub draws, from that bar's height (`trafficLightPosition`). The
  * bar is the same band in both chromes, so the placement is too.
  *
- * The document is sandboxed, like every renderer DevHub has, and it is the
- * one page allowed `<webview>`: a Workspace's browser tab is one, and what
- * each may be is `main/browser/webviews.ts`'s to enforce as it attaches.
+ * The document is sandboxed, like every renderer DevHub has. A Workspace's
+ * browser tab is a view of main's over it (`main/browser/tabViews.ts`), not
+ * anything of the document's: it has no `<webview>`.
  */
 export function shellWindowOptions(
 	preloadPath: string,
@@ -94,7 +94,6 @@ export function shellWindowOptions(
 			sandbox: true,
 			contextIsolation: true,
 			nodeIntegration: false,
-			webviewTag: true,
 			// Throttled in the background as the platform does it: a stream
 			// or a terminal's output that came while hidden is drawn when the
 			// window is seen (`test/app/background-drawing.mjs`).
@@ -163,8 +162,10 @@ export class ShellWindow {
 	/** The keys typed while a placement has not landed (`heldKeys.ts`). */
 	private readonly heldKeys = new HeldKeys(
 		(event) => {
-			if (!this.window.isDestroyed())
-				this.window.webContents.sendInputEvent(event);
+			if (this.window.isDestroyed()) return;
+			// Where the keys are now: a browser page that has them, else the
+			// document.
+			(this.pages?.focused() ?? this.window.webContents).sendInputEvent(event);
 		},
 		(said) => {
 			this.neverLanded(said);
@@ -177,6 +178,8 @@ export class ShellWindow {
 	 * say landed, and no key waits for it.
 	 */
 	private keyboardFollowed = false;
+	/** Ends the wait for the document to take the keys from a page (`documentToTakeKeys`). */
+	private keysAsked: (() => void) | undefined;
 	/** The arrangement as the document was last told it. */
 	private publishedArrangement: string | undefined;
 	/**
@@ -196,6 +199,11 @@ export class ShellWindow {
 	private contentFocused: (pane: ContentFocus) => void = () => undefined;
 	/** The region of the document that holds its focus, as it last said. */
 	private focused: DocumentRegion = "shell";
+	/**
+	 * The browsers' pages, views over the document (`main/browser/tabViews.ts`):
+	 * the one that holds the keys, if one does.
+	 */
+	private pages: { focused(): Electron.WebContents | undefined } | undefined;
 	/** Told when the document starts over (`onDocumentRestarted`). */
 	private readonly restarted = new Set<() => void>();
 
@@ -255,7 +263,7 @@ export class ShellWindow {
 		//
 		// Starting over is a new document committed in the main frame
 		// (`did-navigate`), and nothing else: the document's own frames and
-		// pages loading (a browser tab's webview, the diagrams frame, an
+		// pages loading (the diagrams frame, an
 		// extension's frame) make the web contents "load" too
 		// (`did-start-loading`) while the document goes on, and taking that
 		// for a restart left the document asking for regions main had ended
@@ -367,20 +375,22 @@ export class ShellWindow {
 	//#region the regions
 
 	/**
-	 * The page hosts: one per Workspace whose area has been shown — its tab
-	 * strip, its browser's chrome and what the browser says. Kept like a
-	 * terminal, so coming back to a Workspace finds its strip and its
-	 * toolbar where they were.
+	 * The page hosts: one per Workspace whose tree's pages are in the window
+	 * and place a kind drawn on its port (a browser pane's chrome, the group
+	 * chat, an extension's page, the Editor's status page), and one per
+	 * Workspace whose extension's page is kept through a discard
+	 * (`main/shell/livePages.ts`).
 	 */
 	syncPageHosts(workspaceIds: readonly string[]): void {
 		if (this.regions.sync("pageHost", workspaceIds)) this.arrangementChanged();
 	}
 
 	/**
-	 * The Editors: one per Workspace whose エディタ was shown most recently
-	 * (`docs/editor.md` "Pages kept"), as `main/shell/editorPages.ts` decides;
-	 * kept, hidden, while it lives, so its buffers and windows are there when
-	 * the tab comes back, and made again from hot exit once it was discarded.
+	 * The Editors: one per Workspace shown most recently whose エディタ was
+	 * shown (`docs/editor.md` "Pages kept"), as `main/shell/livePages.ts`
+	 * decides; kept, hidden, while it lives, so its buffers and windows are
+	 * there when the tab comes back, and made again from hot exit once it was
+	 * discarded.
 	 */
 	syncEditorViews(workspaceIds: readonly string[]): void {
 		if (this.regions.sync("editor", workspaceIds)) this.arrangementChanged();
@@ -388,7 +398,8 @@ export class ShellWindow {
 
 	/**
 	 * The layout tree of every Workspace, by its editor key, as the model
-	 * holds it now.
+	 * holds it now, each not shown recently marked `discarded`: its pages are
+	 * not in the window (`main/shell/livePages.ts`).
 	 */
 	syncTrees(entries: readonly TreeEntry[]): void {
 		if (JSON.stringify(entries) === JSON.stringify(this.trees)) return;
@@ -401,21 +412,17 @@ export class ShellWindow {
 		return this.regions.list("pageHost").map((one) => one.workspaceId);
 	}
 
-	/**
-	 * Hear the document starting over — a reload, or its renderer gone and
-	 * reloaded: what lived in it (the browsers' webviews) is made again.
-	 */
-	onDocumentRestarted(listener: () => void): void {
-		this.restarted.add(listener);
+	/** The browsers' pages: where the keys are when a page has them. */
+	setPages(pages: { focused(): Electron.WebContents | undefined }): void {
+		this.pages = pages;
 	}
 
 	/**
-	 * Whether a tab of a Workspace's browser is on screen: a pane draws it,
-	 * on screen, in a window that is shown.
+	 * Hear the document starting over — a reload, or its renderer gone and
+	 * reloaded: what is drawn over the browsers' pages is said again.
 	 */
-	browserOnScreen(workspaceId: string, tab: number): boolean {
-		if (this.window.isDestroyed() || !this.window.isVisible()) return false;
-		return this.browserInView(workspaceId, tab);
+	onDocumentRestarted(listener: () => void): void {
+		this.restarted.add(listener);
 	}
 
 	/**
@@ -532,9 +539,29 @@ export class ShellWindow {
 		this.neverLanded = said;
 	}
 
-	/** A key to the document: taken if the keyboard has not landed yet. */
-	holdKey(input: Electron.Input): boolean {
+	/**
+	 * A key to what has the keys, the document or the browser page that
+	 * holds them: taken if the keyboard has not landed yet.
+	 */
+	holdKey(contents: Electron.WebContents, input: Electron.Input): boolean {
+		if (
+			contents !== this.window.webContents &&
+			contents !== this.pages?.focused()
+		)
+			return false;
 		return this.heldKeys.hold(input);
+	}
+
+	/**
+	 * The document is to take the keys from the browser page that holds
+	 * them (the command line opened by a key typed in the page): the keys
+	 * typed after wait until it asks for them (`giveDocumentKeys`), or
+	 * for the bound, rather than reach the page in between.
+	 */
+	documentToTakeKeys(): void {
+		if (this.pages?.focused() === undefined) return;
+		this.keysAsked?.();
+		this.keysAsked = this.keyCommandBegan();
 	}
 
 	/**
@@ -596,13 +623,39 @@ export class ShellWindow {
 	 * window — so it keeps a line of its own.
 	 */
 	private placeKeyboardIn(): void {
-		if (!this.mayPlaceTheKeyboard()) return;
+		if (!this.mayMoveKeyboard()) return;
+		// A placement on a browser view leaves the keys in a page that has
+		// them: the document puts them in its page (`focusBrowserPage`).
+		const identity = keyboardChild(this.layoutInput());
+		if (
+			identity.kind === "page" &&
+			identity.of === "browser" &&
+			this.pages?.focused() !== undefined
+		)
+			return;
 		const contents = this.window.webContents;
-		if (!contents.isFocused()) contents.focus();
+		if (this.pages?.focused() !== undefined || !contents.isFocused())
+			contents.focus();
+	}
+
+	/**
+	 * A browser page that had the keys is hidden or gone: the document
+	 * takes them, through the same gate, and puts them where the placement
+	 * says.
+	 */
+	giveDocumentKeys(): void {
+		if (this.mayMoveKeyboard())
+			// Asked unconditionally: while a page's view has the window's
+			// keys, the document's web contents may still say it is focused.
+			this.window.webContents.focus();
+		// The keys that waited for this go where they are now.
+		const asked = this.keysAsked;
+		this.keysAsked = undefined;
+		asked?.();
 	}
 
 	/** Whether moving the keyboard would be moving it, rather than raising. */
-	private mayPlaceTheKeyboard(): boolean {
+	mayMoveKeyboard(): boolean {
 		if (this.window.isDestroyed()) return false;
 		if (!this.window.isFocused()) return false;
 		if (this.window.webContents.isDevToolsFocused()) return false;

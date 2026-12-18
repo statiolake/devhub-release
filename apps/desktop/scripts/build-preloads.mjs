@@ -16,7 +16,13 @@ import { fileURLToPath } from "node:url";
 import { writeFileSync } from "node:fs";
 import { build } from "vite";
 
-const PAGES = ["shell", "settings", "taskManager", "tokenManager"];
+const PAGES = [
+  "shell",
+  "settings",
+  "taskManager",
+  "tokenManager",
+  "pageOverlay",
+];
 const root = fileURLToPath(new URL("..", import.meta.url));
 
 for (const [index, page] of PAGES.entries()) {

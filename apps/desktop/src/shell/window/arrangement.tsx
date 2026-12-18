@@ -158,8 +158,8 @@ export function previewLayout(change: LayoutPreviewChange): void {
 let pointer: { x: number; y: number } | undefined;
 
 /**
- * Follow the pointer over the document. Over a `<webview>` the document
- * hears nothing, so the last point is the webview's edge: outside the
+ * Follow the pointer over the document. Over a browser tab's view the
+ * document hears nothing, so the last point is the view's edge: outside the
  * Sidebar, which is all `sidebarPointer` asks.
  */
 export function installPointerWatch(): () => void {

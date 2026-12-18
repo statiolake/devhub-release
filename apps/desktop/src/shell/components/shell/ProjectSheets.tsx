@@ -187,6 +187,7 @@ export function NewProjectSheet({
 
   return (
     <Picker
+      preview="none"
       // The picker's field is set up once, when it mounts, so re-asking is
       // remounting — which is also how the wizard re-asks a step that failed.
       key={`${start ?? ""}:${String(attempt)}`}
@@ -296,6 +297,7 @@ export function CloneProjectSheet({
   if (asking === "repository") {
     return (
       <Picker
+        preview="none"
         key={`repository:${String(attempt)}`}
         title="プロジェクトをクローン"
         question={undefined}
@@ -343,6 +345,7 @@ export function CloneProjectSheet({
 
   return (
     <Picker
+      preview="none"
       key={`where:${String(attempt)}`}
       title={`${name ?? "リポジトリ"} をクローン`}
       question={`${name ?? "it"} のクローン先フォルダを選択してください。`}

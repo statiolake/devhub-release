@@ -14,7 +14,6 @@ import {
 } from "./escalations.js";
 import {
   answerInFile,
-  ADDITION_HEADING,
   amendedWords,
   editDraft,
   premiseProblems,
@@ -100,15 +99,23 @@ function raise(
   return promoteDraft(drafted.file, drafted.escalation.id, now);
 }
 
-function release(file: TasksFile, id: number, branches = {}): TasksFile {
-  return releaseScreened(
-    file,
-    id,
-    "leader",
-    "マスターにしか決められない",
-    20,
-    branches,
-  ).file;
+function release(file: TasksFile, id: number): TasksFile {
+  return releaseScreened(file, id, "leader", "マスターにしか決められない", 20)
+    .file;
+}
+
+/**
+ * A member's step approval as the service raises it: never held for
+ * screening (`screenedKind`), so on the board once its draft is shown, its
+ * premise taken as it is raised, with the head DevHub read then.
+ */
+function approvalShown(file: TasksFile): TasksFile {
+  const { screeningBy: _screening, ...request } = ask(1);
+  void _screening;
+  const drafted = raiseEscalation(file, request, 10, {
+    branches: { [PULL]: SHA_A },
+  });
+  return promoteDraft(drafted.file, drafted.escalation.id, 10).file;
 }
 
 describe("raising one", () => {
@@ -119,9 +126,13 @@ describe("raising one", () => {
   });
 
   it("shows it once promoted: a member's held for the leader's screening, the leader's on the board, its hour from then", () => {
-    const member = raise(fileWith(1), ask(1), 10).escalation;
+    const member = raise(
+      fileWith(1),
+      ask(1, { kind: "question" }),
+      10,
+    ).escalation;
     expect(escalationState(member)).toBe("screening");
-    expect(member).toMatchObject({ kind: "approval", origin: "member" });
+    expect(member).toMatchObject({ kind: "question", origin: "member" });
     const drafted = raiseEscalation(fileWith(1), leaderAsk(1), 10);
     const own = promoteDraft(drafted.file, 1, 70).escalation;
     expect(escalationState(own)).toBe("open");
@@ -136,14 +147,11 @@ describe("raising one", () => {
     );
   });
 
-  it("releases it as written, with its kind's buttons; only an approval takes a premise", () => {
-    const approval = ask(1, { kind: "approval", step: "publish" });
-    const raised = raise(fileWith(1), approval);
-    const shown = release(raised.file, 1, { [PULL]: SHA_A });
-    const one = shown.escalations[0]!;
+  it("releases it as written, with its kind's buttons and no premise; an approval, never screened, has its premise from its raise", () => {
+    const one = approvalShown(fileWith(1)).escalations[0]!;
     expect(escalationState(one)).toBe("open");
     expect(one.kind).toBe("approval");
-    expect(one.question.markdown).toBe(approval.markdown);
+    expect(one.question.markdown).toBe(ask(1).markdown);
     expect(one.question.options).toEqual(APPROVAL_OPTIONS);
     expect(one.premise).toMatchObject({ branches: { [PULL]: SHA_A } });
     const blocked = release(
@@ -264,7 +272,9 @@ describe("raising one again (escalation reraise)", () => {
         step: "publish",
       }),
     );
-    expect(() => reraiseRequest(first.file, 1, {})).toThrow(/screening/u);
+    expect(() =>
+      reraiseRequest(first.file, 1, { title: "t", markdown: "b" }),
+    ).toThrow(/screening/u);
     const withdrawn = withdrawInFile(
       first.file,
       1,
@@ -272,20 +282,51 @@ describe("raising one again (escalation reraise)", () => {
       20,
     ).file;
     const other = raise(withdrawn, leaderAsk(1));
-    const again = reraiseRequest(other.file, 1, { markdown: "変わったこと" });
+    const again = reraiseRequest(other.file, 1, {
+      title: "書き直した題",
+      markdown: "変わったこと",
+    });
     expect(again).toMatchObject({
       taskId: 1,
       kind: "approval",
       step: "publish",
-      title: "q on 1",
+      title: "書き直した題",
       markdown: "変わったこと",
       links: [PULL],
       agentId: "w",
     });
     const answered = answerInFile(other.file, 2, "済ませた", 30, heads).file;
-    expect(() => reraiseRequest(answered, 2, {})).toThrow(
+    expect(() =>
+      reraiseRequest(answered, 2, { title: "t", markdown: "b" }),
+    ).toThrow(
       /答えが出ています。続きの問いは escalation new で新しく上げてください/u,
     );
+  });
+
+  it("names the command that changes its words now: never one the other refuses (#346)", () => {
+    const first = raise(fileWith(1), ask(1, { agentId: "w" }));
+    // In screening: not amended in place, raised again once withdrawn.
+    expect(() => editDraft(first.file, 1, "w", { title: "x" })).toThrow(
+      /screening: 審査中[^]*escalation reraise 1/u,
+    );
+    // Sent back (withdrawn): reraise, written whole again, never edit.
+    const back = withdrawInFile(
+      first.file,
+      1,
+      "スクリーナーが差し戻し: 題に番号だけ",
+      20,
+    ).file;
+    expect(() => editDraft(back, 1, "w", { title: "x" })).toThrow(
+      /取り下げられています \(withdrawn: スクリーナーが差し戻し: 題に番号だけ\)[^]*escalation reraise 1 --title "…" --body -[^]*前の文面に書き足すのではなく/u,
+    );
+    expect(
+      reraiseRequest(back, 1, { title: "言葉の題", markdown: "全文" }),
+    ).toMatchObject({ title: "言葉の題", markdown: "全文" });
+    // A draft: edit, not reraise.
+    const draft = raiseEscalation(fileWith(1), ask(1), 10, { by: "w" });
+    expect(() =>
+      reraiseRequest(draft.file, 1, { title: "t", markdown: "b" }),
+    ).toThrow(/下書き \(draft\) です。上げ直すのではなく escalation edit 1/u);
   });
 });
 
@@ -312,12 +353,17 @@ describe("raised again, it is the same question, complete on its own (#204)", ()
   };
   const BODY = "## 実行結果\n```\nok\n```\nレビューを公開してよいか";
 
-  it("with nothing given, carries every field it was raised with: title, the whole body, buttons, recommendation, links, contact", () => {
-    expect(reraiseRequest(withdrawnOne(), 1, {})).toMatchObject({
+  it("carries every field it was raised with but its words: buttons, recommendation, links, contact; its title and body are the ones written again (#345)", () => {
+    expect(
+      reraiseRequest(withdrawnOne(), 1, {
+        title: "公開してよいか (CI 通過後)",
+        markdown: `${BODY}\nCI も通った。公開してよいか`,
+      }),
+    ).toMatchObject({
       taskId: 1,
       kind: "question",
-      title: "q on 1",
-      markdown: BODY,
+      title: "公開してよいか (CI 通過後)",
+      markdown: `${BODY}\nCI も通った。公開してよいか`,
       options: ["公開する", "待つ"],
       recommendation: REC,
       links: [PULL],
@@ -325,34 +371,17 @@ describe("raised again, it is the same question, complete on its own (#204)", ()
     });
   });
 
-  it("--add appends to the whole body under its heading; --title and --body replace only their own field", () => {
-    const file = withdrawnOne();
-    expect(reraiseRequest(file, 1, { addition: "CI は通った" })).toMatchObject({
-      title: "q on 1",
-      markdown: `${BODY}\n\n${ADDITION_HEADING}\n\nCI は通った`,
-      options: ["公開する", "待つ"],
-      recommendation: REC,
-    });
-    expect(reraiseRequest(file, 1, { title: "新しい題" })).toMatchObject({
-      title: "新しい題",
-      markdown: BODY,
-      recommendation: REC,
-    });
-    expect(
-      reraiseRequest(file, 1, { markdown: "全文を書き直した" }),
-    ).toMatchObject({ title: "q on 1", markdown: "全文を書き直した" });
-  });
-
-  it("an edit of a draft amends by the same rule (amendedWords)", () => {
+  it("an edit of a draft replaces only the fields given (amendedWords)", () => {
     const first = raiseEscalation(
       fileWith(1),
       ask(1, { kind: "question", step: undefined }),
       10,
       { by: "w" },
     );
-    const edited = editDraft(first.file, 1, "w", { addition: "追加の根拠" });
+    const edited = editDraft(first.file, 1, "w", { title: "新しい題" });
+    expect(edited.escalation.title).toBe("新しい題");
     expect(edited.escalation.question.markdown).toBe(
-      amendedWords(first.escalation, { addition: "追加の根拠" }).markdown,
+      amendedWords(first.escalation, { title: "新しい題" }).markdown,
     );
     expect(edited.escalation.question.markdown).toContain(BODY);
   });
@@ -360,9 +389,7 @@ describe("raised again, it is the same question, complete on its own (#204)", ()
 
 describe("answering: the premise, checked again; idempotent", () => {
   it("takes すすめてよい on a proceed whose premise holds", () => {
-    const shown = release(raise(fileWith(1), ask(1)).file, 1, {
-      [PULL]: SHA_A,
-    });
+    const shown = approvalShown(fileWith(1));
     const result = answerInFile(
       shown,
       1,
@@ -376,9 +403,7 @@ describe("answering: the premise, checked again; idempotent", () => {
   });
 
   it("records nothing on a premise that moved: the task changed, or the head moved or cannot be read", () => {
-    const shown = release(raise(fileWith(1), ask(1)).file, 1, {
-      [PULL]: SHA_A,
-    });
+    const shown = approvalShown(fileWith(1));
     const edited = {
       ...shown,
       tasks: shown.tasks.map((one) => editTask(one, { title: "別の話" }, 25)),

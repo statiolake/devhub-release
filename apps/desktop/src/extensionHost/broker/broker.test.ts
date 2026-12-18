@@ -467,6 +467,7 @@ describe("the broker", () => {
         name: "sample",
         palette: [],
         task: [{ id: "diff", title: "Diff", key: "d" }],
+        fileTree: [],
       },
     ]);
     // The first command starts its part; it has registered nothing yet.

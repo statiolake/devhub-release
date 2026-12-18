@@ -28,5 +28,5 @@ await build({
 });
 writeFileSync(
   `${out}page.html`,
-  `<!doctype html><html><head><meta charset="utf-8"><title>DEVHUB UI</title><link rel="stylesheet" href="page.css"></head><body style="margin:0;width:100vw;height:100vh"><div id="webviews"></div><div id="root"></div><script src="page.js"></script></body></html>`,
+  `<!doctype html><html><head><meta charset="utf-8"><title>DEVHUB UI</title><link rel="stylesheet" href="page.css"></head><body style="margin:0;width:100vw;height:100vh"><div id="browser-stills"></div><div id="root"></div><script src="page.js"></script></body></html>`,
 );

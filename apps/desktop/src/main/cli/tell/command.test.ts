@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
 	DEFAULT_WAIT_SECONDS,
 	TELL_USAGE,
+	TEXT_RULE,
 	parseTellArguments,
 	type TellCommand,
 } from "./command.js";
@@ -38,6 +39,7 @@ describe("devhub --tell's arguments", () => {
 			told(
 				"trouble",
 				"new",
+				"--title",
 				"Wrong pane",
 				"--body",
 				"b",
@@ -53,7 +55,15 @@ describe("devhub --tell's arguments", () => {
 			blocking: true,
 		});
 		expect(
-			told("trouble", "new", "Wrong pane", "--body", "b", "--no-task"),
+			told(
+				"trouble",
+				"new",
+				"--title",
+				"Wrong pane",
+				"--body",
+				"b",
+				"--no-task",
+			),
 		).toEqual({
 			verb: "trouble-new",
 			title: "Wrong pane",
@@ -61,17 +71,36 @@ describe("devhub --tell's arguments", () => {
 			blocking: false,
 		});
 		// Nothing is filled in: the body and the task (or --no-task) are said.
-		expect(refusal("trouble", "new", "Wrong pane", "--task", "2")).toMatch(
-			/--body が要ります/u,
-		);
-		expect(refusal("trouble", "new", "Wrong pane", "--body", "b")).toMatch(
-			/--task <t>.*--no-task/u,
-		);
 		expect(
-			refusal("trouble", "new", "W", "--body", "b", "--task", "2", "--no-task"),
+			refusal("trouble", "new", "--title", "Wrong pane", "--task", "2"),
+		).toMatch(/--body が要ります/u);
+		expect(
+			refusal("trouble", "new", "--title", "Wrong pane", "--body", "b"),
+		).toMatch(/--task <t>.*--no-task/u);
+		expect(
+			refusal(
+				"trouble",
+				"new",
+				"--title",
+				"W",
+				"--body",
+				"b",
+				"--task",
+				"2",
+				"--no-task",
+			),
 		).toMatch(/どちらか一方/u);
 		expect(
-			refusal("trouble", "new", "W", "--body", "b", "--no-task", "--blocking"),
+			refusal(
+				"trouble",
+				"new",
+				"--title",
+				"W",
+				"--body",
+				"b",
+				"--no-task",
+				"--blocking",
+			),
 		).toMatch(/--blocking/u);
 		// sure is gone: the gate is made at once.
 		expect(refusal("sure", "0000")).toMatch(/task gate remove/u);
@@ -85,9 +114,23 @@ describe("devhub --tell's arguments", () => {
 			id: 3,
 		});
 		expect(refusal("trouble", "show", "x")).toContain("trouble list");
+		// The leader's memory (statiolake/project-items#359).
+		expect(told("memory", "show")).toEqual({ verb: "memory-show" });
+		expect(told("memory", "edit", "2", "--text", "L")).toEqual({
+			verb: "memory-edit",
+			line: 2,
+			text: "L",
+		});
+		expect(told("memory", "forget", "3")).toEqual({
+			verb: "memory-forget",
+			line: 3,
+		});
+		expect(refusal("memory", "edit", "2")).toContain("--text");
+		expect(refusal("memory", "forget", "x")).toContain("memory show");
+		expect(refusal("memory")).toContain("memory show");
 		for (const words of [["trouble", "Wrong pane"], ["trouble"]]) {
 			const said = refusal(...words);
-			expect(said).toContain('devhub --tell trouble new "');
+			expect(said).toContain('devhub --tell trouble new --title "');
 			expect(said).toContain("trouble list");
 			expect(said).toContain("escalation list");
 		}
@@ -102,7 +145,7 @@ describe("devhub --tell's arguments", () => {
 			expect(said).toMatch(
 				/^bug はなくなり、trouble \(困りごと\) になりました/u,
 			);
-			expect(said).toContain('devhub --tell trouble new "');
+			expect(said).toContain('devhub --tell trouble new --title "');
 		}
 		// Each list's help names the other.
 		const line = (start: string) =>
@@ -517,19 +560,32 @@ describe("devhub --tell's arguments", () => {
 		);
 		// An option's shape is refused in the words, and taken after --.
 		expect(
-			parseTellArguments(["agent", "send", "a1", "please", "--also", "this"]),
+			parseTellArguments([
+				"agent",
+				"send",
+				"a1",
+				"--text",
+				"please",
+				"--also",
+				"this",
+			]),
 		).toEqual({
 			kind: "invalid",
 			message: "--also はここでは使えないオプションです。",
 		});
-		expect(
-			told("agent", "send", "a1", "--", "please", "--also", "this"),
-		).toEqual({
-			verb: "agent-send",
-			agent: "a1",
-			text: "please --also this",
-		});
-		expect(told("agent", "send", "a1", "-")).toEqual({
+		// statiolake/project-items#350: text is a flag's value, never
+		// positional words (`TEXT_RULE`), as in every verb.
+		for (const words of [
+			["agent", "send", "a1", "please"],
+			["agent", "send", "a1", "--", "please"],
+			["notify", "done"],
+			["trouble", "new", "Wrong pane", "--body", "b", "--no-task"],
+		]) {
+			const said = refusal(...words);
+			expect(said).toContain(TEXT_RULE);
+			expect(said).toMatch(/--(text|title) /u);
+		}
+		expect(told("agent", "send", "a1", "--text", "-")).toEqual({
 			verb: "agent-send",
 			agent: "a1",
 			text: "-",
@@ -603,7 +659,7 @@ describe("devhub --tell's arguments", () => {
 			command: "next_agent",
 		});
 		expect(told("focus", "a1")).toEqual({ verb: "focus", target: "a1" });
-		expect(told("notify", "all", "done")).toEqual({
+		expect(told("notify", "--text", "all done")).toEqual({
 			verb: "notify",
 			text: "all done",
 		});
@@ -1727,19 +1783,14 @@ describe("the help, the parser and the refusals agree", () => {
 						taken.push(argv.join(" "));
 				}
 		expect(taken).toEqual([]);
-		// After --, the words are text, whatever they look like.
-		expect(
-			told("trouble", "new", "--body", "b", "--no-task", "--", "--help"),
-		).toMatchObject({
-			verb: "trouble-new",
-			title: "--help",
-		});
-		expect(told("agent", "send", "a1", "--", "-v", "を付けて")).toMatchObject({
+		// A flag's value is text, whatever it looks like.
+		expect(told("agent", "send", "a1", "--text", "-v を付けて")).toMatchObject({
 			verb: "agent-send",
 			text: "-v を付けて",
 		});
-		// A phrase that only starts with a dash is text.
-		expect(told("notify", "- 一件目")).toMatchObject({ text: "- 一件目" });
+		expect(told("notify", "--text", "- 一件目")).toMatchObject({
+			text: "- 一件目",
+		});
 	});
 
 	it("every command whose refusal asks for --agent (a task's contact: the agent it is from and the answer is for) takes it and shows it", () => {

@@ -38,4 +38,9 @@ agents.innerHTML = `<textarea id="composer" data-focus-home></textarea>`;
 
 registerRegion({ kind: "sidebar" }, sidebar);
 registerRegion({ kind: "agents" }, agents);
-installKeyboard(window.devhub as StandInBridge);
+installKeyboard({
+  ...(window.devhub as StandInBridge),
+  // No browser page in this document.
+  onBrowserPageFocus: () => () => undefined,
+  documentTookKeys: () => undefined,
+});

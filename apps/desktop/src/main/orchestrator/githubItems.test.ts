@@ -315,6 +315,10 @@ describe("the GitHub items", () => {
 			// Where it is to merge, and the repository its head is in.
 			base: "develop",
 			headRepo: "someone/fork",
+			// Read by every reader in one shape: whose it is, and the
+			// markers its comments carry (none here).
+			authoredByMe: false,
+			commentMarkers: [],
 		});
 		// The query asks the size with the review state, and the base and
 		// the head's repository of every pull request (workflows or none).
@@ -1421,6 +1425,31 @@ describe("linked items due a read on demand (due)", () => {
 		expect(run.source.due()).toEqual({ read: [], unread: [] });
 	});
 
+	it("counts details whose review threads go on past the page as a miss, read through to the last page (#171)", async () => {
+		const pr = url(42, "pull");
+		const github: GitHub = {
+			assigned: [],
+			byUrl: {
+				[pr]: { kind: "PullRequest", id: "P42", number: 42, state: "OPEN" },
+			},
+			details: { P42: { unresolved: 1, moreThreads: true } },
+		};
+		const run = world(github, { linked: [pr] });
+		await run.next();
+		await pass(run);
+		// The pass read one page of threads: not whole, so never laid out as
+		// the pull request's facts — a miss, due at once.
+		expect(run.source.items()?.[0]?.pull).not.toHaveProperty("commentMarkers");
+		expect(run.source.due()?.unread).toEqual([pr]);
+		const read = await run.source.readNow(pr);
+		expect(read?.pull).toMatchObject({
+			unresolved: 2,
+			commentMarkers: ["[later]"],
+			authoredByMe: false,
+		});
+		expect(run.source.due()).toEqual({ read: [], unread: [] });
+	});
+
 	it("never lays a task's pull request's older details over its newer state: they are read again", async () => {
 		const pr = url(41, "pull");
 		const github: GitHub = {
@@ -1528,6 +1557,81 @@ describe("reading one card on demand (readNow)", () => {
 			base: "integration",
 			authoredByMe: true,
 			commentMarkers: ["[consider]"],
+		});
+	});
+
+	it("reads a pull request's review threads past the first page through to the last, and a deleted author is not the viewer (#171)", async () => {
+		const card = url(1, "pull");
+		const asked: unknown[] = [];
+		const thread = (body: string, by: string) => ({
+			isResolved: false,
+			comments: { nodes: [{ body }] },
+			latest: { nodes: [{ author: { login: by } }] },
+		});
+		const source = new GitHubItemSource({
+			settings: () => ({ projects: ["acme/7"], interval: "90s" }),
+			token: async () => ({ token: "fake" }),
+			post: async ({ query, variables }) => {
+				const viewer = { login: ME };
+				if (query.includes("after:$after")) {
+					asked.push((variables as { after: unknown }).after);
+					return {
+						data: {
+							viewer,
+							pulls: [
+								{
+									id: "PR1",
+									reviewThreads: {
+										pageInfo: { hasNextPage: false, endCursor: null },
+										nodes: [thread("[must] Fix the name.", "reviewer")],
+									},
+								},
+							],
+						},
+					};
+				}
+				if (query.includes("pulls:"))
+					return {
+						data: {
+							viewer,
+							pulls: [
+								{
+									id: "PR1",
+									state: "MERGED",
+									isDraft: false,
+									baseRefName: "main",
+									headRefName: "work/example",
+									author: null,
+									reviewThreads: {
+										pageInfo: { hasNextPage: true, endCursor: "page-2" },
+										nodes: [thread("[consider] Simpler?", ME)],
+									},
+								},
+							],
+						},
+					};
+				return {
+					data: {
+						viewer,
+						l0: node({
+							kind: "PullRequest",
+							id: "PR1",
+							number: 1,
+							state: "MERGED",
+						}),
+					},
+				};
+			},
+			setTimer: () => ({ cancel: () => undefined }),
+		});
+		const read = await source.readNow(card);
+		expect(asked).toEqual(["page-2"]);
+		expect(read?.pull).toMatchObject({
+			state: "merged",
+			unresolved: 2,
+			awaiting: 1,
+			authoredByMe: false,
+			commentMarkers: ["[consider]", "[must]"],
 		});
 	});
 

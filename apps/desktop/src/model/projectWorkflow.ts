@@ -192,6 +192,50 @@ export function workflowSteps(
   return [...new Set(states.flatMap(stateSteps))];
 }
 
+/** A step of a workflow not proceeded yet, and the move it gates. */
+export interface PendingStep {
+  readonly step: string;
+  /** `enter`: into `state` (its `approval`); `leave`: out of `state`, where the task is (its `exit_approval`). */
+  readonly gates: "enter" | "leave";
+  readonly state: string;
+}
+
+/**
+ * The steps of a task's workflow it may not pass yet, as its reading and
+ * its approvals (`approved`) stand now (statiolake/project-items#349): each
+ * state's `approval` not proceeded (entering it), and the `exit_approval`
+ * of the state the task is in, not proceeded (leaving it). A step leaving a
+ * state the task is not in gates nothing now. Empty: every step proceeded,
+ * or none; nothing while the reading is not known.
+ */
+export function pendingSteps(
+  states: readonly WorkflowState[],
+  reading: WorkflowReading,
+  approved: Approved,
+): readonly PendingStep[] {
+  if (reading.kind === "notRead") return [];
+  const here = reading.kind === "matched" ? reading.state : undefined;
+  return [
+    ...(here?.exit_approval !== undefined &&
+    approved(here.exit_approval) !== true
+      ? [
+          {
+            step: here.exit_approval,
+            gates: "leave" as const,
+            state: here.name,
+          },
+        ]
+      : []),
+    ...states.flatMap((state) =>
+      state.approval !== undefined &&
+      state !== here &&
+      approved(state.approval) !== true
+        ? [{ step: state.approval, gates: "enter" as const, state: state.name }]
+        : [],
+    ),
+  ];
+}
+
 /**
  * A move on GitHub that a guard of the workflow forbids
  * (docs/orchestrator.md, "Guarded moves"): into a state with an

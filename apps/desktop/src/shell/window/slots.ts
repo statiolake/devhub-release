@@ -4,8 +4,8 @@
  * A page's region is laid at its live pane's rectangle like every
  * other (`windowRegions`, `PageApp`), its dimmed panes are the tree's
  * placeholders (`PaneApp`), and what the region holds for a renderer that
- * is not React's — a browser tab's webview, laid by the webview layer over
- * the slot (`webviewLayer.ts`); an Editor window's Monaco, moved into it
+ * is not React's — a browser tab's view, laid by main at
+ * the slot (`browserPlaces.ts`); an Editor window's Monaco, moved into it
  * by its Editor (`editor/page/controller.ts`) — is a slot element said
  * here, by its Workspace, kind and page, and heard by that renderer.
  */

@@ -283,7 +283,7 @@ describe("the /devhub-orchestrator skill", () => {
 			"エスカレーションは担当への催促だけを止め",
 			"auto_off",
 			"**そしてマスターが作業を再開して一括で再確認したとき**",
-			'devhub --tell trouble new "<題>" --body -',
+			'devhub --tell trouble new --title "<題>" --body -',
 			"「解決: …」",
 			"[gate.check]",
 			"[timer.review_plan]",

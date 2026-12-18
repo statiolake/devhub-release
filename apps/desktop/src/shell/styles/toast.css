@@ -9,8 +9,10 @@
  *
  * # Where it is
 
- * Over every region of the window's document and every page's webview
- * (`--z-toast`, over a dialog so a notice is never missed), at the top right
+ * Over every region of the window's document (`--z-toast`, over a dialog so
+ * a notice is never missed), beside the browsers' live pages
+ * (`toasts/besidePages.ts`; in the float layer, over a page that is then
+ * its still, only where the window leaves no room), at the top right
  * of the window's body, the gutter in from the tab strip and the window's
  * edge: fixed to the window, so a notice arriving or leaving moves nothing
  * else. A notice is the float, 360 wide (`docs/design-language.md`).

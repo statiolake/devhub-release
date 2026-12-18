@@ -123,6 +123,20 @@ export const ESCALATION_KINDS = [
 
 export type EscalationKind = (typeof ESCALATION_KINDS)[number];
 
+/**
+ * Whether a member's escalation of `kind` is held for screening (the
+ * screener, then the leader's: "Screening: the screener, then the
+ * leader"). Not a completion (`done`: its own rule) nor a step's approval
+ * (`approval`, statiolake/project-items#349): the step is the master's
+ * alone (the leader never approves one) and the system needs the master's
+ * 「すすめてよい」 even when the master said yes beforehand, so it goes
+ * straight to the board. The one statement of it: raising and raising
+ * again both read it.
+ */
+export function screenedKind(kind: EscalationKind): boolean {
+  return kind !== "done" && kind !== "approval";
+}
+
 /** Refused: both `--step` and `--event`. */
 export const STEP_OR_EVENT =
   "--step と --event は一緒に使えません。エスカレーションで聞くのは 1 つ (工程の許しか、イベントの消音) です。どちらかにしてください。";
@@ -174,6 +188,13 @@ export interface SpecialButton {
   readonly effect: SpecialEffect;
   /** What it does, in the spec's words. */
   readonly does: string;
+  /**
+   * Whether a leader has anything left to act on once DevHub has done it
+   * (`toLeader`): false, the button pressed alone is all of the answer and
+   * reaches no leader (statiolake/project-items#376: 「完了」 only closes
+   * the task); the person's words with it are an answer in words, and go.
+   */
+  readonly leaderActs: boolean;
 }
 
 /**
@@ -306,6 +327,7 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       {
         button: "すすめてよい",
         effect: "approve",
+        leaderActs: true,
         does: 'records the step (`Task.approvals`), its premise unchanged, which lets the task pass the state that needs it once ("Workflows")',
       },
     ],
@@ -324,6 +346,7 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       {
         button: "完了",
         effect: "close",
+        leaderActs: false,
         does: 'the task is closed at once, by rule, with the cleanup ("Completion")',
       },
     ],
@@ -344,11 +367,13 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       {
         button: LIMIT_WAIT,
         effect: "wait_reset",
+        leaderActs: true,
         does: 'nothing more: the task already waits on the reset holding no slot (`max_running`), and DevHub resumes its member on its session once the limit resets ("Usage limits")',
       },
       {
         button: LIMIT_REOPEN,
         effect: "reopen",
+        leaderActs: true,
         does: 'DevHub closes the agent and takes it off the task; the leader, told the task has no member (`start_member`), starts the next on a profile it chooses, and the handover waits on the task for it ("Usage limits")',
       },
     ],
@@ -371,6 +396,7 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       {
         button: SUPPRESS_YES,
         effect: "suppress",
+        leaderActs: true,
         does: 'the event is no longer told (`Task.suppressed`) until its condition is read false once, or the task ends ("What an agent may ask early: `suppress_event`")',
       },
     ],
@@ -393,6 +419,7 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       {
         button: BROWSER_DECLINE,
         effect: "decline_browser",
+        leaderActs: true,
         does: "DevHub declines the agent's `browser ask` with the person's words (any answer does), and the agent goes on at once; handing the browser back in the browser is the other answer: it closes the escalation and the agent resumes (\"Handing the browser to the person\")",
       },
     ],
@@ -420,14 +447,12 @@ export type ScreenerVerdict = (typeof SCREENER_VERDICTS)[number];
  * What the screener said of a member's escalation: its verdict and its
  * one-sentence reason; `failed`: it gave none (an error, no answer, a
  * reply that did not read), `reason` saying why — the escalation then
- * goes to the leader's screening as before. `refused`: DevHub could not
- * carry out a `master` verdict (the release checks), in words.
+ * goes to the leader's screening as before.
  */
 export interface EscalationScreener {
   readonly at: number;
   readonly verdict: ScreenerVerdict | "failed";
   readonly reason: string;
-  readonly refused?: string;
 }
 
 export function isScreenerVerdict(value: string): value is ScreenerVerdict {
@@ -528,7 +553,7 @@ export interface Escalation {
   /** What "yes" means: the raiser's recommendation. */
   readonly recommendation?: Recommendation;
   /**
-   * An `approval`'s premise, taken at release: read when 「すすめてよい」
+   * An `approval`'s premise, taken as it is raised: read when 「すすめてよい」
    * arrives, which records the step only if it holds. It ends nothing.
    */
   readonly premise?: EscalationPremise;
@@ -1181,8 +1206,7 @@ export function createEscalation(
 
 /**
  * The leader's screening turn passes a report to the person: it is open
- * now. The caller (`releaseScreened` in the rules) gives an `approval` its
- * premise.
+ * now (`releaseScreened` in the rules gives it its kind's buttons).
  */
 export function screenEscalation(
   escalation: Escalation,
@@ -1755,18 +1779,11 @@ function leaderCopyFrom(value: unknown): { leaderCopy?: LeaderCopy } {
 /** The screener's verdict, read back; one that does not read is left out. */
 function screenerFrom(value: unknown): { screener?: EscalationScreener } {
   if (!isRecord(value)) return {};
-  const { at, verdict, reason, refused } = value;
+  const { at, verdict, reason } = value;
   if (typeof at !== "number" || typeof reason !== "string") return {};
   if (typeof verdict !== "string") return {};
   if (verdict !== "failed" && !isScreenerVerdict(verdict)) return {};
-  return {
-    screener: {
-      at,
-      verdict,
-      reason,
-      ...(typeof refused === "string" ? { refused } : {}),
-    },
-  };
+  return { screener: { at, verdict, reason } };
 }
 
 /** A `suppress_event`'s event and subject, read back; one that does not read is left out. */
@@ -1844,11 +1861,36 @@ export function specialOf(
   escalation: Escalation,
   markdown: string,
 ): SpecialEffect | undefined {
+  return specialButtonOf(escalation, markdown)?.effect;
+}
+
+/** The special button `markdown` is, pressed alone, on `escalation`'s kind. */
+function specialButtonOf(
+  escalation: Escalation,
+  markdown: string,
+): SpecialButton | undefined {
   const said = markdown.trim();
-  const special = (KIND_CARDS[escalation.kind].specials ?? []).find(
+  return (KIND_CARDS[escalation.kind].specials ?? []).find(
     (one) => one.button === said,
   );
-  return special?.effect;
+}
+
+/**
+ * Whether the person's answer to `escalation` — the button pressed
+ * (`option`), their words (`markdown`) — goes to a leader
+ * (statiolake/project-items#376): every answer does but a special button
+ * pressed alone, with no words of theirs beside it, whose effect leaves a
+ * leader nothing to act on (`SpecialButton.leaderActs`): DevHub's rule is
+ * all of it.
+ */
+export function toLeader(
+  escalation: Escalation,
+  answer: { readonly option?: string; readonly markdown: string },
+): boolean {
+  const special = specialButtonOf(escalation, answer.option ?? answer.markdown);
+  if (special === undefined || special.leaderActs) return true;
+  const words = answer.markdown.trim();
+  return words !== "" && words !== special.button;
 }
 
 /**

@@ -532,6 +532,19 @@ awaiting the read) is a separate design question, not taken here.
 | `#pullFacts`' `details.state ?? item.state`                | change | details older than the item in another state are a miss (`#detailsOf`) |
 | `readNow` reading details only with workflows configured   | change | a pull request is read with its details, always                        |
 
+Then the rest of the silent cases, so that "not read" is never a resting
+state of a fact: every path where a step stayed undecided with no read in
+flight was closed, and a step not read is the task's 未読 with its why.
+
+| Mechanism (where)                                                               | Fate   | In this spec                                                                                             |
+| ------------------------------------------------------------------------------- | ------ | -------------------------------------------------------------------------------------------------------- |
+| `workflowPulls`: details without head branch, author, comments unless workflows | drop   | details are read in one shape by every reader                                                            |
+| review threads past the first page leaving `pull.comments` unread for good      | change | not whole is a miss (`threadsAfter`); `readNow` pages through                                            |
+| a deleted author leaving `pull.authored_by_me` unread for good                  | change | not the viewer: `false`                                                                                  |
+| no pull request leaving `pull.base`, `pull.review`, … unread for good           | change | each `pull.*` fact's absence                                                                             |
+| a step not read as `CardsState` `undecided` (driven, a gate taken off on it)    | change | `unknown`, as a card not read: 未読, nothing acts on it                                                  |
+| the step line's own words (「まだ読めていない」, `ステップ未確定 (unread)`)     | change | one function (`workflowStepWords`) with the task's `CardsUnread`: reading, failed (GitHub's words), held |
+
 ## Events: one first responder, one ladder, one event at a time
 
 Drafted 2026-12-09 (statiolake/project-items#172–#174, after #175), and

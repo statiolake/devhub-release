@@ -291,11 +291,9 @@
      (`window/stacking.test.ts`). Monaco and
      the control-mode terminal keep their own scales inside an element that
      isolates them. Gaps of ten leave room for a tier, never for a bump. */
-  /* Under the window's regions (`window/document.css`): a browser's page
-     kept but not shown, under the ground; then the shell region's ground,
-     under a shown page (`behind`, which inside a box that isolates itself
-     is behind that box's content). */
-  --z-page-kept: -2;
+  /* Under the window's regions (`window/document.css`): the shell
+     region's ground, under a page's still (`behind`, which inside a box
+     that isolates itself is behind that box's content). */
   --z-behind: -1;
   --z-raised: 1;
   --z-sticky: 10;
@@ -477,13 +475,16 @@
   /* The widest a float grows: a dialog, the completion menu's details and
      the command line's completion menu (a title and its name read whole). */
   --float-width: 440px;
-  /* The picker's two widths (`Picker.tsx`): the list alone, and with a
-     preview beside it — room set aside whatever the rows or the preview
-     hold, so neither ever widens or narrows the sheet; what does not fit
-     wraps, is cut with an ellipsis or scrolls inside it. Never wider than
-     the window less a gutter each side. */
-  --picker-width: 640px;
-  --picker-width-preview: 960px;
+  /* The one height of a float that holds an extension's page (the card a
+     status item opens, `statusPage`): a page fills what it is given. */
+  --float-page-height: 480px;
+  /* The picker's one width (`Picker.tsx`, and the editor's command line):
+     room for a list and a preview beside it, set aside from the moment any
+     picker opens, whether or not it ever has a preview — so neither rows
+     nor a preview that comes later ever widen or narrow it; what does not
+     fit wraps, is cut with an ellipsis or scrolls inside it. Never wider
+     than the window less a gutter each side. */
+  --picker-width: 960px;
   --leading-tight: 16px;
   --leading: 20px;
   --leading-heading: 28px;

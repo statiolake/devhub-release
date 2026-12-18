@@ -1,7 +1,7 @@
 /**
  * Containers (`docs/browser.md`): which a new tab goes in, when a secret
- * one is made and unmade, and what an off kind refuses. The document's
- * webviews are stood in for; the real profiles are `test/browser`'s.
+ * one is made and unmade, and what an off kind refuses. The tabs' pages
+ * are stood in for; the real profiles are `test/browser`'s.
  */
 
 import { EventEmitter } from "node:events";
@@ -13,10 +13,13 @@ class FakeContents extends EventEmitter {
 		super();
 	}
 	isDestroyed = () => this.destroyed;
-	getType = () => "webview";
-	// Its element's own empty page has loaded: the tab may be sent on.
 	isLoadingMainFrame = () => false;
-	getURL = () => "about:blank";
+	getURL = () => "";
+	zoom = 1;
+	getZoomFactor = () => this.zoom;
+	setZoomFactor = (factor: number) => {
+		this.zoom = factor;
+	};
 	setWindowOpenHandler = () => undefined;
 	loadURL = (_url: string) => Promise.resolve();
 	stop = () => undefined;
@@ -37,29 +40,26 @@ class FakeContents extends EventEmitter {
 vi.mock("../electron.js", () => ({ electron: {} }));
 
 /**
- * The window's document, stood in for: it makes the guest of every tab
- * main asks for (`guests`) and says when it is there (`attachGuest`), in the
- * session of the partition main decided, as `shell/pageHost/webviewLayer.ts`
- * does.
+ * Where the tabs' pages are made (`tabViews.ts`), stood in for: a page in
+ * the session of the partition main decided, `prepare`d first when a test
+ * says how its loads go.
  */
-const madeGuests = new WeakMap<object, Set<number>>();
-function attachEveryGuest(
-	impl: InstanceType<typeof WorkspaceBrowserImpl>,
-	sessions: Map<string, unknown>,
-): void {
-	queueMicrotask(() => {
-		// Each element's guest is made once, as the document makes it.
-		const made = madeGuests.get(impl) ?? new Set<number>();
-		madeGuests.set(impl, made);
-		for (const guest of impl.guests()) {
-			if (made.has(guest.tab)) continue;
-			made.add(guest.tab);
-			impl.attachGuest(
-				guest.tab,
-				new FakeContents(sessions.get(guest.partition)) as never,
-			);
-		}
-	});
+function fakePages(
+	sessions: (partition: string) => unknown,
+	made: FakeContents[] = [],
+	prepare: (page: FakeContents) => void = () => undefined,
+) {
+	return {
+		make: (partition: string) => {
+			const page = new FakeContents(sessions(partition));
+			prepare(page);
+			made.push(page);
+			return page as never;
+		},
+		end: (contents: Electron.WebContents) => {
+			(contents as unknown as FakeContents).close();
+		},
+	};
 }
 
 import {
@@ -106,15 +106,18 @@ function browser() {
 				return { session: session as unknown as Electron.Session, partition };
 			},
 			audit: {} as never,
+			pages: fakePages((partition) => sessions.get(partition)),
 			agentsOn: false,
-			changed: () => attachEveryGuest(impl, sessions),
+			changed: () => undefined,
 			onScreen: () => false,
+			pageOnScreen: () => false,
 			overlay: () => undefined,
 			popupParent: () => undefined,
 			external: () => undefined,
 			keys: () => undefined,
 			history: () => undefined,
 			personInput: () => undefined,
+			cameForward: () => undefined,
 			touched: () => undefined,
 			operator: () => undefined,
 			zoomFor: () => 1,
@@ -307,85 +310,14 @@ describe("a right click on a link", () => {
 });
 
 describe("a tab's first page", () => {
-	it("is loaded once its element's own empty page has, never before that commits or while it loads", async () => {
+	/**
+	 * A browser whose pages are made as asked, each `prepare`d first (how
+	 * its loads go), and what was handed outside DevHub, to be asked
+	 * (`external`).
+	 */
+	function pages(prepare: (page: FakeContents) => void = () => undefined) {
 		const full = { name: "full" };
-		const loads: string[] = [];
-		let guest: FakeContents | undefined;
-		const impl: InstanceType<typeof WorkspaceBrowserImpl> =
-			new WorkspaceBrowserImpl({
-				workspaceId: "w1",
-				profile: {
-					session: full as unknown as Electron.Session,
-					partition: "persist:w1",
-				},
-				localProfile: () => {
-					throw new Error("no local folder here");
-				},
-				incognitoProfile: () => {
-					throw new Error("no secret container here");
-				},
-				audit: {} as never,
-				agentsOn: false,
-				changed: () => {
-					queueMicrotask(() => {
-						const waiting = impl
-							.guests()
-							.find((one) => !impl.tabs().some((tab) => tab.id === one.tab));
-						if (waiting === undefined || guest !== undefined) return;
-						guest = new FakeContents(full);
-						// Attached before its element sends it to `about:blank`
-						// (measured: a load sent now is aborted by that one).
-						guest.getURL = () => "";
-						guest.isLoadingMainFrame = () => false;
-						guest.loadURL = (url: string) => {
-							loads.push(url);
-							return Promise.resolve();
-						};
-						impl.attachGuest(waiting.tab, guest as never);
-					});
-				},
-				onScreen: () => false,
-				overlay: () => undefined,
-				popupParent: () => undefined,
-				external: () => undefined,
-				keys: () => undefined,
-				history: () => undefined,
-				personInput: () => undefined,
-				touched: () => undefined,
-				operator: () => undefined,
-				zoomFor: () => 1,
-				zoomStep: () => undefined,
-				files: NO_FILES,
-			});
-		let opened = false;
-		const tab = impl.openTab("https://example.com/").then((one) => {
-			opened = true;
-			return one;
-		});
-		await new Promise((done) => setTimeout(done, 10));
-		expect(guest).toBeDefined();
-		// Not a tab yet: in no list, so nothing can touch it.
-		expect(impl.tabs()).toHaveLength(0);
-		expect([opened, loads]).toEqual([false, []]);
-		// Committed, still loading (measured: sent on now, it crashes).
-		guest!.getURL = () => "about:blank";
-		guest!.isLoadingMainFrame = () => true;
-		guest!.emit("did-stop-loading");
-		await new Promise((done) => setTimeout(done, 10));
-		expect([opened, loads]).toEqual([false, []]);
-		expect(impl.tabs()).toHaveLength(0);
-		guest!.isLoadingMainFrame = () => false;
-		guest!.emit("did-stop-loading");
-		await tab;
-		expect(impl.tabs()).toHaveLength(1);
-		expect(loads).toEqual(["https://example.com/"]);
-	});
-
-	/** A browser whose document makes each guest as asked, still on its first empty page. */
-	function settling() {
-		const full = { name: "full" };
-		const made: (FakeContents & { tab: number })[] = [];
-		/** What was handed outside DevHub, to be asked (`external`). */
+		const made: FakeContents[] = [];
 		const handed: string[] = [];
 		const impl: InstanceType<typeof WorkspaceBrowserImpl> =
 			new WorkspaceBrowserImpl({
@@ -401,11 +333,17 @@ describe("a tab's first page", () => {
 					throw new Error("no secret container here");
 				},
 				audit: {} as never,
+				pages: fakePages(
+					() => full,
+					made,
+					(page) => {
+						prepare(page);
+					},
+				),
 				agentsOn: false,
-				changed: () => {
-					queueMicrotask(document);
-				},
+				changed: () => undefined,
 				onScreen: () => false,
+				pageOnScreen: () => false,
 				overlay: () => undefined,
 				popupParent: () => undefined,
 				external: (url) => {
@@ -414,88 +352,68 @@ describe("a tab's first page", () => {
 				keys: () => undefined,
 				history: () => undefined,
 				personInput: () => undefined,
+				cameForward: () => undefined,
 				touched: () => undefined,
 				operator: () => undefined,
 				zoomFor: () => 1,
 				zoomStep: () => undefined,
 				files: NO_FILES,
 			});
-		/** The document: a guest for every tab still to be made that has none. */
-		function document() {
-			for (const one of impl.guests()) {
-				if (made.some((guest) => guest.tab === one.tab && !guest.destroyed))
-					continue;
-				if (impl.tabs().some((tab) => tab.id === one.tab)) continue;
-				const guest = Object.assign(new FakeContents(full), { tab: one.tab });
-				guest.getURL = () => "about:blank";
-				guest.isLoadingMainFrame = () => true;
-				made.push(guest);
-				impl.attachGuest(one.tab, guest as never);
-			}
-		}
-		return { impl, made, handed, document };
+		return { impl, made, handed };
 	}
 
-	it("is given up by name when its guest's renderer goes before it settles: never a tab", async () => {
-		const { impl, made } = settling();
+	it("is loaded at once in the page made for it: a tab from the start", async () => {
+		const loads: string[] = [];
+		const { impl, made } = pages((page) => {
+			page.loadURL = (url: string) => {
+				loads.push(url);
+				return Promise.resolve();
+			};
+		});
 		const tab = impl.openTab("https://example.com/");
-		await new Promise((done) => setTimeout(done, 10));
 		expect(made).toHaveLength(1);
-		made[0]!.emit("render-process-gone", {}, { reason: "crashed" });
-		await expect(tab).rejects.toThrow(
-			/のページは最初のページが出る前にクラッシュした/u,
-		);
-		expect([impl.tabs(), impl.guests()]).toEqual([[], []]);
-	});
-
-	it("is waited for again when its guest goes as it settles (the document went), and made then", async () => {
-		const { impl, made, document } = settling();
-		const tab = impl.openTab("https://example.com/");
-		await new Promise((done) => setTimeout(done, 10));
-		made[0]!.destroyed = true;
-		made[0]!.emit("destroyed");
-		// Still to be made: the next document makes its guest again.
-		expect(impl.guests()).toHaveLength(1);
-		document();
-		expect(made).toHaveLength(2);
-		made[1]!.isLoadingMainFrame = () => false;
-		made[1]!.emit("did-stop-loading");
-		await expect(tab).resolves.toMatchObject({ id: 1 });
 		expect(impl.tabs()).toHaveLength(1);
+		expect(loads).toEqual(["https://example.com/"]);
+		await expect(tab).resolves.toBe(impl.tabs()[0]);
 	});
 
-	it("is the person's tab, in front with the address it loads, as soon as its empty page settles: handed to Agents once its first page has committed (#330)", async () => {
-		const { impl, made } = settling();
+	it("ends its page when it closes", async () => {
+		const { impl, made } = pages();
+		const tab = await impl.openTab("https://example.com/");
+		impl.closeTab(tab.id);
+		expect([impl.tabs(), made[0]!.destroyed]).toEqual([[], true]);
+	});
+
+	it("is the person's tab, in front with the address it loads at once: handed to Agents once its first page has committed (#330)", async () => {
+		let finish = () => undefined as void;
+		const loads: string[] = [];
+		const { impl, made } = pages((page) => {
+			page.loadURL = (url: string) => {
+				loads.push(url);
+				return new Promise<void>((done) => {
+					finish = done;
+				});
+			};
+		});
 		const heard: number[] = [];
 		impl.onTabAdded((one) => heard.push(one.id));
 		const agent = new AgentBrowser(impl, () => true, {
 			id: "a1",
 			label: "%1",
 		});
-		const tab = impl.openTab("https://example.com/", { until: "shown" });
-		await new Promise((done) => setTimeout(done, 10));
-		let finish = () => undefined as void;
-		const loads: string[] = [];
-		made[0]!.loadURL = (url: string) => {
-			loads.push(url);
-			return new Promise<void>((done) => {
-				finish = done;
-			});
-		};
-		made[0]!.isLoadingMainFrame = () => false;
-		made[0]!.emit("did-stop-loading");
+		const shown = await impl.openTab("https://example.com/", {
+			until: "shown",
+		});
 		expect(loads).toEqual(["https://example.com/"]);
 		// The person waits for no server: the tab is there, in front, saying
-		// the address it loads while its element's empty page still stands.
-		const shown = await tab;
+		// the address it loads before its first page commits.
 		expect(impl.tabs()).toEqual([shown]);
 		expect(impl.activeTab()).toBe(shown);
 		expect(impl.shownPage(shown)).toEqual({
 			url: "https://example.com/",
 			title: "",
 		});
-		// No Agent's while its first page loads (measured: a debugger
-		// attached now crashes the guest).
+		// No Agent's while its first page loads.
 		expect([impl.handedOut(shown), heard, agent.tabs()]).toEqual([
 			false,
 			[],
@@ -508,24 +426,23 @@ describe("a tab's first page", () => {
 	});
 
 	it("waits, opened for an Agent, until its first page has loaded: by then it is the Agent's", async () => {
-		const { impl, made } = settling();
+		let finish = () => undefined as void;
+		const { impl, made } = pages((page) => {
+			page.loadURL = () =>
+				new Promise<void>((done) => {
+					finish = done;
+				});
+		});
 		const agent = new AgentBrowser(impl, () => true, {
 			id: "a1",
 			label: "%1",
 		});
 		const tab = agent.openTab("https://example.com/");
-		await new Promise((done) => setTimeout(done, 10));
-		let finish = () => undefined as void;
-		made[0]!.loadURL = () =>
-			new Promise<void>((done) => {
-				finish = done;
-			});
-		made[0]!.isLoadingMainFrame = () => false;
-		made[0]!.emit("did-stop-loading");
 		let opened = false;
 		void tab.then(() => {
 			opened = true;
 		});
+		await new Promise((done) => setTimeout(done, 10));
 		made[0]!.emit("did-navigate");
 		await new Promise((done) => setTimeout(done, 10));
 		expect(opened).toBe(false);
@@ -535,21 +452,18 @@ describe("a tab's first page", () => {
 	});
 
 	it("is handed to Agents when its first page's load ends without committing (superseded, stopped): nothing failed", async () => {
-		const { impl, made } = settling();
+		const { impl } = pages((page) => {
+			page.loadURL = () =>
+				Promise.reject(
+					Object.assign(new Error("ERR_ABORTED (-3)"), {
+						errno: -3,
+						code: "ERR_ABORTED",
+					}),
+				);
+		});
 		const heard: number[] = [];
 		impl.onTabAdded((one) => heard.push(one.id));
-		const tab = impl.openTab("https://example.com/");
-		await new Promise((done) => setTimeout(done, 10));
-		made[0]!.loadURL = () =>
-			Promise.reject(
-				Object.assign(new Error("ERR_ABORTED (-3)"), {
-					errno: -3,
-					code: "ERR_ABORTED",
-				}),
-			);
-		made[0]!.isLoadingMainFrame = () => false;
-		made[0]!.emit("did-stop-loading");
-		const one = await tab;
+		const one = await impl.openTab("https://example.com/");
 		expect([impl.handedOut(one), heard, one.problem]).toEqual([
 			true,
 			[1],
@@ -558,23 +472,26 @@ describe("a tab's first page", () => {
 	});
 
 	it("is a tab with its first page's failure as its problem when that page fails before it commits", async () => {
-		const { impl, made } = settling();
-		const tab = impl.openTab("https://nowhere.invalid/");
-		await new Promise((done) => setTimeout(done, 10));
-		const guest = made[0]!;
-		// As Chromium does: the page says it failed, then the load's promise.
-		guest.loadURL = (url: string) => {
-			guest.emit("did-fail-load", {}, -105, "ERR_NAME_NOT_RESOLVED", url, true);
-			return Promise.reject(
-				Object.assign(new Error("ERR_NAME_NOT_RESOLVED (-105)"), {
-					errno: -105,
-					code: "ERR_NAME_NOT_RESOLVED",
-				}),
-			);
-		};
-		guest.isLoadingMainFrame = () => false;
-		guest.emit("did-stop-loading");
-		const one = await tab;
+		const { impl } = pages((page) => {
+			// As Chromium does: the page says it failed, then the load's promise.
+			page.loadURL = (url: string) => {
+				page.emit(
+					"did-fail-load",
+					{},
+					-105,
+					"ERR_NAME_NOT_RESOLVED",
+					url,
+					true,
+				);
+				return Promise.reject(
+					Object.assign(new Error("ERR_NAME_NOT_RESOLVED (-105)"), {
+						errno: -105,
+						code: "ERR_NAME_NOT_RESOLVED",
+					}),
+				);
+			};
+		});
+		const one = await impl.openTab("https://nowhere.invalid/");
 		expect(one.problem).toEqual({
 			kind: "failed",
 			url: "https://nowhere.invalid/",
@@ -584,21 +501,29 @@ describe("a tab's first page", () => {
 	});
 
 	it("is no tab at all when its only navigation leaves the web: a link's page redirected to another app closes, and the app is asked about", async () => {
-		const { impl, made, handed } = settling();
 		const tick = () => new Promise((done) => setTimeout(done, 10));
-		// The page with the link, on its page.
-		const page = impl.openTab("https://example.com/");
-		await tick();
 		let openWindow:
 			| ((details: unknown) => { readonly action: string })
 			| undefined;
-		Object.assign(made[0]!, {
-			setWindowOpenHandler: (handler: typeof openWindow) => {
-				openWindow = handler;
-			},
+		let abort = (_error: unknown) => undefined as void;
+		let count = 0;
+		const { impl, made, handed } = pages((page) => {
+			count += 1;
+			if (count === 1)
+				// The page with the link.
+				Object.assign(page, {
+					setWindowOpenHandler: (handler: typeof openWindow) => {
+						openWindow = handler;
+					},
+				});
+			else
+				// The link's own tab: its load never commits.
+				page.loadURL = () =>
+					new Promise<void>((_done, fail) => {
+						abort = fail;
+					});
 		});
-		made[0]!.isLoadingMainFrame = () => false;
-		made[0]!.emit("did-stop-loading");
+		const page = impl.openTab("https://example.com/");
 		made[0]!.emit("did-navigate");
 		const opener = await page;
 		// Its `target=_blank` link: a tab made for that link's page.
@@ -614,13 +539,6 @@ describe("a tab's first page", () => {
 		await tick();
 		expect(made).toHaveLength(2);
 		const link = made[1]!;
-		let abort = (_error: unknown) => undefined as void;
-		link.loadURL = () =>
-			new Promise<void>((_done, fail) => {
-				abort = fail;
-			});
-		link.isLoadingMainFrame = () => false;
-		link.emit("did-stop-loading");
 		// The site sends it to the app: not followed by the page, and asked.
 		let prevented = false;
 		link.emit(
@@ -645,7 +563,7 @@ describe("a tab's first page", () => {
 		expect(handed).toEqual(["slack://channel?id=C1"]);
 		expect(impl.tabs().map((one) => one.id)).toEqual([opener.id]);
 		expect(impl.activeTab()?.id).toBe(opener.id);
-		expect(impl.guests().map((one) => one.tab)).toEqual([opener.id]);
+		expect(link.destroyed).toBe(true);
 		// A page of its own that then goes to another app stays: asked, kept.
 		made[0]!.emit(
 			"will-navigate",
@@ -657,5 +575,30 @@ describe("a tab's first page", () => {
 			"mailto:someone@example.com",
 		]);
 		expect(impl.tabs().map((one) => one.id)).toEqual([opener.id]);
+	});
+
+	it("keeps a tab opened again from the last run whose first page redirects to another app: stopped at once, asked, still the person's tab (#370)", async () => {
+		const { impl, made, handed } = pages((page) => {
+			page.loadURL = () => new Promise<void>(() => undefined);
+		});
+		void impl.reopen({
+			urls: ["https://team.slack.example/archives/C1"],
+			ids: [4],
+			front: 0,
+		});
+		await new Promise((done) => setTimeout(done, 10));
+		let prevented = false;
+		made[0]!.emit(
+			"will-redirect",
+			{
+				preventDefault: () => {
+					prevented = true;
+				},
+			},
+			"slack://channel?id=C1",
+		);
+		expect([prevented, handed]).toEqual([true, ["slack://channel?id=C1"]]);
+		expect(impl.tabs().map((one) => one.id)).toEqual([4]);
+		expect(made[0]!.destroyed).not.toBe(true);
 	});
 });

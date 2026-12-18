@@ -1,0 +1,24 @@
+/*
+ * The float layer (`floats.ts`): after the document's root, a box of no
+ * size at the window's top left that makes no stacking context, so what is
+ * in it is drawn at its own tier of the document's one order (`tokens.css`)
+ * and takes the pointer only where it draws.
+ */
+#floats {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+}
+
+/* A slot: the box a float is laid out in, over its origin. It takes no
+   pointer; what it holds does. */
+#floats > .float-slot {
+  position: absolute;
+  pointer-events: none;
+}
+
+#floats > .float-slot > * {
+  pointer-events: auto;
+}

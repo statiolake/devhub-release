@@ -43,6 +43,8 @@ import {
 	divide,
 	edgeSplit,
 	equalize,
+	fixSize,
+	type FixWord,
 	focus,
 	go,
 	holderOf,
@@ -1113,16 +1115,30 @@ export class TreeLayout implements PaneLayout {
 
 	/**
 	 * A border the page's pointer dragged: the split at `path` of tab `tab`
-	 * (0-based) shared out as `weights` (`layoutTree.ts`, `divide`).
+	 * (0-based) shared out as `sizes`, in pixels (`layoutTree.ts`, `divide`).
 	 */
 	async divide(
 		workspaceId: string,
 		tab: number,
 		path: readonly number[],
-		weights: readonly number[],
+		sizes: readonly number[],
 	): Promise<void> {
 		await this.serial(workspaceId, async () => {
-			this.change(workspaceId, (layout) => divide(layout, tab, path, weights));
+			this.change(workspaceId, (layout) => divide(layout, tab, path, sizes));
+		});
+	}
+
+	/** Fix a pane's size, or free it (`pane fix`): whether it is fixed now. */
+	async fix(workspaceId: string, pane: string, to: FixWord): Promise<boolean> {
+		return this.serial(workspaceId, async () => {
+			let fixed = false;
+			this.change(workspaceId, (layout) => {
+				const next = fixSize(layout, pane, to, this.area(workspaceId));
+				fixed =
+					leaves(next).find((one) => one.id === pane)?.fixed !== undefined;
+				return next;
+			});
+			return fixed;
 		});
 	}
 
@@ -1365,6 +1381,7 @@ export function panesOf(
 					return partner === undefined ? {} : { bound: partner };
 				})(),
 				...(tab.locked === true ? { locked: true as const } : {}),
+				...(node.fixed === undefined ? {} : { fixed: true as const }),
 				...(receivesBroadcast(layout, where.id)
 					? { broadcast: true as const }
 					: {}),

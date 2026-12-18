@@ -13,6 +13,7 @@
     "../../src/model/themes/monacoTheme.ts",
     "../../src/model/themes/devhubThemes.ts",
     "../../src/model/themes/theme.ts",
+    "../../src/model/keybindings.ts",
     "../../src/main/pane/paneService.ts",
     "../../src/main/pane/treeLayout.ts",
     "../../src/main/pane/editorPages.ts",

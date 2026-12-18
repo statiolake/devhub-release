@@ -12,7 +12,24 @@ declare module "monaco-editor/editor/contrib/folding/browser/indentRangeProvider
   ): unknown;
 }
 declare module "monaco-editor/editor/standalone/browser/standaloneServices.js" {
-  export const StandaloneServices: { get(id: unknown): unknown };
+  export const StandaloneServices: {
+    get(id: unknown): unknown;
+    initialize(overrides: Readonly<Record<string, unknown>>): unknown;
+  };
+}
+declare module "monaco-editor/platform/layout/browser/layoutService.js" {
+  export const ILayoutService: unknown;
+}
+declare module "monaco-editor/platform/contextview/browser/contextView.js" {
+  export const IContextViewService: unknown;
+}
+declare module "monaco-editor/platform/contextview/browser/contextViewService.js" {
+  export const ContextViewService: new (layoutService: unknown) => unknown;
+}
+declare module "monaco-editor/platform/instantiation/common/descriptors.js" {
+  export class SyncDescriptor {
+    constructor(ctor: new (...args: never[]) => unknown);
+  }
 }
 declare module "monaco-editor/editor/common/languages/languageConfigurationRegistry.js" {
   export const ILanguageConfigurationService: unknown;

@@ -140,6 +140,8 @@ export function TabPicker({ onDismiss }: TabPickerProps) {
 
   return (
     <Picker
+      // Each row says what it holds: a Workspace's tabs, an Agent's state.
+      preview="rows"
       title="移動"
       question={undefined}
       items={items}

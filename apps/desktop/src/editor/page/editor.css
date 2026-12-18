@@ -9,9 +9,11 @@
    window's frame, and the command line wherever it is mounted
    (`CommandLine.tsx`), so Monaco and its completion menu are drawn by the
    same rules in all. The page's box is `.devhub-editor-root`: laid over the
-   Workspace's tree, it draws only what floats (the message line, a
-   question, the float, the pickers) and lets the pointer through to the
-   places under it everywhere else. */
+   Workspace's tree, it holds the windows not drawn and lets the pointer
+   through to the places under it. What it draws over them (a question,
+   the float, the pickers) floats out of the windows' frames: it is drawn
+   in the window's float layer, over the page's box
+   (`.devhub-editor-chrome`, `shell/window/floats.ts`). */
 .devhub-editor-root {
   position: absolute;
   inset: 0;
@@ -20,8 +22,27 @@
   pointer-events: none;
 }
 
-.devhub-editor-root > * > * {
-  pointer-events: auto;
+/* The page's floats, in the float layer's slot over the page's box: no
+   box of its own, so what it holds is placed in the slot. */
+.devhub-editor-chrome {
+  display: contents;
+  color: var(--primary);
+}
+
+/* Monaco's own floats (its context views: a menu, a hover), in the float
+   layer (`monaco/load.ts`, `monacoFloats`): a box of no size at the
+   window's top left, which each view is placed from. Its tier is the
+   menus', and it holds the tiers Monaco gives its views itself. */
+.devhub-monaco-floats {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 0;
+  height: 0;
+}
+
+:where(#floats) .devhub-monaco-floats {
+  z-index: var(--z-menu);
 }
 
 /* The windows whose places are not drawn: their editors still run (the
@@ -171,19 +192,24 @@
   display: flex;
   justify-content: center;
   pointer-events: none;
+}
+
+/* A float of the window's: its tier is in the float layer
+   (`window/floats.ts`), and nowhere else. */
+:where(#floats) .devhub-command-line-layer {
   z-index: var(--z-sheet);
 }
 
 /* The line is the picker (`docs/design-language.md`, "Picker and command
-   line"): the float is the field, the list alone's 640 wide, whatever is
-   typed; a command's meaning is the completion menu's details, beside the
+   line"): the float is the field and the list, every picker's one width
+   (`--picker-width`) whatever is typed; a command's meaning is the completion menu's details, beside the
    menu. No box and no edge inside it. */
 .devhub-editor-cmdline {
   position: relative;
   display: flex;
   flex-direction: column;
   box-sizing: border-box;
-  width: min(640px, calc(100vw - 2 * var(--gutter)));
+  width: min(var(--picker-width), calc(100vw - 2 * var(--gutter)));
   font-family: var(--font-ui);
   font-size: var(--text-body);
   color: var(--primary);
@@ -238,13 +264,6 @@
    never touches the line's. Its details follow it (`fitDetails`). */
 .devhub-editor-cmdline .monaco-editor .suggest-widget {
   margin-top: calc(var(--cmdline-menu-drop, 0px) + var(--space-1));
-}
-
-/* Its rows are a title and a name (`CompletionItem.labelDetail`): the
-   menu is as wide as a float grows (`--float-width`), so a title reads
-   whole and the name has room after it. */
-.devhub-editor-page.devhub-editor-cmdline .monaco-editor .suggest-widget {
-  min-width: var(--float-width);
 }
 
 /* Before the Editor's theme is worn the line takes its keys but shows
@@ -320,6 +339,11 @@
   gap: var(--space-1) var(--space-2);
   padding: var(--space-2) var(--space-3);
   transform: translateY(-100%);
+}
+
+/* A float of the window's: its tier is in the float layer
+   (`window/floats.ts`), and nowhere else. */
+:where(#floats) .devhub-editor-question {
   z-index: var(--z-toast);
 }
 
@@ -660,18 +684,20 @@
 }
 
 /* The rows are the code's type, as every editor's are: a completion is
-   text the buffer will hold (the label, in the Editor's font) and its kind
-   or type dimmed at the row's right. Monaco sizes the rows for it. */
+   text the buffer will hold (the label, in the Editor's font); its detail
+   dimmed at the row's right is the UI's words, in the UI's face. Monaco
+   sizes the rows for it. */
 /* Padded `--space-1` (`monaco/load.ts` `padMenu`): above and below by
    its edge, which Monaco counts and is drawn clear on the float's ground;
    at the sides each row is inset by it. No row's corner touches the
-   menu's. */
+   menu's. One width for every menu, the Editor's and the command line's:
+   a float's width (`--float-width`), whatever its rows say, so a label and
+   its detail at the right read whole and the menu never jumps as the rows
+   change; narrower only where there is no room. */
 .devhub-editor-page .monaco-editor .suggest-widget {
   box-sizing: border-box;
   border-block: var(--space-1) solid transparent !important;
-  width: auto !important;
-  min-width: 240px;
-  max-width: min(480px, 100%) !important;
+  width: min(var(--float-width), 100%) !important;
   font-family: var(--font-mono);
   text-autospace: no-autospace;
   text-spacing-trim: space-all;
@@ -734,60 +760,6 @@
   margin-left: var(--space-3);
 }
 
-/* A row whose label is a title (a command on the command line: 「レビュー」,
-   「Review: Open Current File」) reads it in the UI role, then the name
-   typed for it (`CompletionItem.labelDetail`) in the code role, small and
-   `--secondary`; the name gives way first, cut at its end, so the title
-   is always whole. The key stays at the right. One layout for every
-   such row, whatever offered it. */
-.devhub-editor-page
-  .monaco-editor
-  .suggest-widget
-  .monaco-list-row
-  > .contents
-  > .main
-  > .left:has(> .signature-label:not(:empty)) {
-  align-items: baseline;
-  min-width: 0;
-}
-
-.devhub-editor-page
-  .monaco-editor
-  .suggest-widget
-  .monaco-list-row
-  > .contents
-  > .main
-  > .left:has(> .signature-label:not(:empty))
-  > .monaco-icon-label {
-  flex: none;
-  max-width: 100%;
-  font-family: var(--font-ui);
-  text-autospace: normal;
-  text-spacing-trim: trim-start;
-}
-
-.devhub-editor-page
-  .monaco-editor
-  .suggest-widget
-  .monaco-list-row
-  > .contents
-  > .main
-  > .left
-  > .signature-label {
-  flex: 0 1 auto;
-  min-width: 0;
-  margin-left: var(--space-2);
-  overflow: hidden;
-  opacity: 1;
-  color: var(--secondary);
-  font-family: var(--font-mono);
-  font-size: var(--text-small);
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
 /* No file-icon slot before a label that has no file icon: the kind badge
    is the row's one mark. */
 .devhub-editor-page
@@ -799,12 +771,42 @@
   display: none;
 }
 
-/* The short detail (a key, a value, a type) is Atom's right label: on every
-   row, its own column at the row's right, dim, as wide as it is (up to
-   two fifths of the row, then cut): the label gives way first, since the
-   label is also in the details panel. A detail that every row would say
-   alike is not given (`model/commandLine.ts`). The long description is
-   the details panel's, beside the menu. */
+/* The row gives the label first: the label (what accepting inserts) reads
+   whole, and the short detail (a command's title, a value, a type; Atom's
+   right label, dim, at the row's right) takes only the width left beside
+   it, cut with an ellipsis where it does not fit. No share of the row is
+   reserved for either: the label is cut only when it alone is wider than
+   the row. The detail's column has no width of its own (basis 0), so it
+   grows into what the label leaves and never takes from it; Monaco's own
+   cap on it (70%) and its fixed label are replaced. A detail that every
+   row would say alike is not given (`model/commandLine.ts`). The long
+   description is the details panel's, beside the menu. */
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row
+  > .contents
+  > .main
+  > .left {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row
+  > .contents
+  > .main
+  > .left
+  > .monaco-icon-label {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: none;
+}
+
 .devhub-editor-page
   .monaco-editor
   .suggest-widget
@@ -813,8 +815,9 @@
   > .contents
   > .main
   > .right {
-  flex: none;
-  max-width: 40%;
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: none;
 }
 
 .devhub-editor-page
@@ -831,6 +834,11 @@
   min-width: 0;
   margin-left: auto;
   color: var(--secondary);
+  /* The UI's words (a command's title, a value, a type), in the UI's face
+     and spacing inside the menu of code (`docs/design-language.md`). */
+  font-family: var(--font-ui);
+  text-autospace: normal;
+  text-spacing-trim: trim-start;
   font-size: var(--text-small);
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -933,6 +941,11 @@
   overflow-x: hidden;
   overflow-y: auto;
   outline: none;
+}
+
+/* A float of the window's: its tier is in the float layer
+   (`window/floats.ts`), and nowhere else. */
+:where(#floats) .devhub-editor-float {
   z-index: var(--z-popover);
 }
 

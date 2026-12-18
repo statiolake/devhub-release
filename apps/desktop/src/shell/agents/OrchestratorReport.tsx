@@ -73,7 +73,7 @@ export function ReportCard({
   readonly body: ReactNode;
   /** A trouble holding its task. */
   readonly blocking?: boolean;
-  /** What follows it: an escalation's composer, the task's entries. */
+  /** What follows it. */
   readonly children?: ReactNode;
 }) {
   const ref = reportRef(kind, id);

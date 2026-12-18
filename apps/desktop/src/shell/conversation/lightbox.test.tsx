@@ -55,16 +55,19 @@ describe("a drawing opened large", () => {
     const enlarge = screen.getByRole("button", { name: "拡大" });
     enlarge.focus();
     fireEvent.click(enlarge);
-    // Its backdrop is fixed to the window at the sheet tier, and no region
-    // isolates its content (`stacking.test.ts`): so it paints over the
-    // regions drawn over this one, a webview's included.
+    // Its backdrop is fixed to the window, in the float layer at the sheet
+    // tier (`window/floats.ts`): so it paints over every region, and the
+    // browsers' pages are stills while it is open.
     const backdrop = document.querySelector(".conversation-lightbox")!;
     expect(backdrop).toContainElement(screen.getByRole("dialog"));
-    const rule = /\.conversation-lightbox\s*\{[^}]*\}/u.exec(
-      readFileSync("src/shell/conversation/conversation.css", "utf8"),
-    )![0];
+    expect(backdrop.parentElement).toBe(document.getElementById("floats"));
+    const css = readFileSync("src/shell/conversation/conversation.css", "utf8");
+    const rule = /\n\.conversation-lightbox\s*\{[^}]*\}/u.exec(css)![0];
     expect(rule).toMatch(/position:\s*fixed;/u);
-    expect(rule).toMatch(/z-index:\s*var\(--z-sheet\);/u);
+    const tier = /:where\(#floats\) \.conversation-lightbox\s*\{[^}]*\}/u.exec(
+      css,
+    )![0];
+    expect(tier).toMatch(/z-index:\s*var\(--z-sheet\);/u);
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
     // Esc closed it, and the keyboard is back where it was.

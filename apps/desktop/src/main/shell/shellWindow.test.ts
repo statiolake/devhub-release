@@ -129,7 +129,7 @@ class FakeWindow {
 /** `show`/`focus`/`app.focus` — the whole of what puts DevHub in front. */
 const raised: string[] = [];
 
-/** Every URL handed to the system browser, in order. */
+/** Every URL handed to the app's link opener (`setLinkOpener`), in order. */
 const openedExternally: string[] = [];
 
 vi.mock("../electron.js", () => ({
@@ -140,16 +140,11 @@ vi.mock("../electron.js", () => ({
 				raised.push("app.focus");
 			},
 		},
-		shell: {
-			openExternal: (url: string) => {
-				openedExternally.push(url);
-				return Promise.resolve();
-			},
-		},
 	},
 }));
 
 const { ShellWindow, shellWindowOptions } = await import("./shellWindow.js");
+const { setLinkOpener } = await import("./externalLinks.js");
 const { WINDOW_TITLES } = await import("../../ipc/windowTitles.js");
 type ShellPalette = import("../../ipc/palette.js").ShellPalette;
 const { trafficLightPosition } = await import("../../model/windowLayout.js");
@@ -480,7 +475,7 @@ describe("what the document is told the window holds", () => {
 		expect(shell.arrangement().sides[0]?.instance).not.toBe(before);
 	});
 
-	it("says a browser tab is on screen only while a pane shows it live, in a shown window", () => {
+	it("says a browser tab is in view only while a pane shows it", () => {
 		const shell = newShell();
 		const leaf = (id: string, page: string) =>
 			({ kind: "pane", id, of: "browser", page }) as const;
@@ -502,12 +497,10 @@ describe("what the document is told the window holds", () => {
 			surface: { kind: "editor", editorKey: "/a" },
 			keyboard: "editor",
 		});
-		expect(shell.browserOnScreen(W, 3)).toBe(true);
+		expect(shell.browserInView(W, 3)).toBe(true);
 		// The tab behind, and another Workspace's tab of that number.
-		expect(shell.browserOnScreen(W, 4)).toBe(false);
-		expect(shell.browserOnScreen("other", 3)).toBe(false);
-		fake(shell).visible = false;
-		expect(shell.browserOnScreen(W, 3)).toBe(false);
+		expect(shell.browserInView(W, 4)).toBe(false);
+		expect(shell.browserInView("other", 3)).toBe(false);
 	});
 });
 
@@ -540,6 +533,11 @@ describe("links out of the window's document", () => {
 
 	beforeEach(() => {
 		openedExternally.length = 0;
+		// The app's one way to open a link (`AppController.openLink`).
+		setLinkOpener((url) => {
+			openedExternally.push(url);
+			return Promise.resolve();
+		});
 		shell = new ShellWindow(
 			"preload.js",
 			"devhub-app://shell/index.html",
@@ -789,13 +787,13 @@ describe("shellWindowOptions", () => {
 		expect(painted.backgroundColor).toBe("#101010");
 	});
 
-	it("lets only the window's own document hold webviews, sandboxed", () => {
+	it("sandboxes the window's document, which holds no webview: a tab's page is a view of main's", () => {
 		const prefs = shellWindowOptions("preload.js", undefined).webPreferences;
 		expect(prefs).toMatchObject({
 			sandbox: true,
 			contextIsolation: true,
 			nodeIntegration: false,
-			webviewTag: true,
 		});
+		expect(prefs?.webviewTag).not.toBe(true);
 	});
 });

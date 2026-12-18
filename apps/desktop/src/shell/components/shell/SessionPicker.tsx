@@ -176,7 +176,9 @@ export function SessionPicker({
         </div>
       }
       onActiveChange={onActiveChange}
-      aside={<SessionPreview preview={preview} empty={items.length === 0} />}
+      preview={{
+        aside: <SessionPreview preview={preview} empty={items.length === 0} />,
+      }}
       note={
         refusal === undefined ? undefined : (
           <span className="picker-note-failure">{refusal}</span>

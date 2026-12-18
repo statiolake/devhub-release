@@ -13,7 +13,9 @@ import type {
 } from "../../ipc/contract";
 import type { ChildIdentity } from "../../model/windowLayout";
 import {
+  browserPageFocused,
   browserPageShown,
+  homeShown,
   installKeyboard,
   mayTakeFocus,
   place,
@@ -50,6 +52,14 @@ function input(home = false): HTMLTextAreaElement {
   return field;
 }
 
+const terminal288: ChildIdentity = {
+  kind: "page",
+  workspaceId: "w",
+  of: "terminal",
+  page: "9",
+  pane: "9",
+};
+
 const at = (identity: ChildIdentity, sequence = 0): KeyboardPlacementWire => ({
   identity,
   sequence,
@@ -71,6 +81,8 @@ describe("placing the keyboard", () => {
     regionOf({ kind: "agents" }, terminal);
     installKeyboard({
       onPlaceKeyboard: () => () => undefined,
+      onBrowserPageFocus: () => () => undefined,
+      documentTookKeys: () => undefined,
       contentFocused: () => undefined,
       keyboardLanded: () => undefined,
       keyboardChecked: () => undefined,
@@ -119,10 +131,45 @@ describe("placing the keyboard", () => {
     place(at({ kind: "editor", workspaceId: "w" }));
     // Hidden: the home is not drawn, the region itself took it.
     expect(document.activeElement).not.toBe(editorInput);
-    composer.focus();
     element.hidden = false;
     regionShown(element);
     expect(document.activeElement).toBe(editorInput);
+  });
+
+  it("completes a placement that found its region bare when the region comes on screen (#288)", () => {
+    const home = input(true);
+    const { element } = regionOf(terminal288, home);
+    element.hidden = true;
+    place(at(terminal288));
+    // Its input not drawn: the region element itself took the focus.
+    expect(document.activeElement).toBe(element);
+    element.hidden = false;
+    regionShown(element);
+    expect(document.activeElement).toBe(home);
+  });
+
+  it("completes a placement that found its region bare when its input is drawn (#288)", async () => {
+    // A pane laid out before its page is drawn: its region is there, its
+    // terminal's input comes a commit later.
+    const { element } = regionOf(terminal288);
+    place(at(terminal288));
+    expect(document.activeElement).toBe(element);
+    const home = input(true);
+    element.append(home);
+    homeShown(home);
+    await Promise.resolve();
+    expect(document.activeElement).toBe(home);
+  });
+
+  it("an input drawn in a region the keyboard is not placed on takes nothing", () => {
+    const placed = input(true);
+    regionOf({ kind: "sidebar" }, placed);
+    place(at({ kind: "sidebar" }));
+    const { element } = regionOf(terminal288);
+    const home = input(true);
+    element.append(home);
+    homeShown(home);
+    expect(document.activeElement).toBe(placed);
   });
 
   it("does not move the focus within the region it is already in", () => {
@@ -143,39 +190,54 @@ describe("the keyboard placed on a browser tab's pane (#216)", () => {
     page: "7",
     pane: "p1",
   };
-  /** The pane (a tab of its strip, its address) and its page in the layer under the regions. */
+  /**
+   * The pane (a tab of its strip, its address) and its page, a view of
+   * main's over the document: asked for the keys, it takes them when main
+   * says (`browserPageFocused`).
+   */
   function pane() {
     const strip = document.createElement("button");
     const address = document.createElement("input");
     const { element } = regionOf(tab, strip, address);
-    const page = document.createElement("webview");
-    page.tabIndex = 0;
-    page.setAttribute("data-hidden", "");
-    document.body.append(page);
+    const page = { on: false, asked: 0 };
     setBrowserPages((workspaceId, id) =>
-      workspaceId === "w1" && id === 7 ? page : undefined,
+      workspaceId === "w1" && id === 7
+        ? {
+            key: "w1\n7",
+            shown: () => page.on,
+            focus: () => {
+              page.asked += 1;
+            },
+          }
+        : undefined,
     );
     return { element, strip, address, page };
   }
 
   it("lands in the page, from wherever in the pane the keys were, and leaves an address being typed in", () => {
     const { strip, address, page } = pane();
-    page.removeAttribute("data-hidden");
+    page.on = true;
     strip.focus();
     place(at(tab));
-    expect(document.activeElement).toBe(page);
+    expect(page.asked).toBe(1);
+    browserPageFocused({ workspaceId: "w1", tab: 7 });
+    // Held: placed again, it is not asked again.
+    place(at(tab));
+    expect(page.asked).toBe(1);
     address.focus();
     place(at(tab));
     expect(document.activeElement).toBe(address);
+    expect(page.asked).toBe(1);
   });
 
   it("lands in the address of a blank tab, which its pane names the keys' home", () => {
     const { strip, address, page } = pane();
-    page.removeAttribute("data-hidden");
+    page.on = true;
     address.dataset["focusHome"] = "";
     strip.focus();
     place(at(tab));
     expect(document.activeElement).toBe(address);
+    expect(page.asked).toBe(0);
   });
 
   it("lands on the pane while its page is not on screen, and in the page as it comes", () => {
@@ -184,10 +246,10 @@ describe("the keyboard placed on a browser tab's pane (#216)", () => {
     expect(document.activeElement).toBe(element);
     // Another tab's page coming is not this pane's.
     browserPageShown("w1", 8);
-    expect(document.activeElement).toBe(element);
-    page.removeAttribute("data-hidden");
+    expect(page.asked).toBe(0);
+    page.on = true;
     browserPageShown("w1", 7);
-    expect(document.activeElement).toBe(page);
+    expect(page.asked).toBe(1);
   });
 
   it("a page coming on screen never takes the keys from another region", () => {
@@ -197,9 +259,136 @@ describe("the keyboard placed on a browser tab's pane (#216)", () => {
     place(at(tab));
     // The person went to the conversation meanwhile.
     composer.focus();
-    page.removeAttribute("data-hidden");
+    page.on = true;
     browserPageShown("w1", 7);
     expect(document.activeElement).toBe(composer);
+    expect(page.asked).toBe(0);
+  });
+
+  it("a page asked for that takes the keys after they were placed elsewhere gives them where the keyboard is", () => {
+    const { page } = pane();
+    const composer = input(true);
+    regionOf({ kind: "conversations" }, composer);
+    page.on = true;
+    place(at(tab));
+    expect(page.asked).toBe(1);
+    place(at({ kind: "conversations" }));
+    expect(document.activeElement).toBe(composer);
+    composer.blur();
+    // Main puts the keys in the page only now.
+    browserPageFocused({ workspaceId: "w1", tab: 7 });
+    expect(document.activeElement).toBe(composer);
+  });
+});
+
+describe("the keys between a browser page and the document", () => {
+  const tab: ChildIdentity = {
+    kind: "page",
+    workspaceId: "w1",
+    of: "browser",
+    page: "7",
+    pane: "p1",
+  };
+
+  /**
+   * A document without the window's keys (a page's view has them) gets no
+   * `focusin` for what it focuses: stopped here before the document hears
+   * it, as Chromium defers it.
+   */
+  function unfocusedDocument(): () => void {
+    const swallow = (event: Event) => {
+      event.stopImmediatePropagation();
+    };
+    window.addEventListener("focusin", swallow, true);
+    return () => {
+      window.removeEventListener("focusin", swallow, true);
+    };
+  }
+
+  it("the document focusing its own element takes the keys from the page, with no focus event; its bare pane gives them back", () => {
+    const took = vi.fn();
+    const line = input();
+    document.body.append(line);
+    const { element } = regionOf(tab);
+    const page = { asked: 0 };
+    setBrowserPages((workspaceId, id) =>
+      workspaceId === "w1" && id === 7
+        ? {
+            key: "w1\n7",
+            shown: () => true,
+            focus: () => {
+              page.asked += 1;
+            },
+          }
+        : undefined,
+    );
+    installKeyboard({
+      onPlaceKeyboard: () => () => undefined,
+      onBrowserPageFocus: () => () => undefined,
+      documentTookKeys: took,
+      contentFocused: () => undefined,
+      keyboardLanded: () => undefined,
+      keyboardChecked: () => undefined,
+    });
+    place(at(tab));
+    expect(page.asked).toBe(1);
+    browserPageFocused({ workspaceId: "w1", tab: 7 });
+    const restore = unfocusedDocument();
+    // The command line opened from the page.
+    line.focus();
+    restore();
+    expect(took).toHaveBeenCalledTimes(1);
+    // Closed: what had the keys, the pane's bare region, has them again,
+    // and that is its page.
+    element.focus();
+    expect(page.asked).toBe(2);
+  });
+
+  it("a page pressed takes the document's focus to its bare pane, so what had the keys before is the page", () => {
+    const took = vi.fn();
+    const row = document.createElement("button");
+    regionOf({ kind: "sidebar" }, row);
+    const { element } = regionOf(tab);
+    const page = { asked: 0 };
+    setBrowserPages((workspaceId, id) =>
+      workspaceId === "w1" && id === 7
+        ? {
+            key: "w1\n7",
+            shown: () => true,
+            focus: () => {
+              page.asked += 1;
+            },
+          }
+        : undefined,
+    );
+    installKeyboard({
+      onPlaceKeyboard: () => () => undefined,
+      onBrowserPageFocus: () => () => undefined,
+      documentTookKeys: took,
+      contentFocused: () => undefined,
+      keyboardLanded: () => undefined,
+      keyboardChecked: () => undefined,
+    });
+    place(at({ kind: "sidebar" }));
+    row.focus();
+    const restore = unfocusedDocument();
+    // The person presses the page: main says it holds the keys, and
+    // places the keyboard on its pane.
+    browserPageFocused({ workspaceId: "w1", tab: 7 });
+    place(at(tab));
+    expect(document.activeElement).toBe(element);
+    expect(took).not.toHaveBeenCalled();
+    expect(page.asked).toBe(0);
+    // The command line opened from the page keeps what had the keys, and
+    // gives it them back as it closes: the page, not the Sidebar's row.
+    const had = document.activeElement;
+    const line = input();
+    document.body.append(line);
+    line.focus();
+    expect(took).toHaveBeenCalledTimes(1);
+    (had as HTMLElement).focus();
+    restore();
+    expect(page.asked).toBe(1);
   });
 });
 
@@ -242,6 +431,8 @@ describe("what main is told", () => {
     regionOf({ kind: "sidebar" }, b);
     installKeyboard({
       onPlaceKeyboard: () => () => undefined,
+      onBrowserPageFocus: () => () => undefined,
+      documentTookKeys: () => undefined,
       contentFocused: told,
       keyboardLanded: () => undefined,
       keyboardChecked: () => undefined,
@@ -263,6 +454,8 @@ describe("what main is told", () => {
     regionOf({ kind: "sidebar" }, row);
     installKeyboard({
       onPlaceKeyboard: () => () => undefined,
+      onBrowserPageFocus: () => () => undefined,
+      documentTookKeys: () => undefined,
       contentFocused: told,
       keyboardLanded: () => undefined,
       keyboardChecked: () => undefined,
@@ -284,6 +477,8 @@ describe("what main is told", () => {
     regionOf({ kind: "sidebar" }, row);
     installKeyboard({
       onPlaceKeyboard: () => () => undefined,
+      onBrowserPageFocus: () => () => undefined,
+      documentTookKeys: () => undefined,
       contentFocused: () => undefined,
       keyboardLanded: () => undefined,
       keyboardChecked: () => undefined,
@@ -301,6 +496,8 @@ describe("a placement landing", () => {
     const landed: number[] = [];
     installKeyboard({
       onPlaceKeyboard: () => () => undefined,
+      onBrowserPageFocus: () => () => undefined,
+      documentTookKeys: () => undefined,
       contentFocused: () => undefined,
       keyboardLanded: (sequence) => landed.push(sequence),
       keyboardChecked: () => undefined,
@@ -339,6 +536,8 @@ describe("a landed placement, checked once settled (#288)", () => {
     const checks: KeyboardCheckWire[] = [];
     installKeyboard({
       onPlaceKeyboard: () => () => undefined,
+      onBrowserPageFocus: () => () => undefined,
+      documentTookKeys: () => undefined,
       contentFocused: () => undefined,
       keyboardLanded: () => undefined,
       keyboardChecked: (check) => checks.push(check),
@@ -363,7 +562,7 @@ describe("a landed placement, checked once settled (#288)", () => {
     expect(checks).toEqual([]);
   });
 
-  it("places it again when the focus was taken after it landed, says so, and says when it holds", () => {
+  it("says a miss once, never places it again behind the person's back, and says when it holds", () => {
     vi.useFakeTimers();
     vi.spyOn(document, "hasFocus").mockReturnValue(true);
     const checks = watched();
@@ -373,45 +572,21 @@ describe("a landed placement, checked once settled (#288)", () => {
     regionOf({ kind: "sidebar" }, elsewhere);
     place(at(terminal, 2));
     elsewhere.focus();
-    vi.advanceTimersByTime(SETTLE_MS);
+    vi.advanceTimersByTime(SETTLE_MS * 4);
     expect(checks).toEqual([
       expect.objectContaining({
         kind: "missed",
-        retried: false,
         sequence: 2,
         active: "textarea in sidebar",
         documentFocused: true,
+        home: expect.stringMatching(/^textarea in page:/) as unknown,
       }),
     ]);
-    // Placed again, once: on the pane's input now.
-    expect(document.activeElement).toBe(home);
+    // Not placed again by itself: the person is told, 「もう一度」 is theirs.
+    expect(document.activeElement).toBe(elsewhere);
+    place(at(terminal, 2));
     vi.advanceTimersByTime(SETTLE_MS);
     expect(checks.at(-1)).toEqual({ kind: "held" });
-  });
-
-  it("says it again, for the person, when it misses after being placed again", () => {
-    vi.useFakeTimers();
-    vi.spyOn(document, "hasFocus").mockReturnValue(true);
-    const checks = watched();
-    const home = input(true);
-    const { element } = regionOf(terminal, home);
-    place(at(terminal, 3));
-    // Something keeps the focus on the region, not its input.
-    element.focus();
-    vi.advanceTimersByTime(SETTLE_MS);
-    element.focus();
-    vi.advanceTimersByTime(SETTLE_MS);
-    expect(
-      checks.map((check) => check.kind === "missed" && check.retried),
-    ).toEqual([false, true]);
-    expect(checks[1]).toEqual(
-      expect.objectContaining({
-        home: `textarea in ${String(element.dataset["regionKey"])}`,
-      }),
-    );
-    // Nothing more: the person is told, and 「もう一度」 is theirs.
-    vi.advanceTimersByTime(SETTLE_MS * 4);
-    expect(checks).toHaveLength(2);
   });
 
   it("leaves the focus to the person who pressed the pointer since", () => {
@@ -443,9 +618,7 @@ describe("a landed placement, checked once settled (#288)", () => {
     focused.mockReturnValue(true);
     window.dispatchEvent(new Event("focus"));
     vi.advanceTimersByTime(SETTLE_MS);
-    expect(checks).toEqual([
-      expect.objectContaining({ kind: "missed", retried: false }),
-    ]);
+    expect(checks).toEqual([expect.objectContaining({ kind: "missed" })]);
   });
 
   it("checks only the newest placement", () => {

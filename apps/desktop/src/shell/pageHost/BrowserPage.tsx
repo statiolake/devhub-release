@@ -1,8 +1,8 @@
 /**
  * A tab of a Workspace's browser at its pane in the layout tree
  * (`main/pane/browserPages.ts`, `docs/browser.md`): the pane's own
- * chrome over the tab's webview, which is laid to this pane's page slot
- * (`PageSlot`, `webviewLayer.ts`). Several tabs may be on screen at once,
+ * chrome round the tab's view, which main lays to this pane's page slot
+ * (`PageSlot`, `browserPlaces.ts`). Several tabs may be on screen at once,
  * each in a pane of its own; the browser's tab in front is the one the
  * person last acted in (a press, a key in its pane selects it), and what is
  * the browser's whole — an Agent asking, a site asking, a download, the
@@ -11,12 +11,13 @@
  * - **The toolbar**: Back, Forward, Reload (Stop while loading), the address
  *   (`Cmd+L`), the pick button, システムブラウザで開く, who drives, new tab
  *   ([+], and a chevron whose menu has New Full Session Tab and New
- *   Incognito Tab: `NewTabSplit`) and the tab's close (`Cmd+W`). While an
+ *   Incognito Tab: `NewTabSplit`). A tab is closed from its cross in the
+ *   tabs or by `Cmd+W`, not from the toolbar. While an
  *   Agent drives, the toolbar takes the accent and names it, with Take over (`Cmd+Q Cmd+T`); while it waits
  *   for the person, the waiting colour, with Hand back and what it asked
  *   under it. No border is drawn round the page.
  * - **A page that shows nothing**: its navigation failed or its renderer
- *   went. Its webview is not shown, and the pane says what happened in its
+ *   went. Its view is not shown, and the pane says what happened in its
  *   pane, with Reload (`PageProblem`).
  * - **Comments on the page** (`Comments`): the pick button (`Cmd+Shift+C`)
  *   picks elements of the page in front; each pick is a comment in the
@@ -59,6 +60,8 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from "react";
+import { createPortal } from "react-dom";
+import { useFloatSlot } from "../window/floats";
 import type {
   BrowserChromeWire,
   BrowserCommentsWire,
@@ -68,7 +71,7 @@ import type {
 } from "../../ipc/contract";
 import { toAppError } from "../failure";
 import { shellBridge } from "../window/bridge";
-import { BrowserOverlay } from "./BrowserOverlay";
+import { Hand, Svg } from "./browserIcons";
 import { usePageHost } from "./pageHostBridge";
 import { displayKeys } from "../../model/keyNotation";
 import { nameWithKeys } from "../../model/keybindings";
@@ -93,7 +96,7 @@ export function BrowserPage({
   readonly pane: string;
   /** Its pane has the keys in the tree on screen. */
   readonly focused: boolean;
-  /** Where its page is seen: the slot the webview layer lays it over (`slots.ts`). */
+  /** Where its page is seen: the slot its view is laid to (`slots.ts`). */
   readonly slot: (element: HTMLElement | null) => void;
 }) {
   const { bridge } = usePageHost();
@@ -284,17 +287,19 @@ export function BrowserPane({
           <Comments comments={browser.comments} act={act} />
         ) : null}
       </div>
-      <PageSlot slot={slot}>
+      {/* What DevHub draws over a page an Agent operates — the guard, its
+          cursor, the pins — is the page's overlay, a view of DevHub's own
+          main lays over the page (`pageOverlay/`). */}
+      <PageSlot
+        slot={slot}
+        over={
+          inFront && browser.prompt !== undefined ? (
+            <Question prompt={browser.prompt} act={act} />
+          ) : null
+        }
+      >
         {problem !== undefined ? (
           <PageProblem problem={problem} act={act} />
-        ) : inFront ? (
-          <BrowserOverlay workspaceId={workspaceId} />
-        ) : null}
-        {problem === undefined && own.actor !== undefined ? (
-          <OperatedGuard actor={own.actor} act={act} />
-        ) : null}
-        {inFront && browser.prompt !== undefined ? (
-          <Question prompt={browser.prompt} act={act} />
         ) : null}
       </PageSlot>
     </div>
@@ -468,6 +473,7 @@ function TabStrip({
           type="button"
           role="tab"
           aria-selected={one.id === shown && !leaving}
+          aria-busy={one.loading || undefined}
           className="mac-inner-tab-name"
           title={
             groupKey(one) === undefined
@@ -478,6 +484,11 @@ function TabStrip({
             if (one.id !== shown) show(one.id);
           }}
         >
+          {/* Loading (main's `loading`, from did-start-loading to
+          did-stop-loading, a failure too): the spinner before its title. */}
+          {one.loading ? (
+            <span className="mac-spinner" aria-hidden="true" />
+          ) : null}
           <span className="mac-inner-tab-title">{name}</span>
         </button>
         <button
@@ -563,21 +574,37 @@ function TabStrip({
 }
 
 /**
- * Where the tab's page is seen: transparent, over the tab's webview, which
- * is laid to this element's rectangle (`webviewLayer.ts`). What it holds
- * instead of a page (a page that shows nothing) is drawn on the pane's
- * ground, over the webview.
+ * Where the tab's page is seen: the tab's view is laid to this element's
+ * rectangle (`browserPlaces.ts`). What it holds instead of a page (a page
+ * that shows nothing) is drawn on the pane's ground, the view hidden.
  */
 function PageSlot({
   slot,
+  over,
   children,
 }: {
   readonly slot: (element: HTMLElement | null) => void;
+  /**
+   * What is drawn over the page (a site's question): a float, drawn in
+   * the float layer over the slot (`window/floats.ts`), so the page is a
+   * still while it is up.
+   */
+  readonly over: ReactNode;
   readonly children: ReactNode;
 }) {
+  const [own, setOwn] = useState<HTMLDivElement | null>(null);
+  const ref = useCallback(
+    (element: HTMLDivElement | null) => {
+      slot(element);
+      setOwn(element);
+    },
+    [slot],
+  );
+  const floats = useFloatSlot(over === null ? null : own);
   return (
-    <div className="browser-page-slot" data-page-host-page="" ref={slot}>
+    <div className="browser-page-slot" data-page-host-page="" ref={ref}>
       {children}
+      {over === null || floats === null ? null : createPortal(over, floats)}
     </div>
   );
 }
@@ -866,16 +893,6 @@ function Toolbar({
       <Driving browser={browser} act={act} state={state} />
       <span className="browser-toolbar-end">
         <NewTabSplit act={act} />
-        <IconButton
-          label={`タブを閉じる (${browserKeyHint("closeTab")})`}
-          disabled={operated}
-          onClick={() => {
-            if (browser.activeTab !== undefined)
-              act({ kind: "close-tab", id: browser.activeTab });
-          }}
-        >
-          <Cross />
-        </IconButton>
       </span>
     </div>
   );
@@ -933,42 +950,6 @@ function Driving({
     );
   }
   return null;
-}
-
-/**
- * A page an Agent operates takes none of the person's pointer: this lies
- * over it in the slot and takes every press, scroll and drag, so the page
- * hears none and nothing is handed over (its keys are kept from it in main,
- * `WorkspaceBrowserImpl`). Reaching for the page shows, at its foot, who has
- * it and the one way in: 引き継ぐ, the take-over.
- */
-export function OperatedGuard({
-  actor,
-  act,
-}: {
-  readonly actor: string;
-  readonly act: (action: PageHostAction) => void;
-}) {
-  const keys = useKeysByLine();
-  return (
-    <div className="browser-guard">
-      <div className="browser-note browser-guard-note">
-        <div className="browser-note-text">
-          {actor} が操作中です。ページを操作するには引き継いでください。
-        </div>
-        <button
-          type="button"
-          className="browser-action"
-          data-tone="accent"
-          title={nameWithKeys("引き継ぐ", ["browser_take_over"], keys)}
-          onClick={() => act({ kind: "take-over" })}
-        >
-          <Hand />
-          引き継ぐ
-        </button>
-      </div>
-    </div>
-  );
 }
 
 /**
@@ -1416,22 +1397,6 @@ function IconButton({
   );
 }
 
-function Svg({ children }: { readonly children: ReactNode }) {
-  return (
-    <svg
-      viewBox="0 0 16 16"
-      aria-hidden="true"
-      focusable="false"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-    >
-      {children}
-    </svg>
-  );
-}
 const Chevron = ({ back }: { readonly back?: boolean }) => (
   <Svg>
     <path d={back ? "M10 3.5 5.5 8l4.5 4.5" : "M6 3.5 10.5 8 6 12.5"} />
@@ -1480,11 +1445,6 @@ const Folder = () => (
 function ContainerGlyph({ tab }: { readonly tab: ContainerFacts }) {
   return containerOf(tab).kind === "local" ? <Folder /> : <Mask />;
 }
-const Hand = () => (
-  <Svg>
-    <path d="M5 8V3.8a1 1 0 0 1 2 0V7m0-3.7a1 1 0 0 1 2 0V7m0-2.8a1 1 0 0 1 2 0V8m0-2a1 1 0 0 1 2 0v4a4.5 4.5 0 0 1-8.2 2.6L3 9.8a1 1 0 0 1 1.6-1.2L5 9" />
-  </Svg>
-);
 /** The element picker's: a pointer over a box. */
 const Pick = () => (
   <Svg>

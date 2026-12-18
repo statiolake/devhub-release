@@ -84,14 +84,14 @@ chunk of its own, loaded when the first Editor region mounts:
   `ipc/contract.ts` and bound to the region's instance id by the preload
   (`src/preload/shell.ts`). The preload is what enforces the contract
   (`docs/window-and-pages.md`, "The pages").
-- One region per Workspace whose Editor was shown most recently, kept like a
-  terminal's region while it lives ([Pages kept](#pages-kept)).
+- One region per Workspace shown most recently whose Editor was shown, kept
+  like a terminal's region while it lives ([Pages kept](#pages-kept)).
 
 **The slot: a pane of the Workspace's tree** (decision 1, superseded by
 [decisions/layout.md](decisions/layout.md)). The Workspace's pages are the
 panes of its one layout tree — its terminals, Agents, browser tabs, pages
 and Editor — and the Editor's region is laid at its place there
-(`windowLayout.ts`, `editorPages.ts`). Owned by its place: it is made
+(`windowLayout.ts`, `livePages.ts`). Owned by its place: it is made
 for a place (`Cmd+Q Cmd+E`, `show_editor`, or the picker's "new エディタ"),
 never shown twice, and closing its pane ends that place's Editor while the
 buffers stay the Workspace's ([Pages kept](#pages-kept)). `keyboardChild`
@@ -1061,8 +1061,12 @@ the keyboard; the key again takes it away. It comes as a new pane
 does, 30 columns wide: its room is taken from the tab's panes in
 proportion, and given back to each of them as it goes, so showing and
 hiding it leaves the tab exactly as it was, however often
-(`layoutTree.ts` `edgeSplit`: it is given a weight beside the tab's own
-and touches no other). Its width is its place's, kept with the tree. It is drawn by the Workspace's Editor (a
+(`layoutTree.ts` `edgeSplit`). It comes fixed (`pane fix`,
+`docs/decisions/layout.md` "A fixed pane"): panes made, closed or
+resized beside it, the tab evened and the window resized leave its width
+as it is; only resizing it (`<D-q><Left>` `<D-q><Right>` in it, its
+border dragged) changes it, and `<D-q>F` frees it. Its width is kept
+with the tree. It is drawn by the Workspace's Editor (a
 window on the session's `files` buffer, `session/fileTree.ts`,
 `page/fileTree/`), so its keys are nvim-tree's (`page/fileTree/model.ts`;
 `<C-d>` and `<C-u>` move half a page and scroll the view with the cursor,
@@ -1095,6 +1099,82 @@ replaced"). With no Editor window in the tab, the file opens in a new
 window right of the tree. The window the file opens in has the keys
 after; a click leaves them to the tree, a double click gives them to the
 window.
+
+Shown again, the tree is as it was left: its folders open or closed, its
+cursor, and scrolled where it was (`page/fileTree/tree.ts`, "What it
+shows, kept": the state is the Workspace's Editor page's, which outlives
+the tree's window; it lasts as long as the page, not across a restart,
+as the windows' scroll does). One rule changes that: shown while the
+Editor window last used shows a file under the tree's root, the tree
+opens the folders down to that file and puts the cursor on it, brought
+into sight (nvim-tree's `find_file`). With no such file (an untitled
+buffer, no Editor window, a file outside the root or in a container)
+nothing moves. The cursor's row is brought into sight whenever the cursor
+moves, and only then: a folder listed again (each showing lists the shown
+ones again, as nothing follows them while the tree is away) leaves the
+scroll where it is.
+
+### Files: what the tree does with them
+
+The tree is a file manager as Finder and VS Code's Explorer are. Its file
+operations are commands of the one binding table (`docs/keybindings.md`),
+`files:<id>` in the `files` place (the tree with the keys), looked up
+before its list keys above; the same commands are the right-click menu's
+items, so a key and an item are one command (`model/fileTreeCommands.ts`,
+`page/fileTree/tree.ts`). Each acts on the cursor's row (a right-click
+puts the cursor there first; below the rows, on the root). The tree has
+one cursor and no selection of several rows, so each acts on one row.
+
+| Command                  | Keys (defaults) | Does                                                                   |
+| ------------------------ | --------------- | ---------------------------------------------------------------------- |
+| `files:newFile`          | `a`             | 新しいファイル in the row's folder (a trailing `/` makes a folder)     |
+| `files:newFolder`        | `A`             | 新しいフォルダ there                                                   |
+| `files:cut`              | `<D-x>`, `x`    | 切り取り: kept for a paste (the row drawn dragged until then)          |
+| `files:copy`             | `<D-c>`, `c`    | コピー: kept for a paste                                               |
+| `files:paste`            | `<D-v>`, `p`    | 貼り付け into the row's folder: what was cut is moved (once), copied   |
+| `files:duplicate`        | `<D-d>`         | 複製 beside it (`a copy.txt`)                                          |
+| `files:rename`           | `r`, `<F2>`     | 名前を変更                                                             |
+| `files:trash`            | `d`, `<D-BS>`   | ゴミ箱に入れる, after a question whose first row (Return) is the trash |
+| `files:copyPath`         | `gy`            | パスをコピー (absolute)                                                |
+| `files:copyRelativePath` | `Y`             | 相対パスをコピー (from the tree's root)                                |
+| `files:revealInFinder`   |                 | Finder で表示 (this Mac's Workspace only)                              |
+| `files:openInTerminal`   |                 | ターミナルで開く: a terminal tab of the Workspace in the row's folder  |
+
+Return is not rename, as it is in Finder: in the tree it opens (the table
+above, nvim-tree's and the tree's since FT1), so rename is nvim-tree's `r`
+and VS Code's `<F2>`. A row's folder is a folder row itself, a file row's
+folder, and the root below the rows. A row dragged is moved, copied with
+Option (`event.altKey`), onto the folder that wears the drop mark; a folder
+the row cannot go into (itself, under itself) wears none and takes no
+drop. Files dragged from the OS are copied in.
+
+The menu (DevHub's native context menu, `showContextMenu`) lists the
+commands in groups, each greyed where it cannot act (nothing to cut on the
+root, no paste with nothing kept) and with its first single key from the
+table in effect, then the enabled extensions' `command.fileTree` entries
+whose `when` holds for the row (`docs/editor-extensions.md`, "File tree
+entries").
+
+Every operation runs in main, never in the page, as one
+`EditorTreeOpWire` (`main/editorHost/files.ts` `treeOp`), on the
+Workspace's machine:
+
+- **Confined to the tree's root.** Each path is resolved there (the
+  `realpath` of its folder: a symbolic link that points out of the root
+  takes no operation with it; a link row itself is moved or trashed as
+  the link) and refused unless it is under the root's resolved path. The
+  root is never renamed, moved or trashed. A path with `..` is refused.
+- **Never over anything.** A move or a copy into a folder that has the
+  name lands under the next free one, Finder's and VS Code's (`a.txt` →
+  `a copy.txt` → `a copy 2.txt`, `freeName`); the name is looked at again
+  just before the act. A rename to a taken name is refused.
+- **Never deleted for good.** Trash is the Trash (`shell.trashItem`). A
+  Workspace on another machine has no Trash: the trash is refused, and
+  said, and nothing is deleted.
+- **Said.** What an operation could not do is a notice, each path with
+  why, in Japanese. After it, the folders it touched are listed again and
+  the row it made or moved is revealed and the cursor's; buffers of what
+  moved follow it. There is no undo.
 
 ## The chrome: status lines, command input, messages
 
@@ -1500,7 +1580,11 @@ under the pointer, as VS Code's): each one's detail is its tooltip, and a
 press runs the command line that shows it — the diagnostics `:diagnostics`,
 the language and a server `:lsp info` (or the palette command its part
 declares, `statusCommand`) — so the same is reached by name from the keys and
-the `devhub` CLI. A press never takes the focus from the editor.
+the `devhub` CLI. A press never takes the focus from the editor, except one
+that opens a card: a server whose extension declares `statusPage` opens its
+page in the card over the word, which takes the keys while it is open and
+gives them back to the editor when it closes by Escape or a second press
+(`docs/editor-extensions.md`, "A click on a server's word").
 
 ## IME and Japanese input
 
@@ -1913,15 +1997,20 @@ the session and the kept buffers from memory, so nothing more is needed.
 
 An Editor region holds a Monaco editor per window and a model per buffer
 in the window's document, so one per Workspace ever shown grew with every
-Workspace looked at. Only the regions (still called pages in the code) of
-the Workspaces whose エディタ was shown most recently live,
-`LIVE_EDITOR_PAGES` (3) of them, plus every one on screen (at its pane) whatever the count
-(`main/shell/editorPages.ts`, followed by `AppController.followEditorPages`).
+Workspace looked at. It follows the rule every per-Workspace page follows
+([window-and-pages.md](window-and-pages.md), "Pages of Workspaces not shown
+recently"): the regions (still called pages in the code) live for the
+Workspace on screen and those shown most recently, `LIVE_WORKSPACES` (4) in
+all, for each of them whose エディタ was shown (`main/shell/livePages.ts`,
+followed by `AppController.followPages`). Its Workspace's tree's pages stay
+in the window while it does, its windows being panes of that tree: a page
+that cannot be discarded keeps them.
 
 An older page is discarded only once it has sent everything
 (`EditorHost.retire`): main asks it to flush as before a quit, and it sends
-its session, every modified buffer's backup and each window's view (Monaco's
-view state: scroll, and the cursors the session also has) and says so
+its session (the file tree's open folders and scroll among it), every
+modified buffer's backup and each window's view (Monaco's view state:
+scroll, and the cursors the session also has) and says so
 (`editorFlushed`). One running a command (`:!`, `:make`) or that does not
 answer within 5 s is kept, the latter said in the log; one wanted again
 meanwhile is kept. Its going is not its Workspace's: its modified buffers

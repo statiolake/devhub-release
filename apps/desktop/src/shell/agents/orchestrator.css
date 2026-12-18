@@ -579,6 +579,24 @@
   font-size: var(--text-small);
 }
 
+/* An unsent answer whose question no longer takes it: said where it was
+   written, the words kept, with what the person can do with them. */
+.orchestrator-composer-gone {
+  margin: 0 0 var(--space-2);
+  color: var(--severity-warning);
+  font-size: var(--text-small);
+}
+
+.orchestrator-composer-gone > p {
+  margin: 0 0 var(--space-1);
+}
+
+.orchestrator-composer-gone-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
 .orchestrator-reading-stale {
   display: flex;
   flex-wrap: wrap;
@@ -1543,14 +1561,6 @@
 
 .orchestrator-popover-nav {
   padding: 0 0 var(--space-2);
-}
-
-/* The extensions' task entries (command.task), under the task's facts. */
-.orchestrator-popover-entries {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
 }
 
 /* The answer's composer in the popover's foot stands on the popover's own

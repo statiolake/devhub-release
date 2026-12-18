@@ -159,7 +159,7 @@ describe("the charter, by role", () => {
 				"**DevHub の通知は事実と次の一手を述べる**",
 				"**そしてマスターが作業を再開して一括で再確認したとき**",
 				"**決める前に「■ リーダーの記憶」に沿う**",
-				"記憶を書くのはマスターと DevHub で、あなたは書かない",
+				"**あなたも読み・直し・消せる**: devhub --tell memory show",
 				"ほかの開いている件にも同じ番で当てはめる",
 			])
 				expect({ role, words, found: text.includes(words) }).toEqual({
@@ -207,7 +207,7 @@ describe("the charter, by role", () => {
 		);
 		// A trouble, separate by default: a task of its own naming T.
 		expect(text).toContain(
-			'devhub --tell trouble new "DevHub への要望: <どこでどうつまずいたか>" --task T --body -',
+			'devhub --tell trouble new --title "DevHub への要望: <どこでどうつまずいたか>" --task T --body -',
 		);
 		expect(text).toContain("上げなければ次の fork も同じところでつまずく");
 	});
@@ -254,7 +254,7 @@ describe("the charter, by role", () => {
 			for (const rule of [
 				NO_BACKGROUND_WAIT,
 				"実作業は担当の メンバー に任せるのが既定",
-				'devhub --tell trouble new "<題>" --body -',
+				'devhub --tell trouble new --title "<題>" --body -',
 				"「■ リーダーの記憶」で引く",
 				"1 タスク 1 エスカレーション",
 				"回答なしに決して先へ進めない",
@@ -435,13 +435,13 @@ describe("what people and agents read names no category of 警報 / alarm (the o
 	});
 });
 
-describe("what agents read names only flags the CLI takes (#307: the charter named --purpose after it was retired)", () => {
-	it("the charter of every role, the worker guide, the skills, the injected texts and the help name no retired flag", async () => {
-		const { RETIRED_FLAGS } = await import("../cli/tell/command.js");
+describe("what agents read names only flags the CLI takes (#307: the charter named --purpose after it was retired; #374: --add after it was)", () => {
+	/** Every text an agent reads that names commands, by where it is. */
+	const readTexts = async (): Promise<[string, string][]> => {
 		const { INJECTED_TEXTS } = await import("../../model/injectedTexts.js");
 		const { DEVHUB_SKILLS } = await import("../agent/devhubSkill.js");
 		const { orchestratorSkillText } = await import("./orchestratorSkill.js");
-		const texts: [string, string][] = [
+		return [
 			...CHARTER_ROLES.map(
 				(role) => [`charter ${role}`, charterFor(role)] as [string, string],
 			),
@@ -456,6 +456,11 @@ describe("what agents read names only flags the CLI takes (#307: the charter nam
 				([name, one]) => [`injected ${name}`, one.text] as [string, string],
 			),
 		];
+	};
+
+	it("the charter of every role, the worker guide, the skills, the injected texts and the help name no retired flag", async () => {
+		const { RETIRED_FLAGS } = await import("../cli/tell/command.js");
+		const texts = await readTexts();
 		const retired = Object.keys(RETIRED_FLAGS);
 		expect(retired).toContain("--purpose");
 		for (const [where, text] of texts)
@@ -467,5 +472,51 @@ describe("what agents read names only flags the CLI takes (#307: the charter nam
 			}).toEqual({ where, found: [] });
 		// 「閉じて開き直す」 hands the next start to the leader's choice.
 		expect(charterFor("fork")).not.toContain("同じ用途");
+	});
+
+	it("every command they name with a flag is read by the parser with that flag: none refused for a flag its verb does not take", async () => {
+		const { parseTellArguments } = await import("../cli/tell/command.js");
+		const { VERB_CARDS } = await import("../../model/ruleCards.js");
+		const spelled = [
+			...new Set(Object.values(VERB_CARDS).map((card) => card.spelled)),
+		].sort((a, b) => b.length - a.length);
+		const escaped = (words: string) =>
+			words.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+		// A command named in prose: its verb, then its words — a quoted
+		// value, a <placeholder>, an [optional part], a {TEMPLATE} field
+		// or a plain word — up to the first that is none of them (a
+		// Japanese word, a 「/」 between alternatives).
+		const word = String.raw`(?:"[^"\n]*"|'[^'\n]*'|<[^>\n]*>|\[[^\]\n]*\]|\{[A-Z_]+\}|(?!\/ )[A-Za-z0-9%=_.:/-]+)`;
+		const mention = new RegExp(
+			String.raw`(?<![A-Za-z-])(?:--json )?(?:${spelled.map(escaped).join("|")})(?: ${word})*`,
+			"gu",
+		);
+		// Refused for a flag: retired, another command's, or none of this one's.
+		const flagRefused =
+			/はここでは使えないオプションです|のオプションではありません|はなくなりました|には付けられません/u;
+		let checked = 0;
+		for (const [where, text] of await readTexts())
+			for (const [named] of text.matchAll(mention)) {
+				if (!/ --[a-z]/u.test(named)) continue;
+				checked += 1;
+				const words = named
+					.replace(/\[[^\]]*\]/gu, "")
+					.replace(/"[^"]*"|'[^']*'|<[^>]*>|\{[A-Z_]+\}/gu, "1")
+					.trim()
+					.split(/\s+/u)
+					// A one-letter placeholder (N, T, G) is an id.
+					.map((one) => (/^[A-Z]$/u.test(one) ? "1" : one));
+				const parsed = parseTellArguments(words);
+				const refused =
+					parsed.kind === "invalid" && flagRefused.test(parsed.message)
+						? parsed.message
+						: undefined;
+				expect({ where, named, refused }).toEqual({
+					where,
+					named,
+					refused: undefined,
+				});
+			}
+		expect(checked).toBeGreaterThan(100);
 	});
 });

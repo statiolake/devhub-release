@@ -129,7 +129,8 @@ const PICKER = `(() => {
   };
   const classes = (n) => n === null || n === undefined ? null : n.tagName.toLowerCase() + "." + [...n.classList].sort().join(".");
   return {
-    inEditor: sheet.closest("[data-region='editor']") !== null,
+    // The Editor's is drawn in its slot of the float layer (\`mount.tsx\`).
+    inEditor: sheet.closest(".devhub-editor-chrome") !== null,
     bands: [...sheet.children].map((c) => [...c.classList].find((k) => k.startsWith("picker-")) ?? c.tagName.toLowerCase()),
     search: [...sheet.querySelector(".picker-search").children].map(classes),
     // A row's name, and what holds it: the glyph and the second line are what the row has to say.

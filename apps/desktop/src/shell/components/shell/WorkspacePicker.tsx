@@ -698,8 +698,9 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
         step={2}
         hint="エージェントはワークスペースを開いた後、そのルートで起動します。"
         // The Agent starts with the Workspace this opens, and that opening
-        // starts one afresh: only the New rows.
+        // starts one afresh: only the New rows, and no session to preview.
         sessionsIn={undefined}
+        preview="none"
         onChoose={({ profileId }) => {
           if (chosen === undefined) {
             // This question is only ever asked with a row behind it. Standing
@@ -729,6 +730,7 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
 
   return (
     <Picker
+      preview="none"
       title="ワークスペースを開く"
       question={undefined}
       items={[

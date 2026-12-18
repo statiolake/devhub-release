@@ -97,77 +97,181 @@ last web tab. Its rules:
   The toolbar's Back, Forward, Reload and Stop, an address entered or left
   with `Esc`, and a tab closed hand the keys back to the page, so the next
   key is the page's.
-- **A view going to another of its tabs does not flicker.** The page that
-  was on screen stays, taking no input, until the one that comes is seen
-  over its place, and then goes in the same pass (`webviewLayer.ts`, rule
-  c); 120 ms at most when nothing comes (its view closed), and not at all
-  once the layout moved under it. A page not seen is laid out over the slot
-  its Workspace's browser has now, so it is at the view's size before it is
-  shown.
-- **A page not seen is only where the ground is.** The shell's ground is
-  the content area's, and stops over the band the status bar stands in,
-  which has no ground of its own. A kept page is laid out by the layout of
-  this moment (rule d of `webviewLayer.ts`): over a slot of its browser if
-  there is one, else where it was last seen if the ground still covers
-  that, else at the ground's corner and no larger than it. A remembered
-  rectangle gives a size, never a place: one from a larger window, or the
-  usual size of a page never seen in a small one, reached into the band and
-  showed there behind the status bar (#243).
+- **A view going to another of its tabs does not flicker.** Main lays
+  every page in one pass (`TabViews.lay`): the page that comes is shown at
+  its slot first, and the one that was there is hidden in the same pass.
+  A page not seen keeps the size it was last laid at, so it comes at the
+  view's size; a view is never laid where no slot of the document is, so
+  no page shows in the status bar's band (#243).
 
-The regions: the pane's own region (`page`, `BrowserPage.tsx`)
-draws its toolbar, the browser's notes and the comments drawer, and leaves
-its page slot transparent; the tab's `<webview>`, in the layer under every
-region, is placed over that slot (`webviewLayer.ts`), and neither the
-pane's region nor the tree's takes the pointer there.
+The regions: the pane's own region (`page`, `BrowserPage.tsx`) draws its
+toolbar, the browser's notes and the comments drawer, and leaves its page
+slot (`.browser-page-slot`) empty; the tab's view is laid over that slot by
+main.
 
-**A tab is a webview.** Each tab's page is a `<webview>` of the window's
-document, in a layer of its own under every region (`#webviews`), with
-`webviewTag` on for the window's document alone and a partition per
-container. The rules are in one place (`main/browser/webviews.ts`) and are
-held by `test/browser`:
+**A tab is a view.** Each tab's page is a `WebContentsView` of main's,
+attached to the window's `contentView` over the document
+(`main/browser/tabViews.ts`), in the tab's partition, as VS Code lays its
+webviews. The window's document holds no `<webview>` (its `webviewTag` is
+off) and can make no page. The rules, held by `test/browser`:
 
-- (a) a webview is never moved in the document — Chromium destroys the guest
-  when its element leaves — so it is appended once and removed once;
-- (b) never `display: none`, nor transparent: a tab not on screen is laid
-  out at its slot's size under the shell's ground, taking no input
-  (measured: a guest not laid out stops painting and its screenshot never
-  comes; one at `opacity: 0` ran its frames at a few a second). It is not
-  drawn there (`visibility: hidden`: Chromium takes its frame as hidden, so
-  it draws no frames, measured at 1 % of a core for a page that took 16 %
-  drawn unseen) unless an Agent works on it (`agentHold.ts`), which keeps
-  it drawn at its rate. Shown again, it is on screen with its last frame at
-  once and draws on from there;
-- (c) `will-attach-webview` gives the guest DevHub's preferences
-  (sandboxed, isolated, no Node, no preload) and refuses any other
-  partition, a `src` of the element's own, Node or a preload;
-- (d) the guest's `before-input-event` feeds the chord router;
+- (a) a view is made with DevHub's preferences (`pagePolicy.ts`:
+  sandboxed, isolated, no Node, no preload, `focusOnNavigation` off), in
+  its container's partition, and ended with its tab, never before;
+- (b) where it is: the document says where each page is seen
+  (`browserPlaces`, `shell/pageHost/browserPlaces.ts`): each shown browser
+  pane's slot, measured in one animation frame however many things moved
+  (a `ResizeObserver` on the slots, the window's resize, and a
+  `MutationObserver` on what puts a region away or lifts the Sidebar), and
+  sent only when it changed. Main scales it by the document's zoom and lays
+  every view in that one pass. Nothing polls;
+- (c) a page not seen is hidden (`setVisible(false)`): it draws no frames.
+  One an Agent works on (`agentHold.ts`) must keep drawing — a hidden view
+  draws nothing (measured: no `requestAnimationFrame`, and CDP's
+  screenshot never comes) — so it is **parked**: moved into a window of
+  its own off the screen (frameless, never focused, not in the taskbar,
+  shown inactive), where it draws at its rate and is driven as on screen
+  (measured: frames, `capturePage` and CDP's screenshot all come). It goes
+  back to DevHub's window when it is seen again. On macOS the view is only
+  hidden, the throttling off (to verify there);
+- (d) its `before-input-event` feeds the chord router;
 - (e) the tab's session, debugger, `capturePage`, downloads, permissions,
   find, zoom, devtools, context menu, audio and a crashed page's reload are
-  the guest's;
+  the view's web contents';
 - (f) a `window.open` with features opens a small window of DevHub's that
   keeps its opener; every other open is a new tab, beside its opener,
-  without one.
+  without one (`setWindowOpenHandler`).
 
-The document says when a guest is there; main takes it as the tab only if
-it is a webview of the window's document in the tab's partition. A new
-tab is in two steps (`attachGuest`, the one place). Its element's own
-`about:blank` commits and stops; until then it is in no list at all. Then
-it is the person's tab — in the strip, in front when it was opened so, its
-address the page it is loading — and that page is loaded in it: a link
-clicked is on screen at once, never after its server's first byte (#330,
-measured: a server taking 2 s left the old tab on screen for 2 s; now the
-new one is in front within about 100 ms). It is handed to Agents — their
-lists, the CDP endpoint, the CLI — only once that page has committed, or
-its load ended without (`loadFirst`). Measured: sent elsewhere while that
-first `about:blank` still loads, the guest's renderer crashed; sent before
-it commits, the load was aborted; a debugger attached while the first page
-loads (Playwright's `newPage`, a client's `createTarget`) crashed it
-(SIGSEGV) every few tabs, so no debugger of DevHub's own (the comments'
-picker) touches it either. A first page that does not commit in 15 s is
-stopped, and the tab is there with that as its problem.
-Menus, sheets, toasts and the Agent's cursor are drawn by the document over
-a page as over anything else: a click on them is theirs, every other click
-reaches the page.
+A new tab is made at once (`make`, the one place): its view, then the page
+it is for loaded in it. It is the person's tab at once — in the strip, in
+front when it was opened so, its address the page it is loading — so a
+link clicked is on screen at once, never after its server's first byte
+(#330). It is handed to Agents — their lists, the CDP endpoint, the CLI —
+only once that page has committed, or its load ended without
+(`loadFirst`): a debugger attached while the first page loads crashed it
+every few tabs (measured when tabs were `<webview>` guests; kept until
+measured otherwise), so no debugger of DevHub's own (the comments' picker)
+touches it either. A first page that does not commit in 15 s is stopped,
+and the tab is there with that as its problem. The window's document
+starting over (a reload, a crash) leaves every tab as it was: the views are
+main's.
+
+**The keys.** A document cannot focus a native view, so the keyboard placed
+on a browser page is asked of main (`focusBrowserPage`), which focuses the
+view only while DevHub's window may take the keys, and says which page
+holds them (`browserPageFocus`). A page hidden while it holds them hands
+them back to the document, as the window's own focus does. Keys held while
+the keyboard moves (`HeldKeys`) are replayed to the focused page. One rule
+says who holds the keys: **where the document puts its focus**, and main
+follows it. The document focusing one of its own elements (the command
+line or the status bar, reached from a page that holds the keys) asks main
+for the keys (`documentTookKeys`); its focus going back to a browser pane's
+bare region, which holds nothing (the line closed with `Esc`), puts them in
+that pane's page again. So the rule holds the other way too: a page that
+takes the keys (pressed, or placed) takes the document's focus to its
+pane's bare region (`browserPageFocused`). Left where it was, the element
+the person was in before (the Sidebar's row) still looked as if it had the
+keys, and the line opened from the page gave them back to that as it
+closed, not to the page. The line closes as it always has: `Esc` is its
+normal mode, a second `Esc` there closes it (`docs/keybindings.md`, "The
+command line"), whatever had the keys. This is read from every `focus()` the document
+makes (`shell/window/keyboard.ts`), not from its `focus` events: a
+document without the window's keys gets none for what it focuses, so a
+line opened from a page used to leave the keys in the page. The keys typed
+between `Cmd+Q :` in a page and the document asking for them wait in main
+(`documentToTakeKeys`) and are typed again in the line. Why `focus()` and
+not a call of its own: the document's focus moves are made by many owners
+(the command line, a popover's field, the Editor, xterm, a library), most
+of them on their own and not through a placement, so one wrap of
+`HTMLElement.prototype.focus` per window, installed by `keyboard.ts`, is
+the one place that sees every one of them; routing each through a
+placement would be a second channel each new owner could miss. What it
+does not see: an `autofocus` element and `SVGElement.focus` (no DevHub
+surface uses either while a page holds the keys).
+
+### What is over a page
+
+A view is native: nothing the document draws can be seen over it, and a
+view takes every press in its box (Electron has no pass-through for one).
+So each thing drawn over a page has one mechanism, by whose it is:
+
+- **What DevHub draws over a live page for the page** — the guard, the
+  Agent's cursor, the comment pins — is the page's **overlay**: a view of
+  DevHub's own (`page-overlay.html`, `src/pageOverlay/`, its own preload
+  `preload/pageOverlay.ts`: sandboxed, isolated, no Node, a CSP of its own,
+  a clear ground) that main lays over the page (`tabViews.ts`, rule e),
+  from the very place the page is laid from (`PagePlace.overlay`: one
+  geometry for both), and puts on top of every page view. It is laid in
+  **boxes**, each a view drawing the same overlay cut to its rectangle,
+  and a box is only where the overlay may take the person's pointer
+  (Electron 44's views have no `setIgnoreMouseEvents`: that is a
+  window's). Over a page an Agent operates, one box, the whole place: the
+  guard, which takes every press, scroll and drag and shows, as the person
+  reaches for the page, who has it and 引き継ぐ, with the cursor and the
+  pins. Over the tab in front of a browser no Agent operates, one box per
+  comment pin's mark, cut to the page (`model/pinMark.ts`, the one place
+  the mark's geometry is, which the overlay draws it by and main lays its
+  box by): the mark takes the presses on it, the element's corner it sits
+  on, and every press beside it reaches the page. There the outline round
+  the element is not drawn: a box round the element would take the very
+  presses meant for it. The boxes are kept as the marks move (one more
+  made, one fewer ended), never loaded again. Main still refuses the person's pointer to an
+  operated page (`before-mouse-event`, `workspaceBrowser.ts`) as the
+  boundary under it. The overlay is shown only while its page is live (a
+  page under a still has nothing native over it) and ended when nothing is
+  drawn over the page. It **never keeps the keys**: a press that focused
+  a box hands them back to the document (`focusHost`) once the press is
+  done focusing it (asked from within that focus, the box kept them,
+  measured on Linux), whose placement lands
+  them where they belong (`shell/window/keyboard.ts` stays the one owner).
+  What it says — listening, the cursor arrived, the person moved, the
+  take-over — is about the page main knows it is over, never one it names
+  (`PageOverlayAct`). The Agent's cursor is on screen exactly while its
+  overlay is its one box over the whole place, shown and listening
+  (`overlayOnScreen`): a hidden view runs no transition, so an Agent's act
+  never waits for a glide nobody draws. The pins are worked out while the
+  page in front is live (`pageOnScreen`), whoever operates it.
+- **Floats and the pages: one rule.** Whatever floats out of a pane's
+  frame — a menu, a popover, a hover, a sheet or picker, a dialog, the
+  command line with its completion menu, the menu's details and its hovers,
+  the tooltip, a lightbox, the Editor's float and question, a status bar
+  card, a pane's drag, the question a site asks over its page — is drawn
+  in **one float layer** (`#floats`, after the document's root:
+  `shell/window/floats.ts`). **While that layer shows anything, every page
+  on screen is a still** of itself: main captures it (`capturePage`), the
+  document draws it in its place (`#browser-stills`, under every region),
+  and the view is hidden once the still is drawn. When the layer is empty
+  again the views are shown again, and the stills linger a moment under
+  them (150 ms). Nothing is listed and nothing is measured: being in the
+  layer is what makes a thing a float, and "shows anything" is one check
+  (an element of the layer rendered, seen — not `display: none`,
+  `visibility: hidden` or transparent at rest, as Monaco hides the widgets
+  it keeps; one fading in from transparent, as the lightbox does, is shown
+  from its first frame — with an area in the window), heard in the task
+  that drew it, so the still is asked for before the float's first frame. A float laid out
+  in a region's box (the bar's card, the Editor's float) is drawn in a
+  slot of the layer over that box, and hidden with it. Monaco's own
+  floats (its context views: a menu, a hover of its own) are drawn in
+  the layer too: `editor/monaco/load.ts`, the one place Monaco is
+  configured, gives Monaco a layout service whose every container is one
+  box of the layer before any of its services is made (and says it if one
+  was), never an editor's frame or the body. Its screen-reader live region
+  (`.monaco-aria-container`) stays under the body: it is read, never
+  seen, and is no float. Every rule that
+  gives a float its tier is written for the layer
+  (`:where(#floats) …`, held by `floats.test.ts`): a float mounted anywhere
+  else is not drawn as one. A popup inside one pane's frame (a
+  conversation's menu) is clipped to that frame by its region and never
+  reaches another pane's page: it is no float of the window's.
+  Two things float and are not in the layer:
+  - **the notices** stay up while the person goes on working, so they
+    never freeze the page they work in. The stack stands beside the live
+    pages (`toasts/besidePages.ts`): at the window's top right, or, where
+    a page's place is there, left of it, the gutter from its edge. Only
+    where the window leaves no room beside the pages is it drawn in the
+    float layer, over a page that is then a still while it is there.
+  - **the floating Sidebar** is a region, never moved: the pages are
+    stills while it is lifted over the content (`state.sidebar.overlay`).
 
 The keyboard: `LayoutState.keyboard` names the area's part — its terminal,
 its browser's page, or its own chrome (the address being typed). `Cmd+Q X` with the keys in the area hides it
@@ -193,16 +297,34 @@ its place at once (`relayout`), never left parked out of sight. A popup with fea
 OAuth sign-in takes — opens in a small window of DevHub's own over the main
 one, the very web contents Chromium made for it, so it keeps
 `window.opener` (an OAuth popup posts back to it; measured) and is a tab of
-the strip while it is open (rule f). A guest cannot hand Chromium's own
-web contents to a new `<webview>`, so every other open — a `target=_blank`
+the strip while it is open (rule f). DevHub makes every tab's view itself (`tabViews.ts`), so every other open — a `target=_blank`
 link, `window.open` with no features, a link opened in a background tab
 (middle click, `Ctrl`/`Cmd`+click) — is a tab DevHub makes and sends to the
-link itself, beside its opener, in its container, in front unless opened in
-the background, and without `window.opener`.
+link itself, beside its opener, in its container, and without
+`window.opener`.
+
+**Where a new tab goes: its disposition, Chrome's rule.** Every road that
+opens a tab says its disposition (`TabDisposition`): `foreground` or
+`background`. A page's open says it through Chromium's (`popupDisposition`,
+the one mapping): `background-tab` — middle click, `Cmd`/`Ctrl`+click — is
+behind; everything else — a `target=_blank` link, `window.open` with no
+features, `Cmd`/`Ctrl`+`Shift`+click — in front. DevHub's own roads say
+theirs in their call: a link from the terminal, the Editor, the board or a
+conversation, **+** (`Cmd+T`), 内蔵ブラウザで開く are in front; an Agent's
+`browser tabs new --background` is behind. In front is one thing in one
+place (`WorkspaceBrowserImpl.make`): the strip's tab in front and, for a tab
+the person opened (not an Agent's act, nor a pane making its own tab), shown
+at its pane with the keys (`cameForward`, `TreeLayout.show`) — so a page's
+new tab is on screen, not only marked in the strip.
 
 A right click on a link puts up a native menu (`linkMenuTemplate`): **リンクを
 システムブラウザで開く** hands an `http` or `https` link to the system
 browser (`shell.openExternal`); any other scheme gets no menu.
+
+**Loading.** A tab whose page loads — from `did-start-loading` to
+`did-stop-loading`, a load that fails too — has the spinner before its
+title in the tabs, and the toolbar's Reload is Stop. Both read the tab's
+`loading` (`contents.isLoading()`, main's state); nothing else says it.
 
 **The toolbar.** Back, Forward, Reload (Stop while loading), the address
 (`Cmd+L`; a host is read as `https://`, there is no search engine to send
@@ -216,7 +338,7 @@ the toolbar what the Agent asked. Nothing is drawn round the page itself.
 **A page that shows nothing says why.** Electron draws neither case
 itself: a navigation that fails (DNS, refused, a certificate refused, …)
 leaves an empty white document, and a renderer that goes (`render-process-gone`)
-leaves no picture at all. So each is the tab's `problem`: its webview is kept
+leaves no picture at all. So each is the tab's `problem`: its view is kept
 out of the page's place, and its pane says there what happened — the
 address and Chromium's error (`ERR_NAME_NOT_RESOLVED (-105)`), or the crash's
 reason — with **Reload**, which has the keys. The tab's mark and title take
@@ -345,9 +467,13 @@ none brings it forward where the person left it. Matched in the browser the
 link opens in only — its Workspace's, as above, never another Workspace's —
 and in the full session only: a secret container's tab never answers for
 it. With several, the tab in front, else the first in the row. A tab whose
-page failed is loaded again as it comes forward. A tab DevHub has just sent
-to a page is matched by that address before Chromium names it, so a second
-quick click finds it too. What is a new tab by its own words stays one: **+**
+page failed is loaded again as it comes forward. A tab is matched by the
+page it is for from the moment DevHub decides it, not once Chromium has
+loaded it (`knownTabs`): one a click just opened whose page the document
+has not made yet, one being made again after the document started over,
+and one kept from the last run still being opened again are each that tab
+— the link waits for it and brings it forward — so neither a second quick
+click nor the first link after launch opens a second. What is a new tab by its own words stays one: **+**
 and its menu (`Cmd+T`, `Cmd+Shift+N`), a page's popup and its background
 tab (middle click, `Cmd`+click), an Agent's `browser tabs new` and a
 script's `newTab`.
@@ -372,27 +498,16 @@ Why DevHub's and not Chromium's: Chromium keeps a page's zoom per host in
 the profile, and the full session is one profile, so a zoom made in one
 Workspace zoomed the same site in every other (measured on this Electron:
 `webContents.setZoomFactor` and the `zoomFactor` web preference both write
-that map). DevHub never writes it — it stays at 100 % for every host, and
-the Ctrl-and-wheel zoom Electron only reports (`zoom-changed`) is made by
-DevHub. A tab's zoom is the window's document's: the CSS `zoom` of the tab's
-`<webview>` (`shell/pageHost/webviewLayer.ts`), which Chromium hands the guest as
-its device scale, so the page is laid out and drawn at it (its
-`devicePixelRatio` is the screen's times the zoom). Main says it with the
-tab's webview (`BrowserGuestsWire`), from the page the tab is made for, as
-each navigation starts and when the person zooms (`main/browser/zoom.ts`).
-A tab therefore has no preload and no DevHub channel at all.
-
-Measured on this Electron, and why not the renderer's own zoom: when every
-tab had a preload that set `webFrame.setZoomFactor` as each document
-started, a new tab's first document reported the factor but was drawn at
-100 % until something else changed its size. The element's zoom is drawn
-from a new tab's first frame. What a document's first _script_ sees is not
-promised: after a navigation in the same renderer, Chromium gave the new
-document the zoom a moment after its first script ran (seen in 2 of 5 runs)
-and before its first frame, which the browser test holds
-(`window.firstZoom`, read in the page's first `requestAnimationFrame`). A
-popup's own window (rule f) has no document of DevHub's around it and is
-drawn at 100 %. The Agent's cursor scales by the zoom (below).
+that map). DevHub never writes it: every tab's page is in Chromium's
+isolated zoom mode (`setZoomMode("isolated")`, `tabViews.ts`), where a
+factor is that page's alone (measured: a factor set in one tab left the
+same site in another tab at 100 %, and it holds across a cross-site
+navigation). The Ctrl-and-wheel zoom Electron only reports
+(`zoom-changed`) is made by DevHub. Main sets the tab's factor as it is
+made, as each navigation starts (a factor set before the first navigation
+was measured lost), and when the person zooms (`applyZoom`,
+`main/browser/zoom.ts`). A tab therefore has no preload and no DevHub
+channel at all. A popup's own window (rule f) is drawn at 100 %. The Agent's cursor scales by the zoom (below).
 
 **Keys over the page**, as in any browser, said once in
 `model/browserKeys.ts`: main matches a key over a page against it and the
@@ -433,20 +548,59 @@ so no page can bind `Cmd+Q`.
   (a launcher page — "Slack にリダイレクトしています…" — sends a hidden one),
   and Chromium's own launch for a load none of those heard (the profile's
   `openExternal` permission: refused, and its link asked the same way,
-  `handlePermissions`). One link is one
+  `handlePermissions`). Each guard stops the navigation at once, as it
+  hears it, and only then asks: the page never waits on the answer to
+  stay put, so nothing leaves while the question is up — the page itself
+  goes on (a launcher page moves on to the web client), which is not the
+  app opening. The guards are the tab's from its making (`wire`, in
+  `adopt`), before its first load, a tab opened again at start included.
+  One link is one
   question: asked again while it waits, from anywhere, it is the question
-  already shown; and a page asking by itself about what the person already
-  answered is not asked again until the person does something in a page,
-  or opens a link in DevHub (`main/browser/outsideQuestions.ts`). The
+  already shown. A tab's page has one question at a time: while one of its
+  links waits, every other it tries by itself (a launcher page retrying
+  with a new deep link each time, a Slack tab opened again at start) is
+  that question, not one more queued after it (#370). A page asking by
+  itself about what the person already answered — the same link or
+  another from the same tab — is not asked again until the person does
+  something in a page, or opens a link in DevHub
+  (`main/browser/outsideQuestions.ts`). A page's question is shown in its
+  Workspace's pane but never takes the keys, and a page asking again
+  changes nothing on screen: typing elsewhere is never an answer, and
+  DevHub is not pulled to the browser on every retry. The person's own
+  click in DevHub brings its question forward with the keys. The
   question names the whole link however long, wrapped and, past a few
   lines, scrolled to. A tab made for a page whose only
   navigation went to another app (a `target=_blank` link redirected to
   `slack:`) closes, whatever the answer: it has no page of its own to show
-  (`WorkspaceBrowserImpl.handOut`). The question is a float over the
+  (`WorkspaceBrowserImpl.handOut`). A tab opened again from the last run
+  never closes so: it is the person's page, kept whatever its first load
+  does. The question is a float over the
   top of the page, never a band above it: the page does not move under the
   pointer. `devhub:`, `file:`, `javascript:` are never followed
   from a page (a local HTML file is opened by main alone, from DevHub's own
   menu or palette: **A local HTML file**, above). A certificate error is refused, with no "proceed anyway".
+- **Handed to the system** (`main/shell/systemHandoff.ts`, #344, #365):
+  one rule for every session and one call for every URL DevHub opens
+  outside itself.
+  - Every Electron session is held at its creation (`session-created`, and
+    the default session before anything else runs, `shimEntry.ts`):
+    Chromium's own launch of another app (the `openExternal` permission)
+    is refused in it whatever handler the session is given later, or none
+    (Electron grants every permission of a session that has none; a
+    session nobody gave a handler now refuses them all). A profile's
+    handler still hears the ask, to put the link to the person as above.
+  - `openOutside(url, by)` is the only call to `shell.openExternal`; each
+    road names itself (`by`).
+  - Both are said, never swallowed: each URL DevHub hands to the system,
+    and each launch Chromium asked for, is a notice (「DevHub の外で開きました」
+    or 「ページが別のアプリを直接開こうとしたので止めました」) and a log line
+    (`[devhub] handoff: …`), with its road: who opened it, or the page,
+    frame and session that asked. Each link out of a tab's page is also on
+    the log with its page and road (`will-navigate`, `will-frame-navigate`,
+    `will-redirect`, `window.open`, Chromium's own launch) and whether it
+    was asked or refused (`[devhub] browser: tab …`). If another app reacts
+    to a page with no such notice, DevHub handed it nothing: the page or
+    its service reached that app by another way.
 - **The user agent** is Chromium's, without `Electron/…`.
 
 **Incognito** is per tab: `devhub-incognito-N`, a partition with no
@@ -966,7 +1120,8 @@ while an Agent drives a tab on screen or off it:
 - **A press.** Chromium answers a trusted press on a guest — CDP's
   `Input.dispatchMouseEvent`, `sendInputEvent`, a touch, left or right, on a
   field or on nothing focusable, the page's `mousedown` prevented, the
-  webview `inert` — by focusing the guest: the document's field loses the
+  webview `inert` (measured when tabs were `<webview>` guests) — by
+  focusing the guest: the document's field loses the
   focus and its composition ends mid-word (measured, `test/browser`). So
   `DebuggerMux` never sends a press to Chromium, by any road: the press, its
   release and a move while it is held are done in the page
@@ -998,8 +1153,8 @@ CDP client that turns no emulation on of its own.
 
 - **Only the Workspace's tabs.** A site's pages run sandboxed and
   isolated, with no preload and no DevHub channel (**Zoom**, above), in
-  `<webview>`s held to DevHub's preferences (`main/browser/webviews.ts`,
-  rule c). Nothing either road
+  views made with DevHub's preferences (`main/browser/pagePolicy.ts`,
+  `tabViews.ts`, rule a); the window's document holds no `<webview>`. Nothing either road
   forwards names a target, the browser, or a context that is not the
   page's own or the Agent's (**Worlds**, above).
 - **A local file only as granted** (**A local HTML file**, above): every
@@ -1007,7 +1162,11 @@ CDP client that turns no emulation on of its own.
   folder only (`main/browser/localFiles.ts`).
 - **The window's document never navigates** and opens no window: its
   `will-navigate` and `setWindowOpenHandler` refuse everything, a link out
-  going to the link opener (`main/shell/externalLinks.ts`). It runs
+  going to the link opener (`main/shell/externalLinks.ts`), the one rule
+  of `openLink` (`outsideLinks.ts`: another app's scheme only once the
+  person says so). One let go of before the app has set it, right after
+  start, waits for it and goes that way then: never to the system's
+  handler unasked, whatever the timing. It runs
   sandboxed and isolated under a policy with no inline or evaluated script
   (`index.html`, `shell/window/documentPolicy.test.ts`).
 - **DevHub's IPC answers DevHub's pages only.** Every `ipcMain` handler is
@@ -1088,9 +1247,9 @@ With reduced motion the glide is a jump — the act waits for nothing — and
 the ripple and frame are still. Which it is, is the overlay's own
 `prefers-reduced-motion`, read at each move.
 
-**Drawn by DevHub, never in the page, never in the way.** The cursor is
-plain DOM of the window's document over the tab's `<webview>`
-(`shell/pageHost/BrowserOverlay.tsx`), with `pointer-events: none`: a page can
+**Drawn by DevHub, never in the page.** The cursor is drawn by the page's
+overlay, a view of DevHub's own over the operated page
+(`src/pageOverlay/PageOverlayApp.tsx`, **What is over a page**): a page can
 neither see it nor break it — the test checks nothing is added to the page.
 The person's pointer does not reach an operated page at all
 (**Take-over and hand-back**; the test presses on it with a real pointer
@@ -1133,12 +1292,11 @@ pages an Agent touches in its turn (`AppModel.touchPage`, `touches`), and
 everything an Agent at work on a page changes reads it:
 
 - the page is **held in front** (`main/browser/agentHold.ts`): unthrottled,
-  told it is visible, drawn while its tab is kept (`data-operated` on its
-  webview);
+  drawn while its tab is kept (parked, rule c of **A tab is a view**);
 - the toolbar takes the accent and names the Agent (「<Agent> が操作中」),
   the strip's tab and every pane showing the page wear the Agent's colour;
 - what in the toolbar acts on the page (back, forward, reload or stop, the
-  address, a comment, closing the tab) is disabled until the person takes
+  address, a comment) is disabled until the person takes
   it over, as the page itself takes none of their input;
 - the Agent's cursor is drawn over it (**Seeing the Agent**);
 - its downloads land in the Workspace's folder and its file chooser is held
@@ -1238,10 +1396,11 @@ the words as written go with it. A comment with no words is sent as context
 or not delivered.
 
 **Pins.** Each comment on the page in front is a numbered amber mark at its
-element's corner and a thin outline round it, drawn — as the Agent's cursor
-is — by the window's document over the tab, taking no input
-(`commentPins.ts`, `BrowserOverlay.tsx`): never in the page, never in the
-person's way. Where each
+element's corner, drawn — as the Agent's cursor is — by the page's overlay
+(`commentPins.ts`, `PageOverlayApp.tsx`), never in the page; over an
+operated page, a thin outline round the element too. Over a page no Agent
+operates the overlay is a box at each mark alone, so the element stays the
+person's to press (**What is over a page**). Where each
 element is is measured again every 300 ms while the Workspace has comments
 on that page, so a pin follows a scroll, a resize, a zoom and a reload.
 
@@ -1352,9 +1511,12 @@ uploads for host Agents; "proceed anyway" past a certificate error.
 
 ## What to verify on a Mac
 
-- A page's `<webview>` on Retina: its scrolling, its compositing under the
-  document's menus, sheets and toasts, and a zoomed page's sharpness (its
-  zoom is the element's CSS `zoom`, **Zoom**).
+- A page's view on Retina: its scrolling, a still taken under a menu, a
+  sheet or a toast and the view back after it, and a zoomed page's
+  sharpness (**Zoom**).
+- A page not seen that an Agent works on: hidden with its throttling off
+  (rule c); whether it draws and CDP's screenshot comes, or it must be
+  parked as on Linux.
 - A popup with features (rule f) opening as a small window of its own over
   DevHub's, keeping its opener, and closing with it.
 - Driving a tab that is not on screen, with the window covered, minimized

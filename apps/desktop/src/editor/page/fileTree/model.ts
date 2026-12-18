@@ -23,8 +23,10 @@
  *   `<CR>` / `o` open (in the Editor window last used: it shows that file
  *   then), `<C-v>` in a new window right of it, `<C-x>` below it (a
  *   folder: as `<CR>`), `;` `+` `<D-CR>` make the node the root, `-` the
- *   root up, `q` closes, `a r d` create, rename, delete, `R` refresh, `/` `?`
- *   search, `n` `N` again. `gg G` go to the first and last row, `<C-d>` `<C-u>` half a
+ *   root up, `q` closes, `R` refresh, `/` `?` search, `n` `N` again. The
+ *   file operations (`a` `r` `d`, ⌘C ⌘V …) are not these list keys: they
+ *   are the binding table's `files` place (`model/fileTreeCommands.ts`),
+ *   looked up first (`tree.ts`). `gg G` go to the first and last row, `<C-d>` `<C-u>` half a
  *   page down and up (the view scrolls with the cursor, as Vim's). `:` is the window's, as
  *   in any window, and the pane's keys are DevHub's (`<D-q>l` to the pane
  *   right, `<D-q><Left>` narrower): the tree is a window's
@@ -35,6 +37,12 @@ import type { Key } from "../../core/types";
 import { findMatch, regexError } from "../../core/search";
 import { withBuffer, type Session } from "../../session/model";
 import type { OpenWay } from "../../session/open";
+import {
+  baseName,
+  isWithin,
+  joinPath,
+  parentOf,
+} from "../../../model/fileTreeCommands";
 
 export interface TreeEntry {
   readonly name: string;
@@ -98,9 +106,6 @@ export type TreeEffect =
   | { readonly type: "list"; readonly directories: readonly string[] }
   /** Open the file `path` the way the key asks (`TreeOpenWay`). */
   | { readonly type: "open"; readonly path: string; readonly way: TreeOpenWay }
-  | { readonly type: "create"; readonly directory: string }
-  | { readonly type: "rename"; readonly path: string }
-  | { readonly type: "delete"; readonly path: string }
   /** Open the search line (`/`, or `?` upwards). */
   | { readonly type: "search"; readonly backwards: boolean }
   /** Scroll the view by this many rows (down when positive), with the cursor. */
@@ -114,26 +119,7 @@ export interface TreeStep {
   readonly beep?: boolean;
 }
 
-export function joinPath(directory: string, name: string): string {
-  return directory === "/" ? `/${name}` : `${directory}/${name}`;
-}
-
-export function parentOf(path: string): string {
-  const at = path.lastIndexOf("/");
-  return at <= 0 ? "/" : path.slice(0, at);
-}
-
-export function baseName(path: string): string {
-  return path === "/" ? "/" : path.slice(path.lastIndexOf("/") + 1);
-}
-
-/** Whether `path` is `directory` or under it. */
-export function isWithin(path: string, directory: string): boolean {
-  return (
-    path === directory ||
-    path.startsWith(directory === "/" ? "/" : `${directory}/`)
-  );
-}
+export { baseName, isWithin, joinPath, parentOf };
 
 /** `session` after a rename of `from` to `to`: every buffer at or under `from` is at or under `to` (the same session when none is). */
 export function movedBuffers(
@@ -344,73 +330,16 @@ export function rowSearchCount(
   return { kind: "count", index, total };
 }
 
-/** The directory a create of the cursor's row goes in: a directory itself, a file's own. */
-export function createTarget(state: TreeState): string {
-  const rows = treeRows(state);
-  const row = rows[cursorIndex(state, rows)];
-  if (row === undefined) return state.root;
-  return row.directory ? row.path : parentOf(row.path);
-}
-
 /**
- * The folder a drop over the row at `path` lands in, as in Finder and
- * VS Code's Explorer: a folder row itself, a file row's folder, and the
- * root below the rows (`path` undefined).
+ * The folder something lands in over the row at `path` (a drop, a paste, a
+ * new file), as in Finder and VS Code's Explorer: a folder row itself, a
+ * file row's folder, and the root below the rows (`path` undefined).
  */
 export function dropFolder(state: TreeState, path: string | undefined): string {
   if (path === undefined) return state.root;
   const row = treeRows(state).find((one) => one.path === path);
   if (row === undefined) return state.root;
   return row.directory ? row.path : parentOf(row.path);
-}
-
-/** A drop's way: rows of the tree are moved (copied with Option); the OS's files are copied. */
-export type DropWay = "move" | "copy";
-
-/** What a drop does with one dragged path. */
-export type DropMove =
-  | { readonly kind: "go"; readonly from: string; readonly to: string }
-  /** Already there: a move into its own folder does nothing. */
-  | { readonly kind: "stay"; readonly from: string }
-  /** Refused, and why (said to the person): nothing is overwritten. */
-  | { readonly kind: "refused"; readonly from: string; readonly why: string };
-
-/**
- * What a drop of `paths` on `folder` does with each (`DropMove`). A folder
- * never goes into itself; a name the folder already has (as far as its
- * listing is read: main refuses a taken name too) is refused, never
- * overwritten (statiolake/project-items#324).
- */
-export function dropMoves(
-  state: TreeState,
-  paths: readonly string[],
-  folder: string,
-  way: DropWay,
-): readonly DropMove[] {
-  const listing = state.listings.get(folder);
-  const taken = new Set(
-    listing?.kind === "entries" ? listing.entries.map((one) => one.name) : [],
-  );
-  const verb = way === "move" ? "移動" : "コピー";
-  return paths.map((from): DropMove => {
-    const name = baseName(from);
-    if (way === "move" && parentOf(from) === folder)
-      return { kind: "stay", from };
-    if (isWithin(folder, from))
-      return {
-        kind: "refused",
-        from,
-        why: `${name} をそれ自身の中に${verb}することはできません`,
-      };
-    if (taken.has(name))
-      return {
-        kind: "refused",
-        from,
-        why: `${baseName(folder)} に ${name} がすでにあります (上書きしません)`,
-      };
-    taken.add(name);
-    return { kind: "go", from, to: joinPath(folder, name) };
-  });
 }
 
 const step = (
@@ -535,16 +464,6 @@ export function treeKey(state: TreeState, key: Key, halfPage = 1): TreeStep {
     }
     case "q":
       return step(s, [{ type: "close" }]);
-    case "a":
-      return step(s, [{ type: "create", directory: createTarget(s) }]);
-    case "r":
-      return row === undefined
-        ? beep(s)
-        : step(s, [{ type: "rename", path: row.path }]);
-    case "d":
-      return row === undefined
-        ? beep(s)
-        : step(s, [{ type: "delete", path: row.path }]);
     case "R":
       return step(s, [{ type: "list", directories: shownDirectories(s) }]);
     case "/":

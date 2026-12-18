@@ -2,8 +2,9 @@
  * The window's one document (`ShellDocument.tsx`, `docs/window-and-pages.md`).
  *
  * Paint order, back to front: the shell region's ground (in the flow), the
- * browsers' pages (`#webviews`, positioned), then every other region
- * (positioned, after the layer in the document). No region makes a stacking
+ * browsers' pages' stills (`#browser-stills`, positioned), then every other
+ * region (positioned, after the layer in the document). The browsers' live
+ * pages are native views over all of it (`main/browser/tabViews.ts`). No region makes a stacking
  * context — no z-index, isolation, transform, contain, opacity or filter
  * here — so a popover, a menu or a divider in one region sits in the
  * document's one stacking order (`tokens.css`, `--z-*`) and is drawn over
@@ -22,9 +23,13 @@
  *   pane's region takes none where its page shows
  *   (`.region[data-of=browser]`);
  * - a region kept but not shown is `inert`;
- * - what is drawn over a page for the person to see (the Agent's cursor,
- *   the comment pins) takes none (`pageHost.css`, `.browser-overlay`);
+ * - what DevHub draws over a page an Agent operates (its guard, cursor
+ *   and pins) is the page's overlay, a view of DevHub's own over it
+ *   (`pageOverlay/`), not the document;
  * - a divider's drag shield (`window/dragShield.ts`) lasts the drag only.
+ * What floats out of a pane's frame is drawn in the float layer
+ * (`window/floats.ts`, after the root): while it shows anything, every
+ * page is its still. A notice stands beside the live pages instead.
  * `test/app/browser-clicks.mjs` presses the window and checks the page got it.
  */
 
@@ -111,16 +116,18 @@ body,
 }
 
 /* The floating Sidebar, over the content beside it. The one region that
-   makes a stacking context, and only while it floats: what it opens is
-   then drawn over the content with it, and under a sheet, a toast and a
-   tooltip, which are tiers above `--z-sidebar`. */
+   makes a stacking context, and only while it floats: under a sheet, a
+   toast and a tooltip, which are tiers above `--z-sidebar`. It floats but
+   is a region, never moved into the float layer (`window/floats.ts`): the
+   pages are stills while it is lifted (`ShellDocument.tsx`). */
 .region[data-lifted] {
   z-index: var(--z-sidebar);
 }
 
 /* A Workspace's tree lies over every page its panes show, a browser
    pane's region over its own, and a Workspace's Editor over its tree (its
-   windows are drawn in their places' slots; it draws only what floats):
+   windows are drawn in their places' slots, and what floats over them in
+   the float layer):
    the pointer goes through them where nothing is drawn (the places, the
    page slot), and reaches what is under (`panePage.css`, `pageHost.css` and
    `editor/page/editor.css` give what they draw back its input). */
@@ -135,61 +142,23 @@ body,
   height: 100%;
 }
 
-/* The browsers' pages: each placed over its pane's page slot
-   (`pageHost/webviewLayer.ts`). A page not seen is laid out where it was,
-   under the shell region's ground, taking no input. Never `display: none`
-   (its screenshot never comes back), nor transparent (`opacity: 0` runs its
-   frames at a few a second). Drawn there while an Agent drives it, so it
-   goes on painting — its timers, `requestAnimationFrame`, a screenshot —
-   and not drawn otherwise (below). */
-#webviews {
+/* The browsers' pages are native views of main's over the whole document
+   (`main/browser/tabViews.ts`), each laid over its pane's page slot. While
+   anything floats (`window/floats.ts`), every page is shown as a still of
+   itself here instead (`pageHost/browserPlaces.ts`), under every region,
+   taking no input. */
+#browser-stills {
   position: absolute;
   inset: 0;
   pointer-events: none;
 }
 
-#webviews > .browser-page {
+#browser-stills > .browser-still {
   position: absolute;
-  display: flex;
-  pointer-events: auto;
+  display: block;
   /* The web content is clipped to the card's lower corners. */
-  overflow: hidden;
   border-radius: 0 0 var(--radius-large) var(--radius-large);
-  /* A browser's canvas: a page that paints no background of its own is on
-     white, as in any browser, never on DevHub's ground (a guest draws
-     transparent where its page draws nothing). */
   background: var(--browser-canvas);
-}
-
-#webviews > .browser-page[data-hidden] {
-  z-index: var(--z-page-kept);
-  pointer-events: none;
-}
-
-/* A kept page no Agent works on is not drawn: Chromium takes its frame as
-   hidden, so it stops its frames and its timers are throttled, and a dozen
-   kept pages cost nothing. Still laid out at its size, so it comes back
-   drawn at it. A page an Agent operates (`data-operated`) is drawn as above. */
-#webviews > .browser-page[data-hidden]:not([data-operated]) {
-  visibility: hidden;
-}
-
-/* A divider being dragged holds the pointer; a page it passes over takes
-   none of it. From the moment the pointer is on the divider, not from the
-   press: made untouchable at the press, a page still heard the drag's first
-   move over it (every run of the browser suite's divider test); from the
-   hover, never. The hover is the body's mark (`useOverDividerShield`), not
-   `:has(:hover)`, which restyles at every hover change in the document. */
-body:is(
-    .is-resizing-pane-row,
-    .is-resizing-pane-column,
-    .is-resizing-pane-move,
-    .is-resizing-sidebar
-  )
-  #webviews
-  > .browser-page,
-body.is-over-divider #webviews > .browser-page {
-  pointer-events: none;
 }
 
 /* The diagrams frame (`conversation/mermaid.ts`): laid out, so Mermaid can

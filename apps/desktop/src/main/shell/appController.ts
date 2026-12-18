@@ -97,6 +97,7 @@ import {
 import { NoticeJournal } from "../diagnostics/notices.js";
 import { reconcileRounds } from "../diagnostics/rounds.js";
 import { electron } from "../electron.js";
+import { openOutside, setHandoffWitness } from "./systemHandoff.js";
 import { pageIpc, pageIpcHandler, reportMessageFailures } from "../pageIpc.js";
 import {
 	CHANNELS,
@@ -347,8 +348,10 @@ import {
 } from "./shellWindow.js";
 import { pagesClosed, runtimesLetGo, type ShutdownStep } from "./lifecycle.js";
 import {
+	DISCARD_KEEPS,
 	type KeyboardHalf,
 	type SurfaceArrangement,
+	type TreeEntry,
 } from "../../model/windowLayout.js";
 import type {
 	BrokerExtension,
@@ -360,6 +363,8 @@ import {
 	extensionSettingValues,
 	extensionTreeRules,
 	type TaskCommandContextWire,
+	type FileTreeCommandContextWire,
+	type FileTreeCommandsWire,
 	type TaskCommandsWire,
 } from "../../ipc/extensionManifest.js";
 import { extensionNotRunning } from "../../ipc/extensions.js";
@@ -474,7 +479,7 @@ const LINK_COPIED_MS = 3_000;
  * the next that lands (`saveState`).
  */
 const STATE_NOT_SAVED = "state_not_saved";
-/** A keyboard placement that did not hold, placed again (`keyboardChecked`). */
+/** A keyboard placement that did not hold (`keyboardChecked`). */
 const KEYBOARD_MISSED = "keyboard_missed";
 /** `settings.toml` refused: one notice until an edit is accepted. */
 const SETTINGS_REFUSED = "settings_refused";
@@ -550,7 +555,7 @@ import {
 	type AgentSeen,
 } from "./workAgents.js";
 import { restartOrchestrator } from "../orchestrator/restart.js";
-import { checkTaskWorktrees } from "./taskWorktrees.js";
+import { checkTaskWorktrees, readLeftovers } from "./taskWorktrees.js";
 import {
 	OrchestratorService,
 	escalationWire,
@@ -642,9 +647,11 @@ import {
 	relatedIds,
 	relatedPrompt,
 } from "../orchestrator/quickAsk.js";
+import { leaderTurnOf } from "../orchestrator/leaderWords.js";
 import {
 	OWN_SESSION_KEY,
-	orphanedOwnSessions,
+	OWN_SESSION_REAP_MS,
+	ownSessionsToClose,
 	startOwnSession,
 	type OwnSessionRole,
 } from "../orchestrator/ownSessions.js";
@@ -740,12 +747,18 @@ import {
 	REQUEST_LIMIT,
 	followOf,
 	type LiveTaskAgent,
+	type Task,
 	type TaskAgent,
 } from "../../model/tasks.js";
 import { agentHostFiles } from "../agent/conversation/hostCommand.js";
 import { AgentReconcilers, type ReconcileHost } from "./agentReconciler.js";
 import { PollCadence } from "./pollCadence.js";
-import { liveEditorPages, touched } from "./editorPages.js";
+import {
+	editorPagesWanted,
+	liveWorkspaces,
+	touched,
+	treesInWindow,
+} from "./livePages.js";
 import { followPresence } from "./presence.js";
 import {
 	NoticeBoard,
@@ -946,7 +959,12 @@ import {
 	type GitCommand,
 } from "./git.js";
 import { checkoutAt, placeToOpen } from "./tellOpen.js";
-import { disposeWorktreeFolder, readWorktreeFolder } from "./worktreeFolder.js";
+import {
+	disposeWorktreeFolder,
+	folderIsDirectory,
+	readWorktreeFolder,
+} from "./worktreeFolder.js";
+import { deletionConfirm, holdsWork } from "./taskDeletion.js";
 import { cloneForAssignment, findClones } from "./issues.js";
 import {
 	postGraphQl,
@@ -969,6 +987,7 @@ import {
 	parseGitHubItemUrl,
 } from "../../model/github.js";
 import {
+	declineQuestions,
 	extraUsageRemains,
 	requestId,
 	type Usage,
@@ -1299,11 +1318,17 @@ interface RunningLoops {
 /** The longest the startup sweep waits for the first terminal (`launchMilestones.ts`). */
 const SWEEP_WAIT_MS = 3_000;
 
-/** The kinds drawn on their Workspace's port (its region instance). */
+/**
+ * The kinds drawn on their Workspace's port (its region instance): an
+ * extension's page, the group chat, a browser tab, and the Editor, whose
+ * server's word may open its extension's page over the status bar
+ * (`statusPage`, `shell/pageHost/PageHostPages.tsx` `StatusPageCard`).
+ */
 const ON_THE_PORT: ReadonlySet<PageKind> = new Set([
 	"page",
 	"group",
 	"browser",
+	"editor",
 ]);
 
 /**
@@ -1801,8 +1826,10 @@ export class AppController {
 					pageHost: (workspaceId) => shell.regions.of("pageHost", workspaceId),
 					pageHostInstance: (id) => shell.regions.get(id, "pageHost"),
 					pageHostWorkspaces: () => shell.pageHostWorkspaces(),
-					browserOnScreen: (workspaceId, tab) =>
-						shell.browserOnScreen(workspaceId, tab),
+					mayMoveKeyboard: () => shell.mayMoveKeyboard(),
+					giveDocumentKeys: () => {
+						shell.giveDocumentKeys();
+					},
 				};
 			},
 			showTab: (workspaceId, tab, focus) => {
@@ -1960,11 +1987,24 @@ export class AppController {
 				),
 			);
 		const browsers = this.browsers;
-		browsers.guard(shellWindow().window.webContents);
+		shellWindow().setPages(browsers.views);
 		shellWindow().onDocumentRestarted(() => browsers.documentRestarted());
 		// A link one of DevHub's pages let go of (a `target=_blank`, a
 		// navigation away) opens as a clicked one does.
 		setLinkOpener((url) => this.openLinkSaid(url));
+		// Whatever DevHub hands to the system, and whatever Chromium asked
+		// to, is said with its road (`systemHandoff.ts`, #365).
+		setHandoffWitness((handoff) => {
+			this.report({
+				level: "info",
+				summary:
+					handoff.kind === "opened"
+						? `DevHub の外で開きました: ${handoff.url}`
+						: `ページが別のアプリを直接開こうとしたので止めました: ${handoff.url}`,
+				detail: `経路: ${handoff.by}`,
+				technical: `${handoff.kind} ${handoff.url} (${handoff.by})`,
+			});
+		});
 		// The page host's エディタ tab (`docs/editor.md`).
 		this.editors = new EditorHost({
 			userData: dirname(stateStore.path),
@@ -2043,7 +2083,9 @@ export class AppController {
 				this.persistEditorSetting(key, value, language),
 			ask: (request) =>
 				shellWindowIfCreated()?.modals.ask(request) ?? Promise.resolve(-1),
-			pageWanted: () => this.followEditorPages(),
+			pageWanted: () => {
+				this.followPages();
+			},
 			windowsChanged: (workspaceId) => {
 				void this.terminalLayout()
 					.list(workspaceId)
@@ -2066,6 +2108,13 @@ export class AppController {
 			},
 			openFileInBrowser: (workspaceId, path, where) =>
 				this.openFileInBrowser(path, where, { workspaceId }),
+			trash: (path) => electron.shell.trashItem(path),
+			revealInFinder: (path) => {
+				electron.shell.showItemInFolder(path);
+			},
+			fileTreeEntries: () => this.fileTreeCommandsWire(),
+			runFileTreeEntry: (workspaceId, repository, id, context) =>
+				this.runFileTreeCommand(workspaceId, repository, id, context),
 		});
 		const uiRunner = new UiRunner({
 			open: () => electronRunnerPage(UI_RUNNER_DIRECTORY),
@@ -2334,7 +2383,7 @@ export class AppController {
 				),
 			writeClipboard: (text) => electron.clipboard.writeText(text),
 			readClipboard: () => electron.clipboard.readText(),
-			openExternal: (url) => electron.shell.openExternal(url),
+			openExternal: (url) => openOutside(url, "an extension's browser.open"),
 			pickElement: (workspaceId, title) => {
 				if (this.browsers === undefined)
 					throw new Error(
@@ -3378,8 +3427,12 @@ export class AppController {
 		// must not be what makes DevHub forget where they are.
 		startupTrace("main:wired");
 		// No call that starts one of DevHub's own sessions outlives a
-		// restart: every such row the state brought back is closed.
-		this.closeOrphanedOwnSessions();
+		// restart: every such row the state brought back is closed, and from
+		// then on every one whose close did not finish.
+		this.reapOwnSessions("startup");
+		this.ownSessionReaper ??= setInterval(() => {
+			this.reapOwnSessions("pass");
+		}, OWN_SESSION_REAP_MS);
 		await this.saveState();
 		this.stopHearingReconnections = onRuntimeConnected((machine) => {
 			this.machineConditions.connected(machine);
@@ -3866,8 +3919,7 @@ export class AppController {
 			interacted: (surface) => {
 				if (isDestinationSurface(surface)) this.noteInteraction();
 			},
-			held: (contents, input) =>
-				contents === shellDocument() && shellWindow().holdKey(input),
+			held: (contents, input) => shellWindow().holdKey(contents, input),
 			surfaceOf: (contents) =>
 				contents === shellDocument()
 					? { region: shellWindow().focusedRegion() }
@@ -4171,9 +4223,10 @@ export class AppController {
 				this.openDeveloperTools();
 			},
 			openHelp: () => {
-				void electron.shell
-					.openExternal("https://github.com/statiolake/devhub#readme")
-					.catch(report);
+				openOutside(
+					"https://github.com/statiolake/devhub#readme",
+					"ヘルプ",
+				).catch(report);
 			},
 			quit: () => {
 				electron.app.quit();
@@ -4184,6 +4237,9 @@ export class AppController {
 				} catch (error: unknown) {
 					report(error);
 				}
+			},
+			deleteTask: (taskId, worktree) => {
+				void this.deleteTaskFromWindow(taskId, worktree).catch(report);
 			},
 			setOrchestratorMode: (mode) => {
 				this.orchestrator?.setMode(mode);
@@ -4678,6 +4734,42 @@ export class AppController {
 		await hosts.runCommand(workspace, repository, id, context);
 	}
 
+	/**
+	 * A file tree entry (`command.fileTree`) of `repository`, chosen in
+	 * `workspaceId`'s tree: its subcommand through the broker with the
+	 * paths. An entry no enabled extension has is refused, never run.
+	 */
+	private async runFileTreeCommand(
+		workspaceId: string,
+		repository: string,
+		id: string,
+		context: FileTreeCommandContextWire,
+	): Promise<void> {
+		const entry = this.enabledExtensionsValue
+			.find((one) => one.repository === repository)
+			?.manifest.command?.fileTree.find((one) => one.id === id);
+		if (entry === undefined)
+			throw new Error(
+				`${repository} にファイルツリーの項目 ${id} はありません (入っていないか、オフか、そういう項目がありません)`,
+			);
+		const hosts = this.extensionHosts;
+		if (hosts === undefined)
+			throw new Error(
+				"拡張のホストはまだ動いていません。少ししてからやり直してください。",
+			);
+		await hosts.runCommand(workspaceId, repository, id, context);
+	}
+
+	/** The enabled extensions' file tree entries, in the configuration's order. */
+	private fileTreeCommandsWire(): readonly FileTreeCommandsWire[] {
+		return this.enabledExtensionsValue.flatMap((extension) => {
+			const entries = extension.manifest.command?.fileTree ?? [];
+			return entries.length === 0
+				? []
+				: [{ repository: extension.repository, entries }];
+		});
+	}
+
 	/** The enabled extensions' task entries, in the configuration's order. */
 	private taskCommandsWire(): readonly TaskCommandsWire[] {
 		return this.enabledExtensionsValue.flatMap((extension) => {
@@ -4765,7 +4857,7 @@ export class AppController {
 		for (const extension of this.pageExtensionsValue)
 			this.resolve(extensionSettingsSource(extension.repository));
 		this.applyChordLayout();
-		for (const id of this.pageHostShown) this.browsers?.publish(id);
+		for (const id of this.pageHosts) this.browsers?.publish(id);
 		// The task entries the action areas offer.
 		this.sendSnapshot(this.snapshot());
 	}
@@ -5020,6 +5112,7 @@ export class AppController {
 					title: question.title,
 					question: question.question,
 					rows: question.rows,
+					...(question.sessionPreview === true ? { sessionPreview: true } : {}),
 				};
 				const asked = modals.askOpen(request);
 				let standing = true;
@@ -5381,11 +5474,11 @@ export class AppController {
 				throw new Error(
 					`${url} はウェブのページではないため、システムブラウザでは開きません。`,
 				);
-			await electron.shell.openExternal(url);
+			await openOutside(url, "システムブラウザで開く (a link)");
 			return;
 		}
 		if (link.kind === "mail") {
-			await electron.shell.openExternal(url);
+			await openOutside(url, "a mail link");
 			return;
 		}
 		const browsers = this.browsers;
@@ -5394,7 +5487,7 @@ export class AppController {
 				throw new Error(
 					`${link.scheme} のリンクは、DevHub のブラウザが起動してから確認して開きます。`,
 				);
-			await electron.shell.openExternal(url);
+			await openOutside(url, "a link clicked before DevHub's browser was up");
 			return;
 		}
 		const workspaceId = linkWorkspace(
@@ -5457,7 +5550,8 @@ export class AppController {
 						: undefined,
 				trusted: (folder) =>
 					this.folderTrust.trusted(localRuntime(), "local", folder),
-				openExternal: (url) => electron.shell.openExternal(url),
+				openExternal: (url) =>
+					openOutside(url, "システムブラウザで開く (an HTML file)"),
 				openInBuiltin: async (url, root) => {
 					const browsers = this.browsers;
 					if (browsers === undefined)
@@ -5477,7 +5571,7 @@ export class AppController {
 	/**
 	 * A Workspace's Editor shown in its tree: its window with the keyboard
 	 * in the tab on screen, else its first in reading order; with none, a
-	 * new window right of the pane with the keys (`editorPages.ts`).
+	 * new window right of the pane with the keys (`livePages.ts`).
 	 */
 	private async editorWindowShown(
 		workspaceId: WorkspaceId,
@@ -5551,6 +5645,10 @@ export class AppController {
 					context: { kind: "workspace", workspaceId },
 					reason: "explicit",
 				});
+			// The keys are placed by main, as for every other page: the
+			// Editor's own focus never takes them from another region (the
+			// Sidebar, a terminal; `EditorController.mayTakeKeys`).
+			if (options.focus) this.placeKeyboardOnSurface();
 			return;
 		}
 		if (page === "browser") {
@@ -5625,8 +5723,8 @@ export class AppController {
 	/**
 	 * A placement the document said landed, checked once the focus settled
 	 * (`shell/window/keyboard.ts`): a miss is logged with what the document
-	 * saw; one that missed again after it was placed again stands as a
-	 * notice until a check holds, its 「もう一度」 placing it once more.
+	 * saw and stands as a notice until a check holds, its 「もう一度」
+	 * placing it again.
 	 */
 	private keyboardChecked(check: KeyboardCheckWire): void {
 		if (check.kind === "held") {
@@ -5634,11 +5732,7 @@ export class AppController {
 			return;
 		}
 		const said = `placement ${String(check.sequence)} on ${check.region} landed, but ${String(check.afterMs)} ms later the focus is on ${check.active} (document focused: ${String(check.documentFocused)}; the region's input: ${check.home ?? "none"})`;
-		if (!check.retried) {
-			console.error(`[devhub] keyboard: ${said}; placed again.`);
-			return;
-		}
-		console.error(`[devhub] keyboard: ${said}, again after placing it again.`);
+		console.error(`[devhub] keyboard: ${said}.`);
 		this.report({
 			key: KEYBOARD_MISSED,
 			summary: "キーがペーンに届いていません。",
@@ -5700,6 +5794,9 @@ export class AppController {
 	 */
 	private openCommandLine(): void {
 		if (!shellWindow().window.isFocused()) shellWindow().raise();
+		// Opened from a page that has the keys: the line is the document's,
+		// which asks for them as it opens; what is typed meanwhile waits.
+		shellWindow().documentToTakeKeys();
 		toDocument(CHANNELS.openCommandLine);
 	}
 
@@ -8481,6 +8578,8 @@ export class AppController {
 		this.githubItems.stop();
 		this.usageReaders?.stop();
 		if (this.keyProbeTimer !== undefined) clearInterval(this.keyProbeTimer);
+		if (this.ownSessionReaper !== undefined)
+			clearInterval(this.ownSessionReaper);
 	}
 
 	/** The effects `drain` started that have not ended, by kind. */
@@ -8703,10 +8802,14 @@ export class AppController {
 	 * A close that fails is said, with the session's name.
 	 */
 	private closeOwnSession(agentId: string): void {
+		// No call holds it from here: a close that fails leaves a row the
+		// reaping pass closes again (`ownSessionsToClose`).
+		this.ownSessionsHeld.delete(agentId);
 		const forget = () => {
 			this.orchestratorForkIds.delete(agentId);
 			this.orchestratorForkSources.delete(agentId);
 			this.orchestratorFreshIds.delete(agentId);
+			this.ownSessionFailures.delete(agentId);
 		};
 		const agent = this.coordinator.model.agent(parseAgentId(agentId));
 		if (agent === undefined) {
@@ -8715,23 +8818,43 @@ export class AppController {
 		}
 		void stopAsTheRowDoes(agent, (intent) => this.dispatchAwaiting(intent))
 			.then(forget)
-			.catch(
+			.catch((error: unknown) => {
+				// Said once per session and cause, logged every time: the row
+				// itself shows the failed stop, and the next reaping pass tries
+				// again.
+				const why = error instanceof Error ? error.message : String(error);
+				console.warn(
+					`[devhub] own session ${agent.displayName} (${agentId}) did not close: ${why} — tried again within ${String(OWN_SESSION_REAP_MS / 1000)} s`,
+				);
+				if (this.ownSessionFailures.get(agentId) === why) return;
+				this.ownSessionFailures.set(agentId, why);
 				this.sayFailure(
-					`DevHub 自身のセッション ${agent.displayName} を閉じる処理`,
-				),
-			);
+					`DevHub 自身のセッション ${agent.displayName} を閉じる処理 (閉じられるまで DevHub が ${String(OWN_SESSION_REAP_MS / 1000)} 秒ごとにやり直します)`,
+				)(error);
+			});
 	}
 
+	/** The ids of DevHub's own sessions whose calls are running (`OwnSessionPorts.hold`). */
+	private readonly ownSessionsHeld = new Set<string>();
+
+	/** The last failure said of closing each own session, so a retry that fails alike is not said again. */
+	private readonly ownSessionFailures = new Map<string, string>();
+
+	private ownSessionReaper: ReturnType<typeof setInterval> | undefined;
+
 	/**
-	 * DevHub's own sessions the state file brought back (`orphanedOwnSessions`):
-	 * no call that started one outlives a restart, so each is closed.
+	 * Close every row of DevHub's own that no call holds
+	 * (`ownSessionsToClose`, statiolake/project-items#358): at startup, the
+	 * ones the state file brought back; after, each one whose close failed.
+	 * `why` names the pass, for the log.
 	 */
-	private closeOrphanedOwnSessions(): void {
-		for (const agent of orphanedOwnSessions(
+	private reapOwnSessions(why: "startup" | "pass"): void {
+		for (const agent of ownSessionsToClose(
 			this.coordinator.model.workspaces.flatMap((one) => one.agents),
+			this.ownSessionsHeld,
 		)) {
 			console.warn(
-				`[devhub] own session ${agent.displayName} (${String(agent.id)}, ${OWN_SESSION_KEY}=${agent.meta?.[OWN_SESSION_KEY] ?? ""}) left from the last run: closed`,
+				`[devhub] own session ${agent.displayName} (${String(agent.id)}, ${OWN_SESSION_KEY}=${agent.meta?.[OWN_SESSION_KEY] ?? ""}) held by no call (${why === "startup" ? "left from the last run" : "its close did not finish"}): closing`,
 			);
 			this.closeOwnSession(String(agent.id));
 		}
@@ -8785,6 +8908,7 @@ export class AppController {
 					throw new Error(`DevHub は ${step} のセッションを始めませんでした`);
 				return String(created.id);
 			},
+			hold: (id) => this.ownSessionsHeld.add(id),
 			mark: (id) => this.markOwnSession(id, step),
 			setup: async (created) => {
 				const id = parseAgentId(created);
@@ -9664,7 +9788,8 @@ export class AppController {
 					}
 				: {
 						label: "マイクの設定を開く",
-						run: () => electron.shell.openExternal(MICROPHONE_SETTINGS_URL),
+						run: () =>
+							openOutside(MICROPHONE_SETTINGS_URL, "マイクの設定を開く"),
 					},
 		);
 		const detail = [how.raw === true ? undefined : said, how.advice]
@@ -9734,7 +9859,7 @@ export class AppController {
 		again: (key) => {
 			this.board.again(key);
 		},
-		openExternal: (url) => electron.shell.openExternal(url),
+		openExternal: (url) => openOutside(url, "the Tailscale sign-in notice"),
 		// One notice per fact: the sign-in's says why the host is not
 		// answering, and says what to do.
 		standing: (machine) => this.machineConditions.forget(machine),
@@ -9950,11 +10075,11 @@ export class AppController {
 				),
 			),
 		);
-		// Every Workspace's tree is in the window, the one on screen shown and
-		// every other kept, hidden: coming to a Workspace is showing what is
-		// there, never making it (`windowRegions`). What a tree's panes hold
-		// that costs (a browser's pages, a terminal's view) is held while it
-		// is on screen, or once it has been (below, and each page's own).
+		// Every Workspace's tree is said to the window; the pages of those
+		// shown most recently are in it, the one on screen shown and every
+		// other kept, hidden, so coming back to one is showing what is there;
+		// every other Workspace's are discarded and made again when it is
+		// shown (`livePages.ts`, `followPages`).
 		this.wantOrchestratorWorkspace(snapshot);
 		const trees = this.coordinator.model.workspaces.map((workspace) => {
 			const tree = this.coordinator.model.terminalLayout(workspace.id);
@@ -9965,7 +10090,7 @@ export class AppController {
 			};
 		});
 		const shown = trees.find((tree) => tree.editorKey === editorKey);
-		shell.syncTrees(trees);
+		this.treeEntries = trees;
 		// Each broadcasting tab's terminals, said to the pty host, where the
 		// person's typing is written (`ptyHost/host.ts`): every Workspace's,
 		// on screen or not, as its tree has them now.
@@ -9988,45 +10113,38 @@ export class AppController {
 						? { kind: "none" }
 						: { kind: "editor", editorKey };
 		const model = this.coordinator.model;
-		// A tree that places a kind drawn on the Workspace's port (an
-		// extension's page, the group chat, a browser tab): that port is the
-		// Workspace's region instance (`shell/pageHost/pageHostBridge.tsx`), kept
-		// from then on like a terminal's view.
-		if (
-			shown?.layout !== undefined &&
-			leaves(shown.layout).some((place) => ON_THE_PORT.has(place.of))
-		)
-			this.pageHostShown.add(shown.workspaceId);
-		// A Workspace closed (a done task's worktree among them) holds nothing.
-		for (const id of [...this.pageHostShown]) {
-			if (model.workspace(parseWorkspaceId(id)) === undefined) {
-				this.pageHostShown.delete(id);
-			}
-		}
-		shell.syncPageHosts([...this.pageHostShown]);
-		// The Editors on screen: each Workspace whose tree on screen has a
-		// window of its. Each is the most recently used; the pages of the few
-		// most recent live (`editorPages.ts`).
-		const onScreen = new Set<string>();
-		if (
+		// The Workspace on screen is the most recently used: its pages, and
+		// those of the few shown before it, are in the window
+		// (`livePages.ts`).
+		const onScreen =
+			snapshot.readiness === "ready" && shown !== undefined
+				? shown.workspaceId
+				: undefined;
+		if (onScreen !== undefined)
+			this.shownRecency = touched(this.shownRecency, onScreen);
+		this.treeOnScreen = new Set(onScreen === undefined ? [] : [onScreen]);
+		// Its Editor is on screen when its tree on screen has a window of it.
+		this.editorOnScreen = new Set(
+			onScreen !== undefined &&
 			shown?.layout !== undefined &&
 			leaves(shown.layout).some((place) => place.of === "editor")
-		)
-			onScreen.add(shown.workspaceId);
-		for (const id of onScreen)
-			this.editorRecency = touched(this.editorRecency, id);
-		this.editorOnScreen = onScreen;
-		for (const id of this.editorRecency) {
-			if (model.workspace(parseWorkspaceId(id)) === undefined) {
-				this.editorRecency = this.editorRecency.filter((one) => one !== id);
-				this.editorLive.delete(id);
-				// Closed, its modified buffers asked about: hot exit keeps none.
-				this.editors?.workspaceClosed(id);
-			}
+				? [onScreen]
+				: [],
+		);
+		for (const id of this.editorOnScreen) this.editorEverShown.add(id);
+		// A Workspace closed (a done task's worktree among them) holds nothing.
+		const open = new Set<string>(model.workspaces.map((one) => one.id));
+		this.shownRecency = this.shownRecency.filter((id) => open.has(id));
+		for (const id of [...this.editorEverShown]) {
+			if (open.has(id)) continue;
+			this.editorEverShown.delete(id);
+			this.editorLive.delete(id);
+			// Closed, its modified buffers asked about: hot exit keeps none.
+			this.editors?.workspaceClosed(id);
 		}
-		this.followEditorPages();
+		this.followPages();
 		// Each page host's page says its tab as the model has it.
-		for (const id of this.pageHostShown) this.browsers?.publish(id);
+		for (const id of this.pageHosts) this.browsers?.publish(id);
 		this.browsers?.prune(
 			new Set(model.workspaces.map((one) => one.id)),
 			this.modelAgentIds(),
@@ -10170,24 +10288,40 @@ export class AppController {
 		}
 		return this.#running;
 	}
-	/** The Workspaces whose エディタ tab has been shown, most recent first. */
-	private editorRecency: readonly string[] = [];
+	/**
+	 * The Workspaces whose tree was on screen, most recent first: whose
+	 * pages are in the window is decided from it (`livePages.ts`).
+	 */
+	private shownRecency: readonly string[] = [];
+	/** The Workspace whose tree is on screen now, if any. */
+	private treeOnScreen: ReadonlySet<string> = new Set();
+	/** Every Workspace's tree as the model holds it, last said (`followPages`). */
+	private treeEntries: readonly TreeEntry[] = [];
 	/** The Workspaces whose エディタ is on screen now. */
 	private editorOnScreen: ReadonlySet<string> = new Set();
+	/** The Workspaces whose エディタ has been shown: told when each closes. */
+	private readonly editorEverShown = new Set<string>();
 	/** The Workspaces that have an Editor page now. */
 	private readonly editorLive = new Set<string>();
 	/** The pages being flushed to be discarded (`EditorHost.retire`). */
 	private readonly editorRetiring = new Set<string>();
+	/** The Workspaces whose page host is in the window: each has its port. */
+	private readonly pageHosts = new Set<string>();
 
 	/**
-	 * Make the Editor pages the ones `liveEditorPages` keeps: a page wanted
-	 * is made (again), one no longer wanted is flushed and, once it has sent
-	 * everything, discarded — unless it was wanted again meanwhile.
+	 * Put in the window the pages `livePages.ts` keeps, and take out the
+	 * rest. An Editor page wanted is made (again); one no longer wanted is
+	 * flushed and, once it has sent everything, discarded — unless it was
+	 * wanted again meanwhile — and its Workspace's tree's pages go with it,
+	 * not before (its windows are panes of that tree). A page host is in the
+	 * window while its tree is and places a kind drawn on its port, and
+	 * while an extension's page of it is (`DISCARD_KEEPS`).
 	 */
-	private followEditorPages(): void {
+	private followPages(): void {
 		const shell = shellWindowIfCreated();
 		if (shell === undefined) return;
-		const wanted = this.editorPagesWanted();
+		const live = liveWorkspaces(this.shownRecency, this.treeOnScreen);
+		const wanted = this.editorPagesWanted(live);
 		for (const id of wanted) this.editorLive.add(id);
 		for (const id of this.editorLive) {
 			if (wanted.has(id) || this.editorRetiring.has(id)) continue;
@@ -10197,31 +10331,62 @@ export class AppController {
 			void editors.retire(id).then((flushed) => {
 				this.editorRetiring.delete(id);
 				if (!flushed) return;
-				const still = this.editorPagesWanted();
+				const still = this.editorPagesWanted(
+					liveWorkspaces(this.shownRecency, this.treeOnScreen),
+				);
 				if (still.has(id) || !this.editorLive.has(id)) return;
 				editors.discarding(id);
 				this.editorLive.delete(id);
-				shellWindowIfCreated()?.syncEditorViews([...this.editorLive]);
+				this.followPages();
 			});
 		}
 		shell.syncEditorViews([...this.editorLive]);
+		const inWindow = treesInWindow(live, this.editorLive);
+		shell.syncTrees(
+			this.treeEntries.map((tree) =>
+				inWindow.has(tree.workspaceId)
+					? tree
+					: { ...tree, discarded: true as const },
+			),
+		);
+		// A tree that places a kind drawn on the Workspace's port (an
+		// extension's page, the group chat, a browser tab, an Editor for the
+		// page its status bar may open): that port is the Workspace's region
+		// instance (`shell/pageHost/pageHostBridge.tsx`).
+		const hosts = new Set<string>();
+		for (const tree of this.treeEntries) {
+			const places =
+				tree.layout === undefined
+					? []
+					: leaves(tree.layout).map((place) => place.of);
+			const id = tree.workspaceId;
+			if (
+				(inWindow.has(id) && places.some((of) => ON_THE_PORT.has(of))) ||
+				(this.pageHosts.has(id) && places.some((of) => DISCARD_KEEPS.has(of)))
+			)
+				hosts.add(id);
+		}
+		this.pageHosts.clear();
+		for (const id of hosts) this.pageHosts.add(id);
+		shell.syncPageHosts([...this.pageHosts]);
 	}
 
 	/**
-	 * The Workspaces whose Editor page lives: those `liveEditorPages` keeps,
-	 * and every one the tree waits on about its windows (`EditorHost.asking`).
+	 * The Workspaces whose Editor page is wanted (`editorPagesWanted`): every
+	 * one the tree waits on about its windows (`EditorHost.asking`) among them.
 	 */
-	private editorPagesWanted(): ReadonlySet<string> {
-		const wanted = new Set(
-			liveEditorPages(this.editorRecency, this.editorOnScreen),
-		);
+	private editorPagesWanted(live: ReadonlySet<string>): ReadonlySet<string> {
+		const asking = new Set<string>();
 		for (const id of this.coordinator.model.workspaces.map((one) => one.id))
-			if (this.editors?.asking(id) === true) wanted.add(id);
-		return wanted;
+			if (this.editors?.asking(id) === true) asking.add(id);
+		return editorPagesWanted(
+			live,
+			this.editorLive,
+			this.editorOnScreen,
+			asking,
+		);
 	}
 
-	/** The Workspaces whose page host has been shown: each has its page. */
-	private readonly pageHostShown = new Set<string>();
 	/**
 	 * The Orchestrator row with no Workspace open at its folder: one is
 	 * opened for it, unselected (`openOrchestratorWorkspace`), and the row
@@ -10345,6 +10510,7 @@ export class AppController {
 		// drawn once the pages are closed (`lifecycle.ts`).
 		if (pagesClosed()) return;
 		toDocument(CHANNELS.themeChanged, palette);
+		this.browsers?.themeChanged(palette);
 		for (const listener of this.webListeners)
 			listener(CHANNELS.themeChanged, palette);
 	}
@@ -14468,17 +14634,22 @@ export class AppController {
 	});
 
 	/**
-	 * The Workspaces nothing holds open, closed (`unheldWorkspaces.ts`): one
-	 * DevHub opened only for agents, once they have all gone.
+	 * The Workspaces nothing holds open, closed (`unheldWorkspaces.ts`): no
+	 * agent left in them and not among the person's rows. A done one of the
+	 * orchestrator's is the done sweep's (`autoCloser`), closed its way: one
+	 * closer for each Workspace.
 	 */
 	private readonly unheldCloser = new UnheldCloser({
-		unheld: () =>
-			unheldWorkspaces(this.snapshot()).filter(
+		unheld: () => {
+			const done = new Set(this.doneWorkspaces().map((one) => one.id));
+			return unheldWorkspaces(this.snapshot()).filter(
 				(workspace) =>
+					!done.has(workspace.id) &&
 					this.coordinator.model.workspaces.find(
 						(one) => one.id === workspace.id,
 					)?.close.kind !== "running",
-			),
+			);
+		},
 		close: async (workspace) => {
 			// Its folder stays: nobody asked for a worktree to go.
 			const closed = await this.closeWorkspaceFromCli(workspace.id, {
@@ -14530,8 +14701,24 @@ export class AppController {
 	private async finishTaskWork(
 		agentIds: readonly string[],
 		discard: boolean,
+		keepWorktrees = false,
 	): Promise<readonly string[]> {
 		const { live, worktrees, kept } = this.taskWorktrees(agentIds);
+		// The person's 「タスクを削除」: every agent of it stopped, its
+		// worktrees neither read nor removed (their Workspaces close by
+		// themselves once nothing holds them, the folder kept).
+		if (keepWorktrees) {
+			const steps: string[] = [];
+			for (const { agent } of live) {
+				await stopAsTheRowDoes(this.cliAgent(agent.id), (intent) =>
+					this.dispatchAwaiting(intent),
+				);
+				steps.push(`エージェント ${agent.id} を止めた`);
+			}
+			for (const workspace of worktrees.values())
+				steps.push(`worktree ${workspace.root} は残した`);
+			return steps;
+		}
 		// 1. Nothing is stopped while a worktree holds work, unless it is
 		// discarded: each read from git now (`checkTaskWorktrees`), and the
 		// close removes it by that reading.
@@ -14656,6 +14843,244 @@ export class AppController {
 		return { live, worktrees, kept };
 	}
 
+	/**
+	 * A task's worktrees, as its deletion reads them (`taskDeletion.ts`):
+	 * those its cleanup removes (`taskWorktrees`: managed Workspaces open
+	 * now that are a worktree and hold only its agents), and the folders
+	 * its agents ran in whose Workspace has closed since (a stopped member's,
+	 * closed by the unheld sweep with the folder kept) — each only when the
+	 * folder says itself it is a linked worktree (`readWorktreeFolder`), no
+	 * Workspace is open on it, and no other open task's agent ran there.
+	 * Nothing is read from git here. Folders not removed, with why.
+	 */
+	private async taskDeletionWorktrees(taskId: number): Promise<{
+		readonly task: Task;
+		readonly live: ReturnType<AppController["taskWorktrees"]>["live"];
+		/** Open: removed by the cleanup, with their Workspaces. */
+		readonly open: readonly {
+			readonly root: string;
+			readonly runtime: Runtime;
+		}[];
+		/** Closed: removed here, after the task is dropped. */
+		readonly closed: readonly {
+			readonly root: string;
+			readonly mainWorktree: string;
+			readonly runtime: Runtime;
+			readonly machine: RuntimeId;
+		}[];
+		readonly kept: readonly { readonly root: string; readonly why: string }[];
+	}> {
+		const service = this.requireOrchestrator();
+		const task = service.task(taskId);
+		if (task === undefined || task.done !== undefined)
+			throw new Error(
+				`タスク %${String(taskId)} はありません (もう削除されたか、完了しています)。`,
+			);
+		const { live, worktrees, kept } = this.taskWorktrees(
+			task.agents.map((one) => one.agentId),
+		);
+		const model = this.coordinator.model;
+		const open = [...worktrees.values()].map((workspace) => ({
+			root: workspace.root,
+			runtime: runtimeFor(workspace.location),
+		}));
+		const keptOut = [...kept.values()];
+		const seen = new Set<string>(
+			[
+				...worktrees.values(),
+				...[...kept.keys()].flatMap((id) => {
+					const one = model.workspaces.find((w) => w.id === id);
+					return one === undefined ? [] : [one];
+				}),
+			].map(
+				(workspace) => `${runtimeIdFor(workspace.location)} ${workspace.root}`,
+			),
+		);
+		const others = service
+			.tasks()
+			.filter((one) => one.id !== task.id && one.done === undefined);
+		const closed: {
+			root: string;
+			mainWorktree: string;
+			runtime: Runtime;
+			machine: RuntimeId;
+		}[] = [];
+		for (const agent of task.agents) {
+			const folder = agent.folder;
+			if (folder === undefined) continue;
+			const machine = (agent.machine ?? "local") as RuntimeId;
+			const key = `${machine} ${folder}`;
+			if (seen.has(key)) continue;
+			seen.add(key);
+			if (
+				model.workspaces.some(
+					(workspace) =>
+						workspace.root === folder &&
+						runtimeIdFor(workspace.location) === machine,
+				)
+			) {
+				keptOut.push({ root: folder, why: "ワークスペースが開いている" });
+				continue;
+			}
+			const other = others.find((one) =>
+				one.agents.some(
+					(a) => a.folder === folder && (a.machine ?? "local") === machine,
+				),
+			);
+			if (other !== undefined) {
+				keptOut.push({
+					root: folder,
+					why: `ほかのタスク %${String(other.id)} でも使っている`,
+				});
+				continue;
+			}
+			let runtime: Runtime;
+			try {
+				runtime = runtimeById(machine);
+				if (!(await folderIsDirectory(runtime, folder))) continue;
+				const read = await readWorktreeFolder(runtime, folder);
+				if (read === undefined) {
+					keptOut.push({ root: folder, why: "worktree ではない" });
+					continue;
+				}
+				closed.push({
+					root: folder,
+					mainWorktree: read.mainWorktree,
+					runtime,
+					machine,
+				});
+			} catch (error: unknown) {
+				keptOut.push({
+					root: folder,
+					why: `読めなかった: ${failureText(error)}`,
+				});
+			}
+		}
+		return { task, live, open, closed, kept: keptOut };
+	}
+
+	/**
+	 * The worktrees the board's right-click offers to delete with the task
+	 * (「タスクとワークツリーを削除」 is offered only when there is one):
+	 * their roots, open or closed (`taskDeletionWorktrees`).
+	 */
+	private async taskWorktreeRoots(taskId: number): Promise<readonly string[]> {
+		const { open, closed } = await this.taskDeletionWorktrees(taskId);
+		return [...open, ...closed].map((one) => one.root);
+	}
+
+	/**
+	 * The person's 「タスクを削除」 / 「タスクとワークツリーを削除」
+	 * (docs/orchestrator.md, "Deleting a task"): what goes asked first, in
+	 * words (`deletionConfirm`), each worktree read from git now; work left
+	 * in one to be removed refuses the plain deletion, and only the forced
+	 * choice discards it. Then the task dropped through the orchestrator's
+	 * one cleanup (`deleteTaskByPerson`: its agents stopped, its open
+	 * worktrees removed or kept), then its closed worktrees removed with
+	 * `git worktree remove` (`disposeWorktreeFolder`), each read again first.
+	 * Branches are never deleted. A failure throws, in words, saying what
+	 * was done already.
+	 */
+	private async deleteTaskFromWindow(
+		taskId: number,
+		removeWorktrees: boolean,
+	): Promise<void> {
+		const service = this.requireOrchestrator();
+		const { task, live, open, closed, kept } =
+			await this.taskDeletionWorktrees(taskId);
+		const all = [...open, ...closed];
+		if (removeWorktrees && all.length === 0)
+			throw new Error(
+				`%${String(taskId)}「${task.title}」には削除できるワークツリーがありません。`,
+			);
+		const read = new Map<string, Awaited<ReturnType<typeof readLeftovers>>>();
+		if (removeWorktrees)
+			for (const one of all)
+				read.set(
+					one.root,
+					await readLeftovers(await this.gitCommand(one.runtime), one.root),
+				);
+		const confirm = deletionConfirm({
+			task: { id: task.id, title: task.title },
+			agents: live.map(
+				({ agent }) =>
+					task.agents.find((one) => one.agentId === String(agent.id))?.name ??
+					String(agent.id),
+			),
+			removeWorktrees,
+			worktrees: all.map((one) => {
+				const leftovers = read.get(one.root);
+				return {
+					root: one.root,
+					...(leftovers?.branch === undefined
+						? {}
+						: { branch: leftovers.branch }),
+					changed: leftovers?.changed ?? 0,
+					ahead: leftovers?.ahead ?? 0,
+				};
+			}),
+			kept,
+		});
+		const options: Electron.MessageBoxOptions = {
+			type: "warning",
+			message: confirm.message,
+			detail: confirm.detail,
+			buttons: [...confirm.buttons],
+			defaultId: confirm.cancelId,
+			cancelId: confirm.cancelId,
+			noLink: true,
+		};
+		const shell = shellWindowIfCreated();
+		const answer = await (shell
+			? electron.dialog.showMessageBox(shell.window, options)
+			: electron.dialog.showMessageBox(options));
+		if (answer.response !== confirm.deleteId) return;
+		const steps = [
+			...(await service.deleteTaskByPerson(task.id, {
+				keepWorktrees: !removeWorktrees,
+				discard: confirm.discards,
+			})),
+		];
+		if (removeWorktrees) {
+			const failed: string[] = [];
+			for (const one of closed) {
+				try {
+					// Read again: what was asked about may have moved since.
+					const git = await this.gitCommand(one.runtime);
+					const now = await readLeftovers(git, one.root);
+					if (holdsWork(now) && !confirm.discards)
+						throw new Error(`作業が残っている (${now.lines.join("; ")})`);
+					await disposeWorktreeFolder(
+						git,
+						one.mainWorktree,
+						one.root,
+						now.dirty && confirm.discards,
+					);
+					this.state.removed_worktrees = rememberRemovedWorktree(
+						this.state.removed_worktrees,
+						{
+							machine: one.machine,
+							repository: one.mainWorktree,
+							path: one.root,
+							...(now.branch === undefined ? {} : { branch: now.branch }),
+						},
+					);
+					this.saveStateSaid();
+					steps.push(`worktree ${one.root} を削除した`);
+				} catch (error: unknown) {
+					failed.push(`${one.root}: ${failureText(error)}`);
+				}
+			}
+			if (failed.length > 0)
+				throw new Error(
+					`%${String(task.id)}「${task.title}」は削除しましたが、ワークツリーを削除できませんでした: ${failed.join("; ")}${steps.length === 0 ? "" : ` (済み: ${steps.join("、")})`}`,
+				);
+		}
+		console.log(
+			`[devhub] task %${String(task.id)} deleted by the person: ${steps.join("; ")}`,
+		);
+	}
+
 	/** The managed Workspaces nothing about is open (`laneOf`'s `closed`). */
 	private doneWorkspaces(): readonly DoneWorkspace[] {
 		const board = this.lastBoard;
@@ -14676,6 +15101,7 @@ export class AppController {
 				{
 					id: workspace.id,
 					label: workspace.label,
+					pinned: workspace.pinned === true,
 					personAgents: agents.length - managed.length,
 					managedAgents: managed.length,
 					busy: agents.some(
@@ -15168,6 +15594,7 @@ export class AppController {
 					throw new Error("DevHub は fork を始めませんでした");
 				return forkId;
 			},
+			hold: (forkId) => this.ownSessionsHeld.add(forkId),
 			mark: (forkId) =>
 				this.markOwnSession(forkId, gate ? "gate_checker" : "delivery"),
 			setup: async (forkId) => {
@@ -15494,12 +15921,29 @@ export class AppController {
 			},
 			forks: this.orchestratorForkPorts(),
 			finishTaskWork: (task) =>
-				this.finishTaskWork(task.agentIds, task.discard === true),
+				this.finishTaskWork(
+					task.agentIds,
+					task.discard === true,
+					task.keepWorktrees === true,
+				),
 			readLeftovers: (task) => this.readTaskLeftovers(task.agentIds),
 			// The person's answer to a `browser_handover`: the member's
 			// `browser ask` declined with their words.
 			declineBrowserAsk: (agentId, since, words) =>
 				this.browsers?.declineAsk(agentId, since, words) ?? false,
+			// An orchestrated agent's question tool declined with the
+			// orchestrator's words (statiolake/project-items#373).
+			declineQuestion: async (agentId, request, words) => {
+				const conversation = await this.tellPorts().conversation(agentId);
+				if (conversation === undefined)
+					throw new Error(`${agentId} has no conversation DevHub reads`);
+				const open = conversation.requests().find((one) => one.id === request);
+				const answer =
+					open === undefined ? undefined : declineQuestions(open, words);
+				if (answer === undefined) return false;
+				await conversation.answer(request, answer);
+				return true;
+			},
 			// A member stopped at a usage limit: the orchestrator resumes it
 			// through `max_running`, so its own resume is called off.
 			cancelLimitResume: (agentId) => {
@@ -15695,6 +16139,17 @@ export class AppController {
 			// The master's answer read for a lesson for the leader's memory
 			// (`model/leaderMemory.ts`): the same `quick_text` step.
 			memoryReading: (prompt) => this.quickText(prompt),
+			wordsReading: (prompt) => this.quickText(prompt),
+			// An agent's report checked against the open ones before it is
+			// filed (statiolake/project-items#343): the same `quick_text` step.
+			troubleSame: (prompt) => this.quickText(prompt),
+			// The main leader's last turn, read for words to the master (#183).
+			leaderTurn: async (agentId) => {
+				const conversation = await this.tellPorts().conversation(agentId);
+				return conversation === undefined
+					? undefined
+					: leaderTurnOf(conversation.entries());
+			},
 			changeWorkflowPlacement: (url, project, change) =>
 				this.githubItems.changeWorkflowPlacement(url, project, change),
 			relatedEscalations: async (answer, candidates) => {
@@ -16611,7 +17066,6 @@ export class AppController {
 			const agentId = await ports.createAgent(
 				workspaceId,
 				ORCHESTRATOR_LAUNCH_ID,
-				"gui",
 			);
 			await ports.setAgentMeta(agentId, "role", "orchestrator");
 			// Starting one is asking it to work: off (as at launch) turns on,
@@ -16939,7 +17393,7 @@ export class AppController {
 					const o = orchestrator();
 					const old = o.escalation(id);
 					const markdown =
-						changes.markdown === undefined || old === undefined
+						old === undefined
 							? changes.markdown
 							: this.withEscalationFiles(
 									changes.markdown,
@@ -16951,15 +17405,7 @@ export class AppController {
 					return escalationWire(
 						o.reraiseEscalation(
 							id,
-							{
-								...(markdown === undefined ? {} : { markdown }),
-								...(changes.title === undefined
-									? {}
-									: { title: changes.title }),
-								...(changes.addition === undefined
-									? {}
-									: { addition: changes.addition }),
-							},
+							{ title: changes.title, markdown },
 							raisedBy,
 						),
 					);
@@ -16982,6 +17428,9 @@ export class AppController {
 					escalationWire(orchestrator().editEscalation(id, change, by)),
 				withdraw: (id, note) =>
 					escalationWire(orchestrator().withdraw(id, note)),
+				editMemory: (text, digest, by) => {
+					orchestrator().editMemory(text, digest, by);
+				},
 				forwardQuestion: (agentId, request, note) =>
 					orchestrator().forwardQuestion(agentId, request, note),
 				planReview: () => ({
@@ -17328,7 +17777,7 @@ export class AppController {
 			},
 			secrets: this.secrets,
 			extensions: {
-				status: (refresh) => this.extensionService().status(refresh),
+				status: (updates) => this.extensionService().status(updates),
 				forget: (repository) => {
 					const forgotten = this.extensionService().forget(repository);
 					if (forgotten) this.extensionsChanged();
@@ -18670,7 +19119,7 @@ export class AppController {
 		});
 		const handle = ipc.handle;
 		const receive = ipc.on;
-		this.browsers?.install(handle as never);
+		this.browsers?.install(handle as never, receive as never);
 		this.editors?.install(handle as never, receive as never);
 		if (this.extensionHosts !== undefined) {
 			installExtensionHostIpc(
@@ -18729,11 +19178,18 @@ export class AppController {
 		handle(
 			CHANNELS.paneShown,
 			async (_event, workspaceId: unknown, area: unknown) => {
-				const { cols, rows, least } = (area ?? {}) as Record<string, unknown>;
+				const { cols, rows, least, cell } = (area ?? {}) as Record<
+					string,
+					unknown
+				>;
 				const small = (least ?? {}) as Record<string, unknown>;
+				const font = (cell ?? {}) as Record<string, unknown>;
 				if (
 					![cols, rows, small.cols].every(
 						(one) => typeof one === "number" && Number.isInteger(one),
+					) ||
+					![font.width, font.height].every(
+						(one) => typeof one === "number" && Number.isFinite(one) && one > 0,
 					)
 				)
 					throw new Error("the terminal page's area is malformed");
@@ -18741,6 +19197,7 @@ export class AppController {
 					cols: cols as number,
 					rows: rows as number,
 					least: { cols: small.cols as number },
+					cell: { width: font.width as number, height: font.height as number },
 				});
 			},
 		);
@@ -18771,17 +19228,17 @@ export class AppController {
 				workspaceId: unknown,
 				tab: unknown,
 				path: unknown,
-				weights: unknown,
+				sizes: unknown,
 			) => {
 				const numbers = (value: unknown): value is number[] =>
 					Array.isArray(value) && value.every((one) => typeof one === "number");
-				if (typeof tab !== "number" || !numbers(path) || !numbers(weights))
+				if (typeof tab !== "number" || !numbers(path) || !numbers(sizes))
 					throw new Error("the terminal page's border is malformed");
 				await this.terminalLayout().divide(
 					paneWorkspace(workspaceId),
 					tab,
 					path,
-					weights,
+					sizes,
 				);
 			},
 		);
@@ -19448,6 +19905,34 @@ export class AppController {
 					);
 				try {
 					this.requireOrchestrator().moveTaskFromGraph(task, anchor, before);
+				} catch (error: unknown) {
+					throw namedFailure(error);
+				}
+			},
+		);
+		handle(
+			CHANNELS.orchestratorTaskWorktrees,
+			async (_event, task: unknown) => {
+				if (!Number.isSafeInteger(task))
+					throw namedFailure(new Error("a task is named by its number"));
+				try {
+					return await this.taskWorktreeRoots(task as number);
+				} catch (error: unknown) {
+					throw namedFailure(error);
+				}
+			},
+		);
+		handle(
+			CHANNELS.deleteOrchestratorTask,
+			async (_event, task: unknown, worktree: unknown) => {
+				if (!Number.isSafeInteger(task) || typeof worktree !== "boolean")
+					throw namedFailure(
+						new Error(
+							"a deletion names a task by its number, and whether its worktrees go",
+						),
+					);
+				try {
+					await this.deleteTaskFromWindow(task as number, worktree);
 				} catch (error: unknown) {
 					throw namedFailure(error);
 				}

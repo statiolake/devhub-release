@@ -23,13 +23,20 @@ const read = (relative: string): string =>
 	readFileSync(fileURLToPath(new URL(relative, import.meta.url)), "utf8");
 
 /** Every DevHub page, by the name its preload and bridge share. */
-const PAGES = ["shell", "settings", "taskManager", "tokenManager"] as const;
+const PAGES = [
+	"shell",
+	"settings",
+	"taskManager",
+	"tokenManager",
+	"pageOverlay",
+] as const;
 
 /** Which HTML entry each page is served from, where it is not its own name. */
 const ENTRY: Partial<Record<(typeof PAGES)[number], string>> = {
 	shell: "index",
 	taskManager: "task-manager",
 	tokenManager: "token-manager",
+	pageOverlay: "page-overlay",
 };
 
 const entryOf = (page: string) => ENTRY[page as (typeof PAGES)[number]] ?? page;
@@ -40,6 +47,7 @@ const ENTRIES = {
 	settings: "settings/main.tsx",
 	taskManager: "taskManager/main.tsx",
 	tokenManager: "tokenManager/main.tsx",
+	pageOverlay: "pageOverlay/main.tsx",
 } as const;
 
 /** Where each page names its own bridge, under `src/`. */
@@ -48,6 +56,7 @@ const BRIDGES = {
 	settings: "settings/client.ts",
 	taskManager: "taskManager/client.ts",
 	tokenManager: "tokenManager/client.ts",
+	pageOverlay: "pageOverlay/client.ts",
 } as const;
 
 describe("the pages, and what each of them may say", () => {

@@ -23,11 +23,18 @@ import type { ResumeObstacle } from "../model/resumeObstacle.js";
 import type { IssueContext } from "../model/issueReferences.js";
 import type { IssueReference } from "../model/github.js";
 import type { BrowserOpener } from "../model/fileOpeners.js";
+import type { LessonFailure } from "../model/leaderMemory.js";
 import type { GroupEntry } from "../model/group.js";
-import type { TaskState, TaskStateKind } from "../model/taskState.js";
+import type {
+	CardsUnread,
+	TaskState,
+	TaskStateKind,
+} from "../model/taskState.js";
 import type { EscalationKind } from "../model/escalations.js";
 import type { EditorTheme } from "../model/themes/monacoTheme.js";
 import type { EditorMode } from "../model/keybindings.js";
+import type { TransferWay } from "../model/fileTreeCommands.js";
+import type { FileTreeCommandsWire } from "./extensionManifest.js";
 import type { LineAnswer } from "../model/commandLine.js";
 import type { FileValues, SettingDeclaration } from "../model/settingLayers.js";
 import type { ExtensionHostStateWire } from "./extensionHost.js";
@@ -995,6 +1002,12 @@ export interface TaskWire {
 		 */
 		readonly done?: "confirm" | "self" | "auto";
 		readonly candidates?: readonly string[];
+		/**
+		 * `unread` only: why — a fact it needs is being read from GitHub, the
+		 * read failed (GitHub's words), or the rate limit holds it; as the
+		 * task's state says it (`CardsUnread`).
+		 */
+		readonly unread?: CardsUnread;
 	};
 	readonly id: number;
 	readonly title: string;
@@ -1269,9 +1282,15 @@ export interface OrchestratorBoardWire {
 	readonly paused: boolean;
 	/**
 	 * The leader's memory (`model/leaderMemory.ts`), as the person reads and
-	 * edits it: one lesson a line, and the list's digest an edit is made on.
+	 * edits it: one lesson a line, the list's digest an edit is made on, and
+	 * the last lesson reading that failed (`TasksFile.lessonFailure`;
+	 * absent: none since the last that read).
 	 */
-	readonly memory: { readonly text: string; readonly digest: string };
+	readonly memory: {
+		readonly text: string;
+		readonly digest: string;
+		readonly failure?: LessonFailure;
+	};
 	/**
 	 * Full, saving or off (`main/orchestrator/mode.ts`). Off at every
 	 * launch; absent reads as off.
@@ -1586,6 +1605,19 @@ export interface OrchestratorActionsBridge {
 	 */
 	setOrchestratorTaskPinned(task: number, pinned: boolean): Promise<void>;
 	/**
+	 * The worktrees 「タスクとワークツリーを削除」 would remove with the task
+	 * (`main/shell/taskDeletion.ts`): offered on its right-click only when
+	 * there is one.
+	 */
+	orchestratorTaskWorktrees(task: number): Promise<readonly string[]>;
+	/**
+	 * 「タスクを削除」 / 「タスクとワークツリーを削除」 (`delete_task`,
+	 * `delete_task_and_worktree`): main asks first, on the desktop, then
+	 * stops its agents, drops the task and removes its worktrees when
+	 * `worktree`. Settles when done or cancelled; a failure rejects, in words.
+	 */
+	deleteOrchestratorTask(task: number, worktree: boolean): Promise<void>;
+	/**
 	 * An extension's task entry (`command.task`) on a task, from its action
 	 * area: main builds the task's context and runs the entry's subcommand
 	 * (`model/taskCommands.ts`); one not offered on it is refused.
@@ -1681,8 +1713,9 @@ export interface WindowArrangementWire {
 	readonly revision: number;
 	readonly state: LayoutState;
 	/**
-	 * Every Workspace's layout tree, by its editor key: each is in the
-	 * window, the one on screen shown and every other kept, hidden.
+	 * Every Workspace's layout tree, by its editor key: the one on screen
+	 * shown, every other kept, hidden, but those whose pages are discarded
+	 * (`TreeEntry.discarded`, `main/shell/livePages.ts`).
 	 */
 	readonly trees: readonly TreeEntry[];
 	readonly sides: readonly RegionInstanceWire[];
@@ -1744,15 +1777,14 @@ export interface ContentFocusWire {
  * How a landed placement held, checked once the focus has settled
  * (`keyboardChecked`, `shell/window/keyboard.ts`). `missed`: the document
  * said it landed, yet the focus is not in the placed region's input (#288:
- * the pane looks placed, its cursor hollow, the keys go elsewhere). The
- * first miss is placed again (`retried` false); one that misses again is
- * the person's to know (`retried` true). `held`: a check held after a miss.
+ * the pane looks placed, its cursor hollow, the keys go elsewhere): the
+ * person's to know, never placed again behind their back. `held`: a check
+ * held after a miss.
  */
 export type KeyboardCheckWire =
 	| { readonly kind: "held" }
 	| {
 			readonly kind: "missed";
-			readonly retried: boolean;
 			/** The placement's region (`regionKey`) and sequence. */
 			readonly region: string;
 			readonly sequence: number;
@@ -1773,26 +1805,48 @@ export interface BrowserTabRef {
 }
 
 /**
- * A `<webview>` the document made for a browser tab has its guest
- * (`browserGuestAttached`): main takes the guest as the tab's page.
+ * Where the document lays each browser page it shows (`browserPlaces`): one
+ * message for every page on screen, said again whenever any of it moved
+ * (`shell/pageHost/browserPlaces.ts`). A page not in it is not on screen.
+ * A page's view is a native view of main's (`main/browser/tabViews.ts`),
+ * over everything the document draws; so while something of the
+ * document's floats (a picker, a popover, a menu, a site's question: its
+ * float layer shows anything, `shell/window/floats.ts`), every page is
+ * shown as a still of itself in the document instead (`show`).
  */
-export interface BrowserGuestWire {
-	readonly workspaceId: string;
-	readonly tab: number;
-	readonly webContentsId: number;
+export interface BrowserPlacesWire {
+	readonly pages: readonly BrowserPlaceWire[];
 }
 
-/**
- * A browser tab's page closed itself (`window.close()`, its `<webview>`'s
- * `close`): main closes the tab (`browserPageClosed`). Keyed by the
- * Workspace, as the webview is: the page host need not be on screen.
- */
-export interface BrowserPageClosedWire {
+export interface BrowserPlaceWire {
 	readonly workspaceId: string;
 	readonly tab: number;
+	/** Its slot, in the document's CSS pixels, whole. */
+	readonly rect: PaneRect;
+	/**
+	 * `live`: nothing of the document's is over it, and its view is there.
+	 * `still`: something is; its view stays until its still is drawn.
+	 * `picture`: its still is drawn in its place, and its view is not.
+	 */
+	readonly show: "live" | "still" | "picture";
 }
 
-/** A box over a browser tab's page, in CSS pixels from its webview's corner. */
+/** A browser page's still, taken for its place (`BrowserPlaceWire.show`). */
+export interface BrowserStillWire {
+	readonly workspaceId: string;
+	readonly tab: number;
+	/** The picture, as a `data:` URL, at the device's pixels. */
+	readonly url: string;
+}
+
+/** The link under the pointer in a browser page: where it leads, `""` when none. */
+export interface BrowserTargetUrlWire {
+	readonly workspaceId: string;
+	readonly tab: number;
+	readonly url: string;
+}
+
+/** A box over a browser tab's page, in CSS pixels from its corner. */
 export interface PaneRect {
 	readonly x: number;
 	readonly y: number;
@@ -1819,60 +1873,59 @@ export interface DrawnPin {
 }
 
 /**
- * What the document draws over a Workspace's browser page in front, from
- * main (`browserOverlay`): the Agent's cursor, gliding to where it is for
- * `glideMs`, or the person's comment pins (`main/browser/agentCursor.ts`,
- * `commentPins.ts`). Plain DOM over the page, taking no input.
+ * What one box of a browser page's overlay draws (`pageOverlay/`, laid by
+ * `main/browser/tabViews.ts`, rule e). Over a page an Agent operates the
+ * overlay is one box, the page's whole place (`over.kind` "guard"): the
+ * guard, which takes the person's pointer and names who operates the page,
+ * and, on the tab in front of its browser, the Agent's cursor gliding to
+ * where it is for `glideMs`, and the person's comment pins
+ * (`main/browser/agentCursor.ts`, `commentPins.ts`). Over a page no Agent
+ * operates it is one box per pin's mark (`over.kind` "mark", at `at` in
+ * the page's place, `model/pinMark.ts`): that mark, and nothing that takes
+ * a press beside it.
  *
  * `glide` numbers the glide under way (0: none). The Agent's act there
- * waits for the document to say the cursor is drawn where it went
- * (`browserCursorArrived`), not for a clock of main's own.
+ * waits for the overlay to say the cursor is drawn where it went
+ * (`PageOverlayAct` "arrived"), not for a clock of main's own.
  */
-export type BrowserOverlayWire =
-	| {
-			readonly workspaceId: string;
-			readonly cursor: CursorState;
-			readonly glideMs: number;
-			readonly glide: number;
-	  }
-	| { readonly workspaceId: string; readonly pins: readonly DrawnPin[] };
-
-/** The document drew the Agent's cursor at the end of glide `glide`. */
-export interface BrowserCursorArrivedWire {
-	readonly workspaceId: string;
-	readonly glide: number;
+export interface PageOverlayWire {
+	readonly over:
+		| {
+				readonly kind: "guard";
+				/** The Agent operating the page, by name. */
+				readonly actor: string;
+		  }
+		| {
+				readonly kind: "mark";
+				/** Where the box is in the page's place, in the overlay's pixels. */
+				readonly at: { readonly x: number; readonly y: number };
+		  };
+	readonly cursor?: {
+		readonly state: CursorState;
+		readonly glideMs: number;
+		readonly glide: number;
+	};
+	readonly pins: readonly DrawnPin[];
 }
 
 /**
- * The `<webview>`s the document is to hold for one Workspace's browser
- * (`browserGuests`): one per tab, made or still to be made, in the
- * partition main decided (`main/browser/webviews.ts`), and the tab whose
- * page is shown in the page host's place, if any.
+ * What a page's overlay says to main. Which page it is over is main's to
+ * know (the overlay that sent it), never the overlay's to say.
  */
-export interface BrowserGuestsWire {
-	readonly workspaceId: string;
-	readonly guests: readonly {
-		readonly tab: number;
-		readonly partition: string;
-		/**
-		 * The page's zoom (`main/browser/zoom.ts`): the CSS `zoom` of its
-		 * `<webview>`, which Chromium passes to the guest as its device
-		 * scale, so the page is laid out and drawn at it.
-		 */
-		readonly zoom: number;
-		/**
-		 * Its page shows nothing (`BrowserPageProblemWire`): its pane says
-		 * why in its place, and the webview is not seen.
-		 */
-		readonly problem?: true;
-		/**
-		 * An Agent operates it (`main/browser/agentHold.ts`): kept off
-		 * screen, it is still drawn, at its rate, so its frames, timers and
-		 * screenshots go on (a kept page no Agent operates is not drawn); on
-		 * screen, it takes none of the person's pointer.
-		 */
-		readonly operated?: true;
-	}[];
+export type PageOverlayAct =
+	/** It is drawn and hears what to draw: main says it now. */
+	| { readonly kind: "listening" }
+	/** The Agent's cursor is drawn at the end of glide `glide`. */
+	| { readonly kind: "arrived"; readonly glide: number }
+	/** The person moved the pointer over the page. */
+	| { readonly kind: "person-moved" }
+	/** The person pressed 引き継ぐ. */
+	| { readonly kind: "take-over" };
+
+/** A page overlay's bridge (`preload/pageOverlay.ts`): what it is for, no more. */
+export interface PageOverlayApi {
+	onOverlay(listener: (overlay: PageOverlayWire) => void): () => void;
+	act(act: PageOverlayAct): Promise<void>;
 }
 
 /**
@@ -2863,13 +2916,14 @@ export interface PaneBridge
 	onLockRefused(listener: () => void): () => void;
 	/**
 	 * A border dragged: the split at `path` of tab `tab` (0-based) shared out
-	 * as `weights` (`model/layoutTree.ts`, `divide`). A failure rejects.
+	 * as `sizes`, each child's pixels (`model/layoutTree.ts`, `divide`). A
+	 * failure rejects.
 	 */
 	paneDivide(
 		workspaceId: string,
 		tab: number,
 		path: readonly number[],
-		weights: readonly number[],
+		sizes: readonly number[],
 	): Promise<void>;
 }
 
@@ -2879,6 +2933,8 @@ export interface PaneAreaWire {
 	readonly rows: number;
 	/** The narrowest pane a split may leave, in the same cells (`LayoutArea.least`). */
 	readonly least: { readonly cols: number };
+	/** A cell's size in CSS pixels (`LayoutArea.cell`). */
+	readonly cell: { readonly width: number; readonly height: number };
 }
 
 /** `general.notice_seconds`: how long a toast stays up; `0` is for ever. */
@@ -3152,16 +3208,25 @@ export interface ShellBridge
 	 * One way.
 	 */
 	linkRested(url: string, inTab?: BrowserTabRef): void;
-	/** A browser tab's `<webview>` has its guest (`BrowserGuestWire`). */
-	browserGuestAttached(guest: BrowserGuestWire): Promise<void>;
-	/** A browser tab's page closed itself (`BrowserPageClosedWire`). */
-	browserPageClosed(page: BrowserPageClosedWire): Promise<void>;
-	/** What to draw over a browser's page in front (`BrowserOverlayWire`). */
-	onBrowserOverlay(listener: (overlay: BrowserOverlayWire) => void): () => void;
-	/** The Agent's cursor is drawn at the end of its glide (`BrowserCursorArrivedWire`). */
-	browserCursorArrived(arrived: BrowserCursorArrivedWire): Promise<void>;
-	/** Every Workspace's browser's webviews, as they are now, then as they change. */
-	onBrowserGuests(listener: (guests: BrowserGuestsWire) => void): () => void;
+	/** Where every browser page on screen is laid (`BrowserPlacesWire`). One way. */
+	browserPlaces(places: BrowserPlacesWire): void;
+	/** A page's still, for its place while something is drawn over it. */
+	onBrowserStill(listener: (still: BrowserStillWire) => void): () => void;
+	/** Put the keys in a browser page (a placement on its pane). One way. */
+	focusBrowserPage(page: BrowserTabRef): void;
+	/**
+	 * The document put its focus on one of its own elements while a browser
+	 * page held the keys: main gives the document the keys back. One way.
+	 */
+	documentTookKeys(): void;
+	/** The browser page that holds the keys now, or none. */
+	onBrowserPageFocus(
+		listener: (page: BrowserTabRef | undefined) => void,
+	): () => void;
+	/** The link under the pointer in a browser page (`BrowserTargetUrlWire`). */
+	onBrowserTargetUrl(
+		listener: (target: BrowserTargetUrlWire) => void,
+	): () => void;
 }
 
 /** An earlier session to go on with in the worktree it ran in. */
@@ -3627,9 +3692,28 @@ export interface EditorStartWire {
 	readonly hotExit?: readonly EditorHotExitBufferWire[];
 	/**
 	 * Where each window was scrolled when this Workspace's page was last
-	 * discarded (`main/shell/editorPages.ts`): kept in memory for this run.
+	 * discarded (`main/shell/livePages.ts`): kept in memory for this run.
 	 */
 	readonly views?: readonly EditorViewWire[];
+	/**
+	 * The file tree as this Workspace's page was last discarded
+	 * (`FileTree.kept`): its folders open, its cursor and its scroll.
+	 */
+	readonly fileTree?: EditorFileTreeViewWire;
+}
+
+/**
+ * The file tree as its page went (`FileTree.kept`): what the page made
+ * again shows it from, the folders listed again.
+ */
+export interface EditorFileTreeViewWire {
+	readonly root: string;
+	/** The folders open, each an absolute path under `root`. */
+	readonly expanded: readonly string[];
+	/** The cursor's row's path. */
+	readonly cursor?: string;
+	/** How far its rows were scrolled, in pixels. */
+	readonly scrollTop: number;
 }
 
 /** A window's view (Monaco's `ICodeEditorViewState`) as its page went, with the buffer it showed. */
@@ -3659,10 +3743,63 @@ export interface EditorDirectoryChangeWire {
 	readonly listing: EditorListingWire;
 }
 
-/** A create, rename or delete of the file tree's: done, or why not. */
+/** A create, rename or delete (a workspace edit's, `workspaceEdit.ts`): done, or why not. */
 export type EditorPathDoneWire =
 	| { readonly kind: "done" }
 	| { readonly kind: "failed"; readonly reason: string };
+
+/**
+ * One file operation of the file tree's (`main/editorHost/files.ts`
+ * `treeOp`), confined to `root`, the tree's root: every path it touches
+ * resolves (symbolic links followed) under it, and the root itself is never
+ * renamed, moved or trashed.
+ *
+ * - `create`: a directory or an empty file, and the directories on the way;
+ * - `rename`: refused when `to` is taken;
+ * - `transfer`: `paths` moved or copied into `folder`, each under a free
+ *   name (`freeName`: `a copy.txt`), never overwriting; `outside`: files
+ *   from the OS (a drop), copied in from outside the root;
+ * - `trash`: to the Trash (`shell.trashItem`), never deleted for good: on
+ *   another machine, refused.
+ */
+export type EditorTreeOpWire =
+	| {
+			readonly kind: "create";
+			readonly root: string;
+			readonly path: string;
+			readonly directory: boolean;
+	  }
+	| {
+			readonly kind: "rename";
+			readonly root: string;
+			readonly from: string;
+			readonly to: string;
+	  }
+	| {
+			readonly kind: "transfer";
+			readonly root: string;
+			readonly way: TransferWay;
+			readonly paths: readonly string[];
+			readonly folder: string;
+			readonly outside?: true;
+	  }
+	| {
+			readonly kind: "trash";
+			readonly root: string;
+			readonly paths: readonly string[];
+	  };
+
+/** What a tree operation did: each path it made (`from` where it came from), and each it could not, with why. */
+export interface EditorTreeDoneWire {
+	readonly done: readonly {
+		readonly from?: string;
+		readonly path: string;
+	}[];
+	readonly failed: readonly {
+		readonly path: string;
+		readonly reason: string;
+	}[];
+}
 
 /**
  * A modified buffer as hot exit keeps it (`docs/editor.md` "Hot exit"):
@@ -3746,6 +3883,12 @@ export interface EditorKeybindingsWire {
 	}[];
 	/** Each `global` binding: its keys (Vim notation) and what it runs. */
 	readonly taken: readonly {
+		readonly keys: string;
+		readonly command: string;
+		readonly source: string;
+	}[];
+	/** The file tree's table (`files`): DevHub's defaults after the person's word. */
+	readonly files: readonly {
 		readonly keys: string;
 		readonly command: string;
 		readonly source: string;
@@ -4240,10 +4383,14 @@ export interface EditorBridge {
 	readEditorEmbed(path: string): Promise<EmbedFileWire | null>;
 	/** What changes when that file does, or `null` when it is gone. */
 	editorEmbedSignature(path: string): Promise<string | null>;
-	/** Everything is sent: with each window's view and the buffers' and windows' settings, for the page made again. */
+	/**
+	 * Everything is sent: with each window's view, the buffers' and windows'
+	 * settings and the file tree as it is, for the page made again.
+	 */
 	editorFlushed(
 		views: readonly EditorViewWire[],
 		settings: EditorLocalSettingsWire,
+		fileTree: EditorFileTreeViewWire,
 	): void;
 	/** The file tree: a directory's entries, on the Workspace's machine. */
 	listEditorDirectory(path: string): Promise<EditorListingWire>;
@@ -4253,10 +4400,24 @@ export interface EditorBridge {
 		directory: boolean,
 	): Promise<EditorPathDoneWire>;
 	renameEditorPath(from: string, to: string): Promise<EditorPathDoneWire>;
-	/** Copy a file or a directory and everything in it; refused when the target is taken. */
-	copyEditorPath(from: string, to: string): Promise<EditorPathDoneWire>;
-	/** Delete a file or a directory and everything in it. */
+	/** Delete a file or a directory and everything in it (a workspace edit's: the tree trashes). */
 	deleteEditorPath(path: string): Promise<EditorPathDoneWire>;
+	/** One of the file tree's file operations, confined to its root (`EditorTreeOpWire`). */
+	editorTreeOp(op: EditorTreeOpWire): Promise<EditorTreeDoneWire>;
+	/** Show `path` in Finder (this Mac's Workspace only; elsewhere refused). */
+	revealEditorPath(path: string): Promise<EditorPathDoneWire>;
+	/** The enabled extensions' file tree entries (`command.fileTree`), in the configuration's order. */
+	editorFileTreeEntries(): Promise<readonly FileTreeCommandsWire[]>;
+	/**
+	 * A file tree entry of `repository` chosen on `paths` (under `root`, the
+	 * tree's): its subcommand run with them (`FileTreeCommandContextWire`).
+	 */
+	runEditorFileTreeEntry(
+		repository: string,
+		id: string,
+		root: string,
+		paths: readonly string[],
+	): Promise<void>;
 	/** Follow exactly these directories' entries (the tree's open ones). */
 	watchEditorDirectories(paths: readonly string[]): void;
 	onEditorDirectoryChanged(
@@ -4328,6 +4489,8 @@ export const CHANNELS = {
 	dropOrchestratorFork: "devhub:drop-orchestrator-fork",
 	moveOrchestratorTask: "devhub:move-orchestrator-task",
 	setOrchestratorTaskPinned: "devhub:set-orchestrator-task-pinned",
+	orchestratorTaskWorktrees: "devhub:orchestrator-task-worktrees",
+	deleteOrchestratorTask: "devhub:delete-orchestrator-task",
 	runTaskCommand: "devhub:run-task-command",
 	sendOrchestratorRequest: "devhub:send-orchestrator-request",
 	sendOrchestratorInstruction: "devhub:send-orchestrator-instruction",
@@ -4394,17 +4557,22 @@ export const CHANNELS = {
 	keyboardChecked: "devhub:keyboard-checked",
 	/** The pointer rests on a link to the web (`linkRested`). */
 	linkRested: "devhub:link-rested",
-	/** A browser tab's `<webview>` has its guest (`BrowserGuestWire`). */
-	browserGuestAttached: "devhub:browser-guest-attached",
-	/** A browser tab's page closed itself (`BrowserPageClosedWire`). */
-	browserPageClosed: "devhub:browser-page-closed",
-	/** What to draw over a browser's page in front (`BrowserOverlayWire`). */
-	browserOverlay: "devhub:browser-overlay",
-	/** The Agent's cursor is drawn where it glided (`BrowserCursorArrivedWire`). */
-	browserCursorArrived: "devhub:browser-cursor-arrived",
-	/** The webviews of the browsers (`BrowserGuestsWire`): asked, then pushed per Workspace. */
-	getBrowserGuests: "devhub:get-browser-guests",
-	browserGuestsChanged: "devhub:browser-guests-changed",
+	/** Where the browser pages on screen are laid (`BrowserPlacesWire`). */
+	browserPlaces: "devhub:browser-places",
+	/** A browser page's still (`BrowserStillWire`). */
+	browserStill: "devhub:browser-still",
+	/** Put the keys in a browser page (`BrowserTabRef`). */
+	focusBrowserPage: "devhub:focus-browser-page",
+	/** The browser page that holds the keys (`BrowserTabRef`, or none). */
+	browserPageFocus: "devhub:browser-page-focus",
+	/** The document took the keys back from a browser page. */
+	documentTookKeys: "devhub:document-took-keys",
+	/** The link under the pointer in a browser page (`BrowserTargetUrlWire`). */
+	browserTargetUrl: "devhub:browser-target-url",
+	/** What a page's overlay draws (`PageOverlayWire`), to that overlay. */
+	pageOverlay: "devhub:page-overlay",
+	/** What a page's overlay says (`PageOverlayAct`). */
+	pageOverlayAct: "devhub:page-overlay-act",
 
 	snapshotChanged: "devhub:snapshot-changed",
 	appearanceChanged: "devhub:appearance-changed",
@@ -4513,7 +4681,10 @@ export const CHANNELS = {
 	listEditorDirectory: "devhub:editor:list-directory",
 	createEditorPath: "devhub:editor:create-path",
 	renameEditorPath: "devhub:editor:rename-path",
-	copyEditorPath: "devhub:editor:copy-path",
+	editorTreeOp: "devhub:editor:tree-op",
+	revealEditorPath: "devhub:editor:reveal-path",
+	editorFileTreeEntries: "devhub:editor:file-tree-entries",
+	runEditorFileTreeEntry: "devhub:editor:run-file-tree-entry",
 	deleteEditorPath: "devhub:editor:delete-path",
 	watchEditorDirectories: "devhub:editor:watch-directories",
 	editorDirectoryChanged: "devhub:editor:directory-changed",
@@ -4649,7 +4820,8 @@ export interface QuickPickRowWire {
 	/**
 	 * The row is an earlier session of an Agent's CLI: its last exchanges
 	 * are previewed beside the list while the person is on it
-	 * (`previewAgentSession`).
+	 * (`previewAgentSession`), in a question that declares
+	 * `sessionPreview`.
 	 */
 	readonly session?: SessionRowWire;
 }
@@ -4679,6 +4851,14 @@ export interface QuickPickRequestWire {
 	/** The asker's prompt, as the question under the title. */
 	readonly question: string;
 	readonly rows: readonly QuickPickRowWire[];
+	/**
+	 * The question previews its rows' earlier sessions beside the list
+	 * (`QuickPickRowWire.session`): declared by the asker when it puts the
+	 * question up, so the column is there from the first frame, before the
+	 * rows that carry a session have arrived (statiolake/project-items#320).
+	 * Absent, the list is alone, and a row's `session` is not previewed.
+	 */
+	readonly sessionPreview?: boolean;
 	/**
 	 * A line to type, starting with `default`. `problem`: what was wrong with
 	 * what was typed the last time it was asked, said on the field.

@@ -52,6 +52,10 @@ import "monaco-editor/features/semanticTokens/register.js";
 import { computeRanges } from "monaco-editor/editor/contrib/folding/browser/indentRangeProvider.js";
 import { isCancellationError } from "monaco-editor/base/common/errors.js";
 import { StandaloneServices } from "monaco-editor/editor/standalone/browser/standaloneServices.js";
+import { ILayoutService } from "monaco-editor/platform/layout/browser/layoutService.js";
+import { IContextViewService } from "monaco-editor/platform/contextview/browser/contextView.js";
+import { ContextViewService } from "monaco-editor/platform/contextview/browser/contextViewService.js";
+import { SyncDescriptor } from "monaco-editor/platform/instantiation/common/descriptors.js";
 import { ILanguageConfigurationService } from "monaco-editor/editor/common/languages/languageConfigurationRegistry.js";
 // Every Monarch grammar Monaco ships (`languages/definitions/*`), each
 // registering its id, file extensions and names; all but `hcl`, registered
@@ -141,6 +145,83 @@ import * as nimGrammar from "./grammars/nim";
 import * as jsonGrammar from "./grammars/json";
 import * as tomlGrammar from "./grammars/toml";
 import * as gitcommitGrammar from "./grammars/gitcommit";
+import { floatLayer } from "../../shell/window/floats";
+
+/** The class of the box in the float layer that Monaco's own floats are drawn in (`monacoFloats`). */
+const MONACO_FLOATS = "devhub-monaco-floats";
+
+/**
+ * Where Monaco draws what floats out of an editor — its context views: a
+ * menu (a diff's revert), a hover of its own — in the window's float layer
+ * (`shell/window/floats.ts`), like every float of DevHub's: one box of no
+ * size there, made when first asked for, that holds Monaco's own tiers
+ * under the layer's (`editor.css`). Never in an editor's frame (Monaco's
+ * default: the focused editor's box, or the first one's, or the body),
+ * where it is clipped to that frame, or lies, unseen, under a browser page
+ * beside it.
+ */
+function monacoFloats(): HTMLElement {
+  const layer = floatLayer(document);
+  const there = layer.querySelector<HTMLElement>(`:scope > .${MONACO_FLOATS}`);
+  if (there !== null) return there;
+  const box = document.createElement("div");
+  // `.devhub-editor-page`: drawn by the Editor's rules, as its windows are.
+  box.className = `devhub-editor-page ${MONACO_FLOATS}`;
+  layer.append(box);
+  return box;
+}
+
+/** No event: the box is the window's, and never laid out or changed. */
+const never = () => ({ dispose: () => undefined });
+
+/**
+ * Monaco's layout service, which says where the window's floats go: every
+ * container it asks for is `monacoFloats`. The context view service (one
+ * of Monaco's, given this service) shows each there whatever editor it
+ * is of, so the one place DevHub configures Monaco puts them in the
+ * layer; the rest of Monaco reads only the window's size from it.
+ */
+const floatsLayout = {
+  get mainContainer() {
+    return monacoFloats();
+  },
+  get activeContainer() {
+    return monacoFloats();
+  },
+  get containers() {
+    return [monacoFloats()];
+  },
+  getContainer: () => monacoFloats(),
+  get mainContainerDimension() {
+    return { width: window.innerWidth, height: window.innerHeight };
+  },
+  get activeContainerDimension() {
+    return { width: window.innerWidth, height: window.innerHeight };
+  },
+  mainContainerOffset: { top: 0, quickPickTop: 0 },
+  activeContainerOffset: { top: 0, quickPickTop: 0 },
+  onDidLayoutMainContainer: never,
+  onDidLayoutActiveContainer: never,
+  onDidLayoutContainer: never,
+  onDidChangeActiveContainer: never,
+  onDidAddContainer: never,
+  whenContainerStylesLoaded: () => undefined,
+  // Nothing of Monaco's own is focused through it: the Editor focuses its
+  // windows itself.
+  focus: () => undefined,
+};
+
+// Monaco's services are made once, by the first call that needs one, with
+// what that call overrides; so DevHub's go in before any is made, here,
+// and a service made first is said, never left to draw elsewhere.
+StandaloneServices.initialize({
+  [String(ILayoutService)]: floatsLayout,
+  [String(IContextViewService)]: new SyncDescriptor(ContextViewService),
+});
+if (StandaloneServices.get(ILayoutService) !== floatsLayout)
+  throw new Error(
+    "Monaco's services were made before monaco/load.ts set DevHub's layout service: its menus and hovers would not be drawn in the float layer.",
+  );
 
 /** A grammar module's two exports, as Monaco's `languages/definitions/*` have them. */
 interface Grammar {

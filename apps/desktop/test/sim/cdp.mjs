@@ -7,7 +7,7 @@
 // The step default-exports `async ({ page, pageOf, ctx, shot, tell, cli,
 // sleep, state, root }) => {}`. `page` is the window's one document
 // (`index.html`), which draws everything in the window; each browser tab's
-// page is a page of its own (a `<webview>` guest, found by its URL in
+// page is a page of its own (a view main lays over the window, found by its URL in
 // `ctx.pages()`), as are the Settings and other windows (`pageOf("settings")`
 // by file). `shot(name)` saves <root>/<name>.png (`shot(name, other)` for
 // another page);

@@ -317,6 +317,7 @@ import { lspWords } from "../core/ex/commands/lsp";
 import type { ActiveEditorWire } from "../../ipc/extensionBroker";
 import type { JsonValue, RpcPeer } from "../../ipc/extensionHost";
 import { hasKeys, watchFocus } from "../../shell/window/paneKeys";
+import { mayTakeFocus } from "../../shell/window/keyboard";
 
 /** The notice of the person's bindings the Editor cannot use (`setKeybindings`). */
 const KEYBINDINGS_NOTICE = "keybindings";
@@ -787,6 +788,8 @@ export class EditorController {
 
   constructor(
     private readonly windowsEl: HTMLElement,
+    /** What the page draws in the float layer: its question, float and pickers (`mount.tsx`). */
+    private readonly floatsEl: HTMLElement,
     start: EditorStartWire,
     theme: EditorThemeWire,
     private readonly ports: EditorPagePorts,
@@ -1437,10 +1440,11 @@ export class EditorController {
     this.handleLine(line);
   }
 
-  /** Whether `node` is this Editor's: its page, or a window's frame at its place. */
+  /** Whether `node` is this Editor's: its page, what it draws in the float layer, or a window's frame at its place. */
   owns(node: Node): boolean {
     return (
       this.windowsEl.parentElement?.contains(node) === true ||
+      this.floatsEl.contains(node) ||
       [...this.mounted.values()].some((m) => m.frame.contains(node))
     );
   }
@@ -2412,7 +2416,8 @@ export class EditorController {
    * The keys follow the current window: after a step that changed it (`gt`,
    * `CTRL-W w`, a window closed) its editor takes the focus, so an IME
    * composition types where the engine that hears it is. Not while the
-   * command line has it.
+   * command line has it, nor from another pane (`mayTakeKeys`): this runs
+   * after every step, a write landing while a terminal has the keys too.
    */
   private followFocus(): void {
     // The file tree or a picker has the keys (FT1, P1): nothing takes them from it.
@@ -2424,7 +2429,7 @@ export class EditorController {
     const m = this.currentMounted();
     if (!m || this.typing !== undefined || m.engine.awaitedLine !== undefined)
       return;
-    if (!m.editor.hasTextFocus()) m.editor.focus();
+    if (!m.editor.hasTextFocus() && this.mayTakeKeys(m)) m.editor.focus();
   }
 
   private makeModel(number: BufferNumber): Loaded {
@@ -4310,12 +4315,36 @@ export class EditorController {
     }
   }
 
-  /** Put the keys in the current window's editor. */
+  /**
+   * Put the keys in the current window's editor, where the Editor may
+   * (`mayTakeKeys`).
+   */
   focus(): void {
     if (this.openFloatState?.focused === true) return;
     // The keys given to the Editor while its line is open are the line's.
     if (this.toLine([])) return;
-    this.currentMounted()?.editor.focus();
+    const m = this.currentMounted();
+    if (m !== undefined && this.mayTakeKeys(m)) m.editor.focus();
+  }
+
+  /**
+   * Whether the Editor may put the keys in `m`'s editor now: they are its
+   * own already (a window, its page's chrome, the command line typed for
+   * it), or the window's rule lets `m`'s place take them (`mayTakeFocus`:
+   * from inside its region, or from nowhere into the region the keyboard
+   * is placed on). Never from another pane: where the keys go between
+   * panes is the tree's focused pane, said by main's placement or by the
+   * person's press, and the Editor's `session.current` is not that — it
+   * stays on its window while a terminal beside it has the keys. A step
+   * the Editor carries out by itself (a write or a read landing, a file
+   * changed on disk) once took them back from the terminal just clicked,
+   * and the tree followed the theft (`PageApp`'s focus).
+   */
+  private mayTakeKeys(m: Mounted): boolean {
+    const active = this.windowsEl.ownerDocument.activeElement;
+    if (active !== null && (this.owns(active) || inCommandLine(active)))
+      return true;
+    return mayTakeFocus(m.frame);
   }
 
   /** Only the chrome changed (a command line's note): drawn again. */

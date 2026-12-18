@@ -51,7 +51,8 @@ import type {
 	Capability,
 	ExtensionManifest,
 	NodeFlags,
-	TaskCommandContextWire,
+	CommandContextWire,
+	FileTreeEntryManifest,
 	TaskEntryManifest,
 	PartRole,
 } from "./extensionManifest.js";
@@ -215,6 +216,8 @@ export interface ExtensionCommandWire {
 	readonly palette: readonly { readonly id: string; readonly title: string }[];
 	/** `command.task`: entries of a task's action area, run with its context. */
 	readonly task: readonly TaskEntryManifest[];
+	/** `command.fileTree`: entries of the file tree's right-click menu, run with its paths. */
+	readonly fileTree: readonly FileTreeEntryManifest[];
 }
 
 /** A command a part registers (`commands.register`): its id, and what it says it does. */
@@ -591,8 +594,8 @@ export interface BrokerMethods {
 			readonly id: string;
 			/** The words after the id: a key binding's `args` (`model/keybindings.ts`). */
 			readonly args?: readonly string[];
-			/** A `command.task` entry's: the task it runs on. */
-			readonly context?: TaskCommandContextWire;
+			/** A `command.task` entry's task, or a `command.fileTree` entry's paths. */
+			readonly context?: CommandContextWire;
 		};
 		readonly result: null;
 	};

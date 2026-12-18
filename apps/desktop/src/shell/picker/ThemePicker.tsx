@@ -45,6 +45,7 @@ export function ThemePicker({ rows, current, onDismiss }: ThemePickerProps) {
 
   return (
     <Picker
+      preview="none"
       title="テーマのプレビュー"
       question="設定は変えず、このセッションだけに適用します。"
       items={items}

@@ -254,7 +254,21 @@ export interface TreeEntry {
   readonly workspaceId: string;
   /** Absent while nothing is laid out (`terminalEnded` says why). */
   readonly layout?: WorkspaceLayout;
+  /**
+   * Its pages are not in the window: the Workspace was not shown recently
+   * (`main/shell/livePages.ts`). Its tree's own UI and its pages are not
+   * laid, but an extension's page, whose frames hold what only the
+   * extension knows (`DISCARD_KEEPS`); shown again, it is all laid again.
+   */
+  readonly discarded?: true;
 }
+
+/**
+ * The kinds of page laid for a tree whose pages are discarded
+ * (`TreeEntry.discarded`): an extension's page, whose frames' state the
+ * extension API has no way to save and restore.
+ */
+export const DISCARD_KEEPS: ReadonlySet<PageKind> = new Set(["page"]);
 
 /** A tree's seam being dragged: the split's shares while it moves. */
 export interface TreeDividing extends DividingShares {
@@ -768,8 +782,10 @@ function agentsVisible(state: LayoutState): boolean {
  * The window's regions, in the order the document draws them, lowest first.
  *
  * The order is the same whatever is on screen: the window's own ground and
- * title bar, the Sidebar, the Agents, the conversations, every page host's
- * chrome, every Workspace's terminal, every Editor. The document keeps each
+ * title bar, the Sidebar, the Agents, the conversations, each Workspace's
+ * tree and its pages, every Editor. A Workspace whose pages are discarded
+ * (`TreeEntry.discarded`) has none of its tree's regions but its
+ * extensions' pages (`DISCARD_KEEPS`). The document keeps each
  * region's element where it is (moving one would reset what it holds, and
  * reload a frame in it), so the order is by kind, and it is right wherever
  * two regions on screen overlap: a Workspace's terminal is over the
@@ -777,8 +793,8 @@ function agentsVisible(state: LayoutState): boolean {
  * Editor is over the board (the Editor tab) and under the strip.
  *
  * A region that is not on screen is still laid out — at the rectangle it
- * would have, or the content area's — and kept, hidden, so coming back to it
- * is a move rather than a reflow.
+ * would have, or the content area's — and kept, hidden, while its Workspace
+ * lives, so coming back to it is a move rather than a reflow.
  *
  * The floating Sidebar (`state.sidebar.overlay`) is drawn over the content by
  * its tier (`--z-sidebar`), not by moving in this list. Everything else
@@ -815,10 +831,10 @@ export function windowRegions(input: LayoutInput): readonly LayoutChild[] {
       visible: false,
     },
   ];
-  // Every Workspace's tree: the one on screen in the editor's rectangle,
-  // or over the board's body (the Terminal tab); every other hidden in the
-  // editor's. Its own UI first, then each page's renderer over it at
-  // its live pane.
+  // Every live Workspace's tree: the one on screen in the editor's
+  // rectangle, or over the board's body (the Terminal tab); every other
+  // hidden in the editor's. Its own UI first, then each page's renderer
+  // over it at its live pane.
   const onScreen = onScreenTree(input);
   const pageChildren: LayoutChild[] = [];
   const treeRegions = new Map<string, LayoutChild>();
@@ -826,6 +842,18 @@ export function windowRegions(input: LayoutInput): readonly LayoutChild[] {
     const { editorKey } = tree;
     const rect = editorRect;
     const visible = editorKey === onScreen;
+    // A discarded tree is laid again as soon as it is on screen, before
+    // main has said it lives (a move the document foresaw).
+    if (tree.discarded === true && !visible) {
+      pageChildren.push(
+        ...pageRegions(tree, rect, false, input).filter(
+          (child) =>
+            child.identity.kind === "page" &&
+            DISCARD_KEEPS.has(child.identity.of),
+        ),
+      );
+      continue;
+    }
     const own: LayoutChild = {
       identity: { kind: "tree", editorKey },
       rect,
@@ -939,8 +967,8 @@ function regionOrder(identity: ChildIdentity): string {
 /**
  * What a page's region is keyed by: it stays mounted, and in its place
  * among the regions, while this stays. Its page, which keeps its renderer
- * whatever pane draws it — except a browser's: a tab's page (its webview)
- * is the webview layer's, not the region's (`webviewLayer.ts`), and what
+ * whatever pane draws it — except a browser's: a tab's page (its view)
+ * is main's, laid to the slot (`browserPlaces.ts`), not the region's, and what
  * the region draws is its pane's chrome (the tab strip, the toolbar) round
  * whichever tab the pane shows. So it is the pane's, and showing another
  * tab changes only which page is laid in its slot.

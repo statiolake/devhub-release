@@ -1637,11 +1637,12 @@ export function orchestratorOwns(
  * A Workspace with an agent of the person's own in it (one not the
  * orchestrator's, `orchestratorsAgent`): among the person's rows with
  * those agents, whoever opened it. A managed one is drawn under the
- * Orchestrator row too, with the orchestrator's agents. One the
- * orchestrator let go of with the person's agents in it (the done sweep's
- * `release`), or one DevHub opened for a session it resumed, is held by
- * its agents alone (`main/shell/unheldWorkspaces.ts`): it is drawn here
- * while they are in it, and closed once they have gone.
+ * Orchestrator row too, with the orchestrator's agents. Being among the
+ * person's rows (`sidebarWorkspaces(...).rows`) is what keeps a Workspace
+ * open once its last agent has gone (`main/shell/unheldWorkspaces.ts`):
+ * one here only for the person's agents — the orchestrator let go of it
+ * (the done sweep's `release`), or DevHub opened it for a session it
+ * resumed — is closed once they have gone.
  */
 export function holdsOwnAgents(workspace: {
 	readonly managed?: boolean | undefined;

@@ -65,8 +65,6 @@ contextBridge.exposeInMainWorld("devhub", {
     return () =>
       ipcRenderer.removeListener(channels.editorThemeChanged, handler);
   },
-  // What the page slot listens for: nothing is drawn over a page here.
-  onBrowserOverlay: none,
   showContextMenu: () => Promise.resolve(undefined),
   // The page draws one right area, instance 1.
   pageHost: () => side,

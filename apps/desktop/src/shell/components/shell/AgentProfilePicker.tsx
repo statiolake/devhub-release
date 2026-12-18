@@ -29,7 +29,11 @@
  * both list is offered once, under the first of them.
  *
  * The row the person is on, when it is a session, is previewed beside the list
- * (`sessionRows`), as `/resume` previews it.
+ * (`sessionRows`), as `/resume` previews it. The column is the caller's
+ * declaration (`preview`, passed on as the picker's `PickerPreviewColumn`):
+ * `"sessions"` has it from the moment the sheet opens whatever the listings
+ * come to say; `"none"` (where no session can be, as for a Workspace not
+ * opened yet) has the list alone.
  *
  * A row does not choose between a terminal and a GUI: DevHub launches every
  * Agent as a GUI wherever its profile's kind has one
@@ -88,6 +92,12 @@ export interface AgentProfilePickerProps {
    */
   readonly sessionsIn: WorkspacePlaceWire | undefined;
   /**
+   * Whether the sheet has the session preview column: declared by the
+   * caller, which knows whether a session can be there, never derived from
+   * `sessionsIn` or from what the listings say (`PickerPreviewColumn`).
+   */
+  readonly preview: "sessions" | "none";
+  /**
    * Offers "Just open the editor" after the New rows, for a flow whose folder
    * can be opened without an agent. Never the first row, so Return is
    * unchanged.
@@ -133,6 +143,7 @@ export function AgentProfilePicker({
   step,
   hint,
   sessionsIn,
+  preview: column,
   onOpenEditor,
   onResumedElsewhere,
   onChoose,
@@ -282,16 +293,19 @@ export function AgentProfilePicker({
         </>
       }
       onActiveChange={onActiveChange}
-      // Beside the list whenever the sheet lists sessions at all, from the
-      // moment it opens: the listings answer later, and a preview that came
-      // with the first session widened the sheet under the pointer (#320).
-      {...(listings.size === 0
-        ? {}
-        : {
-            aside: (
-              <SessionPreview preview={preview} empty={sessionCount === 0} />
-            ),
-          })}
+      // The column is the caller's declaration: with sessions, the one the
+      // person is on, there from the first frame, before any listing has
+      // answered, so the sheet does not split when the sessions come; where
+      // no session can be, the list alone (#320).
+      preview={
+        column === "none"
+          ? "none"
+          : {
+              aside: (
+                <SessionPreview preview={preview} empty={sessionCount === 0} />
+              ),
+            }
+      }
       onChoose={(choice) => {
         if (choice.id === OPEN_EDITOR_ROW && onOpenEditor !== undefined) {
           onOpenEditor();

@@ -145,6 +145,8 @@ export interface Details {
 	base?: string;
 	/** `owner/name` of the head's repository. */
 	headRepo?: string;
+	/** Its review threads go on past the first page: one more unresolved thread there. */
+	moreThreads?: true;
 }
 
 /** What GitHub holds; the fake answers each request from it. */
@@ -209,6 +211,23 @@ export function answerFrom(
 		const one = github.byUrl?.[String(v[`u${String(index)}`])];
 		data[`l${String(index)}`] = one === undefined ? null : node(one);
 	}
+	// The next page of a pull request's review threads (`reviewThreadsQuery`).
+	if (Array.isArray(v["pulls"]) && "after" in v && !("q" in v)) {
+		data["pulls"] = (v["pulls"] as string[]).map((id) => ({
+			id,
+			reviewThreads: {
+				pageInfo: { hasNextPage: false, endCursor: null },
+				nodes: [
+					{
+						isResolved: false,
+						comments: { nodes: [{ body: "[later] On the next page." }] },
+						latest: { nodes: [{ author: { login: "reviewer" } }] },
+					},
+				],
+			},
+		}));
+		return { data };
+	}
 	if (Array.isArray(v["pulls"]))
 		data["pulls"] = (v["pulls"] as string[]).map((id) => {
 			const one = github.details?.[id] ?? {};
@@ -224,6 +243,10 @@ export function answerFrom(
 					? {}
 					: { headRepository: { nameWithOwner: one.headRepo } }),
 				reviewThreads: {
+					pageInfo:
+						one.moreThreads === true
+							? { hasNextPage: true, endCursor: "page-2" }
+							: { hasNextPage: false, endCursor: null },
 					nodes: [
 						...Array.from({ length: one.unresolved ?? 0 }, (_, index) => ({
 							isResolved: false,

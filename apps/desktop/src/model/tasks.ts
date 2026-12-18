@@ -61,8 +61,10 @@ import { isStandingKind, readStandings, type Standing } from "./standing.js";
 import { troubleFrom, type Trouble } from "./troubles.js";
 import { taskSubject } from "./subject.js";
 import {
+  lessonFailureFrom,
   lessonFrom,
   memoryGivenFrom,
+  type LessonFailure,
   type MemoryLesson,
   type MemoryGiven,
 } from "./leaderMemory.js";
@@ -499,6 +501,14 @@ export interface CleanupHold {
   readonly leftovers: readonly string[];
   /** When it was decided, or when the cleanup last stopped at its leftovers. */
   readonly at: number;
+  /**
+   * The person deleted only the task (「タスクを削除」,
+   * `main/shell/taskDeletion.ts`): its agents are stopped and its
+   * worktrees kept, never read for leftovers nor removed — by this
+   * cleanup and by every one run again for the decision (a retry, the
+   * next pass).
+   */
+  readonly keepWorktrees?: true;
 }
 
 /**
@@ -704,11 +714,12 @@ function usageWaitFrom(value: unknown): { usageWait?: UsageWait } {
 /** A cleanup's hold read back; undefined when it does not read. */
 function cleanupHoldFrom(value: unknown): { cleanupHold?: CleanupHold } {
   if (!isRecord(value)) return {};
-  const { what, why, note, leftovers, at } = value;
+  const { what, why, note, leftovers, at, keepWorktrees } = value;
   if (
     (what !== "完了" && what !== "外す") ||
     typeof why !== "string" ||
     typeof at !== "number" ||
+    !(keepWorktrees === undefined || keepWorktrees === true) ||
     !(note === undefined || typeof note === "string") ||
     !Array.isArray(leftovers) ||
     !leftovers.every((one) => typeof one === "string")
@@ -721,6 +732,7 @@ function cleanupHoldFrom(value: unknown): { cleanupHold?: CleanupHold } {
       ...(note === undefined ? {} : { note }),
       leftovers: leftovers as string[],
       at,
+      ...(keepWorktrees === true ? { keepWorktrees: true as const } : {}),
     },
   };
 }
@@ -1721,6 +1733,12 @@ export interface TasksFile {
   readonly lessons?: readonly MemoryLesson[];
   /** The main leader's context the memory was last given in (`memoryCheck`). */
   readonly memoryGiven?: MemoryGiven;
+  /**
+   * The last lesson reading for the memory that failed (`LessonFailure`):
+   * shown in the person's view of the memory; gone with the next reading
+   * that succeeds.
+   */
+  readonly lessonFailure?: LessonFailure;
 }
 
 export const EMPTY_TASKS: TasksFile = {
@@ -2223,6 +2241,10 @@ export function tasksFromJson(value: unknown): TasksFile {
       const given = memoryGivenFrom(value["memoryGiven"]);
       return given === undefined ? {} : { memoryGiven: given };
     })(),
+    ...(() => {
+      const failure = lessonFailureFrom(value["lessonFailure"]);
+      return failure === undefined ? {} : { lessonFailure: failure };
+    })(),
   };
 }
 
@@ -2252,7 +2274,7 @@ function readLessons(value: unknown): {
 
 /**
  * The load's lines for the memory: its lessons that do not read
- * (`readLessons`), and the first version's record of every answered
+ * (`readLessons`), its last failed reading if it does not read, and the first version's record of every answered
  * escalation (`memory`, with its `memoryGiven`), discarded once — the
  * memory keeps only lessons now, and none can be drawn from that record.
  */
@@ -2272,6 +2294,11 @@ export function unparsedMemory(value: unknown): readonly string[] {
   for (const one of readLessons(raw).unparsed)
     said.push(
       `a line of the leader's memory does not read (or repeats another) and was left out: ${JSON.stringify(one)}`,
+    );
+  const failure = value["lessonFailure"];
+  if (failure !== undefined && lessonFailureFrom(failure) === undefined)
+    said.push(
+      `the last failed lesson reading of the leader's memory does not read and was left out: ${JSON.stringify(failure)}`,
     );
   return said;
 }

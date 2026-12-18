@@ -2,8 +2,8 @@
  * A browser view, as a kind of page (`ports.ts`, `PageKindPort`): a
  * pane holding the Workspace's web tabs in a strip of its own, showing one
  * of them. Its page is the web tab it shows, by its id, drawn by the
- * browser's pane (`shell/pageHost/BrowserPage.tsx`) over the tab's webview
- * (`webviewLayer.ts`). A web tab is not owned by a view: it lives in its
+ * browser's pane (`shell/pageHost/BrowserPage.tsx`) round the tab's view
+ * (`browser/tabViews.ts`). A web tab is not owned by a view: it lives in its
  * Workspace's browser, a view switches to another (`pane switch`), and two
  * views of one tab on screen draw it at one, the other dimmed. Closing a
  * view leaves its web tabs open (the picker shows them again); closing a

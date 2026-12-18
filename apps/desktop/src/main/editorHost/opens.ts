@@ -75,7 +75,7 @@ export class EditorOpens {
 
 	/**
 	 * The page was discarded to be made again when its Workspace is shown
-	 * (`main/shell/editorPages.ts`): opens are held for it again, and its
+	 * (`main/shell/livePages.ts`): opens are held for it again, and its
 	 * waits go on — the page made again follows them (`take`).
 	 */
 	pageRetired(workspaceId: string): void {

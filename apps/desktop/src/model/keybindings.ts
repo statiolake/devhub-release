@@ -19,7 +19,7 @@
  *
  * **Places** (`in`): `global`; the window's regions (`REGIONS`, where the
  * keyboard is: `main/shell/keySurface.ts`); the Editor's modes
- * (`EDITOR_MODES`).
+ * (`EDITOR_MODES`); `files`, the file tree with the keys (`FILES_PLACE`).
  *
  * **Commands** are names in one registry, by their shape:
  *
@@ -27,6 +27,8 @@
  * - an extension's `ext:<owner/repo>:<id>`, and the person's own
  *   `user:<id>` (`<config>/commands.ts`, `main/extensions/userCommands.ts`):
  *   both run by the extension broker, wherever they are bound;
+ * - the file tree's, `files:<id>` (`model/fileTreeCommands.ts`), bound in
+ *   `files` only and run by the tree;
  * - the Editor's entries, `<kind>:<id>` (`motion:wordForward`,
  *   `operator:delete`, `action:diagnosticFloat`, `textObject:…`,
  *   `insert:…`, `alias:…`), and `keys` (its one argument typed as keys,
@@ -49,6 +51,11 @@ import {
   paneArgsProblem,
 } from "./paneCommands.js";
 import { isBoundCommandId, COMMANDS } from "./commands.js";
+import {
+  FILE_TREE_COMMANDS,
+  fileTreeCommandName,
+  fileTreeCommandOf,
+} from "./fileTreeCommands.js";
 import { parseKeys, printKeys, type Key } from "./vimKeys.js";
 import {
   displayKeys,
@@ -91,12 +98,20 @@ export const EDITOR_MODES = [
 ] as const;
 export type EditorMode = (typeof EDITOR_MODES)[number];
 
-export type Place = "global" | Region | EditorMode;
+/**
+ * The file tree with the keys (its window current in the Editor): looked
+ * up by the tree before its own list keys (`j` `k` `l` …), after main's
+ * layer has taken `global`'s and the `editor` region's.
+ */
+export const FILES_PLACE = "files";
+
+export type Place = "global" | Region | EditorMode | typeof FILES_PLACE;
 
 const PLACES: ReadonlySet<string> = new Set<string>([
   "global",
   ...REGIONS,
   ...EDITOR_MODES,
+  FILES_PLACE,
 ]);
 
 export function isEditorMode(place: Place): place is EditorMode {
@@ -130,7 +145,9 @@ export type CommandOwner =
   /** An extension's, or the person's: run by the broker. */
   | "extension"
   /** The Editor's: its grammar, bound in its modes. */
-  | "editor";
+  | "editor"
+  /** The file tree's (`files:<id>`), bound in `files`. */
+  | "files";
 
 const EXTENSION_COMMAND =
   /^ext:([A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+):([A-Za-z0-9_.-]+)$/;
@@ -193,6 +210,7 @@ export function editorCommandOf(
 export function commandOwner(command: string): CommandOwner | undefined {
   if (isBoundCommandId(command) || isPaneCommandName(command)) return "devhub";
   if (extensionCommandOf(command) !== undefined) return "extension";
+  if (fileTreeCommandOf(command) !== undefined) return "files";
   if (command === KEYS_COMMAND || editorCommandOf(command) !== undefined)
     return "editor";
   return undefined;
@@ -259,7 +277,27 @@ export type DefaultKeys =
  * which only the Editor reads (`editor/core/registry.ts`).
  */
 export function defaultBindings(platform: BindingPlatform): readonly Binding[] {
-  return [...commandDefaults(platform), ...paneDefaults()];
+  return [...commandDefaults(platform), ...paneDefaults(), ...filesDefaults()];
+}
+
+/** The file tree commands' default keys (`FILE_TREE_COMMANDS`), in `files`. */
+function filesDefaults(): readonly Binding[] {
+  return FILE_TREE_COMMANDS.flatMap((command) =>
+    command.keys.map((written) => {
+      const keys = parseKeys(written);
+      if (printKeys(keys) !== written)
+        throw new Error(
+          `${fileTreeCommandName(command.id)}'s default ${JSON.stringify(written)} is not in the canonical form ${JSON.stringify(printKeys(keys))}`,
+        );
+      return {
+        keys,
+        place: FILES_PLACE,
+        command: fileTreeCommandName(command.id),
+        args: [],
+        source: "default",
+      };
+    }),
+  );
 }
 
 /** `pane` lines' default keys (`PANE_DEFAULT_KEYS`), in `global`. */
@@ -380,6 +418,21 @@ export function readKeybindings(specs: readonly KeybindingSpec[]): {
           "command",
           RETIRED_COMMANDS[spec.command] ??
             `${spec.command} is no command (DevHub's, ext:<owner/repo>:<id>, user:<id>, keys, or the Editor's <kind>:<id>)`,
+        );
+        return;
+      }
+      // `files` holds the tree's commands only: it runs them on its row.
+      const filesOnly =
+        owner === "files"
+          ? places.filter((p) => p !== FILES_PLACE)
+          : places.filter((p) => p === FILES_PLACE);
+      if (filesOnly.length > 0) {
+        bad(
+          "misplaced_command",
+          "in",
+          owner === "files"
+            ? `${spec.command} is the file tree's: it is bound in ${FILES_PLACE}, not in ${filesOnly.join(", ")}`
+            : `${FILES_PLACE} holds the file tree's commands (files:<id>) only, not ${spec.command}`,
         );
         return;
       }
@@ -528,6 +581,13 @@ export function checkKeybindings(
       ...global,
       ...placeTable(defaults, read.bindings, r),
     ]),
+    // The tree sees what main's layer leaves it: `global`'s and the
+    // `editor` region's are taken first.
+    [
+      ...global,
+      ...placeTable(defaults, read.bindings, "editor"),
+      ...placeTable(defaults, read.bindings, FILES_PLACE),
+    ],
   ];
   for (const set of pairs)
     for (const p of conflicts(set)) {
@@ -671,8 +731,9 @@ export function describeKeys(keys: readonly Key[]): string {
 
 /**
  * What the Editor resolves (`EditorKeybindingsWire`): the person's bindings
- * in its modes, and `global`'s and the `editor` region's, whose keys main
- * takes first.
+ * in its modes, `global`'s and the `editor` region's, whose keys main
+ * takes first, and the file tree's table (`files`: DevHub's defaults after
+ * the person's word, `placeTable`).
  */
 export function editorKeybindingsWire(
   specs: readonly KeybindingSpec[],
@@ -690,9 +751,15 @@ export function editorKeybindingsWire(
     readonly command: string;
     readonly source: string;
   }[];
+  readonly files: readonly {
+    readonly keys: string;
+    readonly command: string;
+    readonly source: string;
+  }[];
 } {
+  const read = readKeybindings(specs);
   return {
-    bindings: readKeybindings(specs).bindings.flatMap((b) =>
+    bindings: read.bindings.flatMap((b) =>
       isEditorMode(b.place)
         ? [
             {
@@ -713,5 +780,10 @@ export function editorKeybindingsWire(
         command: b.command,
         source: b.source,
       })),
+    files: placeTable(filesDefaults(), read.bindings, FILES_PLACE).map((b) => ({
+      keys: printKeys(b.keys),
+      command: b.command,
+      source: b.source,
+    })),
   };
 }

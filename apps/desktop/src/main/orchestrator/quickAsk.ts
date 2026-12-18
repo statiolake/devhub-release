@@ -5,11 +5,14 @@
  * workflow state a task is in, and the wait audit's judgment of a member's
  * long turn (`waitPrompt`, `waitWatch.ts`), and the reading of a report
  * DevHub raised by itself before the person is alerted
- * (`model/troubleReading.ts`, `OrchestratorService.#readThenAlert`). The
+ * (`model/troubleReading.ts`, `OrchestratorService.#readThenAlert`), and
+ * the duplicate check of an agent's report before it is filed
+ * (`model/troubleSame.ts`, `OrchestratorService.raiseTrouble`). The
  * first two are optimisations, skipped without a usable profile; the audit
  * makes no check without one, and a check that fails is a trouble; a
  * reading that fails is logged and the report alerted as raised (never a
- * report of its own).
+ * report of its own); a duplicate check that gives no verdict files the
+ * report unchecked and is a trouble of its own, one per cause.
  *
  * Each question is a GUI session of its own, run as every Agent is — the
  * same adapters, host, accounting and visibility (`docs/orchestrator.md`,

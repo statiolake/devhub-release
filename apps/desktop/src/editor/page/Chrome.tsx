@@ -14,7 +14,7 @@
  * themselves are the controller's, outside React.
  */
 
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore, type ReactNode } from "react";
 import {
   clearStatus,
   registerStatus,
@@ -31,9 +31,16 @@ import { Float } from "./Float";
 import type { ServerItemState } from "./hosts";
 import { Question } from "./Question";
 
+/**
+ * An extension's page as a status item's card (`ServerItem.page`): drawn by
+ * the window's document on the Workspace's port (`StatusPageCard`).
+ */
+export type StatusPageCard = (repository: string, title: string) => ReactNode;
+
 export function Chrome({
   controller,
   statusKey,
+  pageCard,
 }: {
   readonly controller: EditorController;
   /**
@@ -42,6 +49,8 @@ export function Chrome({
    * there is no status bar (a test, a preview).
    */
   readonly statusKey?: (window: number) => string;
+  /** A server's page over its word; absent, the word runs `:lsp info`. */
+  readonly pageCard?: StatusPageCard;
 }) {
   const chrome = useSyncExternalStore(
     (listener) => controller.subscribe(listener),
@@ -63,6 +72,7 @@ export function Chrome({
               onCommand={(command) => {
                 controller.runStatusCommand(command);
               }}
+              pageCard={pageCard}
             />
           ))}
       {chrome.question !== undefined && chrome.area !== undefined ? (
@@ -144,6 +154,8 @@ export function statusItems(
   run: (line: string) => void,
   /** Runs a bound command (`ext:<owner/repo>:<id>`): a server's part's. */
   onCommand: (command: string) => void,
+  /** A server's extension's page, as the card over its word. */
+  pageCard?: StatusPageCard,
 ): readonly StatusItem[] {
   const status = "language" in line ? line : undefined;
   const flags = [...(line.modified ? ["変更あり"] : []), ...line.flags];
@@ -235,8 +247,12 @@ export function statusItems(
   }
   const servers = status.servers;
   const all = servers?.items ?? [];
-  const commanded = all.filter((one) => one.command !== undefined);
-  const rest = all.filter((one) => one.command === undefined);
+  // A server whose word does something of its own (a command, a page) is
+  // an item of its own, never folded.
+  const own = (one: (typeof all)[number]) =>
+    one.command !== undefined || one.page !== undefined;
+  const commanded = all.filter(own);
+  const rest = all.filter((one) => !own(one));
   const items = rest.length <= SERVER_ITEMS_MAX ? all : commanded;
   const folded = rest.length <= SERVER_ITEMS_MAX ? [] : rest;
   const worst =
@@ -257,19 +273,23 @@ export function statusItems(
     });
   for (const one of [...items].reverse()) {
     const command = one.command;
+    const card =
+      one.page === undefined ? undefined : pageCard?.(one.page, one.name);
+    const said = `${one.name}: ${SERVER_STATE_LABELS[one.state]}。${one.detail}`;
     add({
       id: `editor.server.${one.name}`,
       icon: <span className={SERVER_ICONS[one.state]} />,
       ...toneOf(one.state),
       text: one.name,
-      tooltip:
-        command === undefined
-          ? `${one.name}: ${SERVER_STATE_LABELS[one.state]}。${one.detail}（:lsp info）`
-          : `${one.name}: ${SERVER_STATE_LABELS[one.state]}。${one.detail}`,
-      press: () => {
-        if (command === undefined) run("lsp info");
-        else onCommand(command);
-      },
+      ...(card !== undefined
+        ? { tooltip: said, card }
+        : {
+            tooltip: command === undefined ? `${said}（:lsp info）` : said,
+            press: () => {
+              if (command === undefined) run("lsp info");
+              else onCommand(command);
+            },
+          }),
     });
   }
   add({
@@ -343,14 +363,16 @@ function WindowStatus({
   status,
   run,
   onCommand,
+  pageCard,
 }: {
   readonly page: string;
   readonly status: StatusLine | StatusBarState;
   readonly run: (line: string) => void;
   readonly onCommand: (command: string) => void;
+  readonly pageCard: StatusPageCard | undefined;
 }) {
   useEffect(() => {
-    registerStatus(page, statusItems(status, run, onCommand));
+    registerStatus(page, statusItems(status, run, onCommand, pageCard));
   });
   useEffect(
     () => () => {

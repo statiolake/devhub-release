@@ -8,8 +8,9 @@ import type { BrowserPageProblemWire } from "../../ipc/contract.js";
 import type { AuditLog } from "./audit.js";
 import type { BrowserControl } from "./control.js";
 import type { DebuggerMux } from "./debuggerMux.js";
+import type { TabDisposition } from "./pagePolicy.js";
 
-/** One tab: a page in DevHub's profile (or a secret one): a `<webview>` guest of the window's document, or a popup's own window. */
+/** One tab: a page in DevHub's profile (or a secret one): a view main lays over the window (`tabViews.ts`), or a popup's own window. */
 export interface BrowserTab {
 	/** DevHub's id for it, stable while it is open (the strip's order is not). */
 	readonly id: number;
@@ -18,8 +19,8 @@ export interface BrowserTab {
 	/** The tab that opened it, for a popup. */
 	readonly openerId?: number;
 	/**
-	 * A popup with features (`webviews.ts`, rule f): its page is in a small
-	 * window of its own over DevHub's, not a webview of the document. It is
+	 * A popup with features (`pagePolicy.ts`, rule f): its page is in a small
+	 * window of its own over DevHub's, not a view in DevHub's. It is
 	 * a tab for Agents and scripts (they drive it, and see its opener), never
 	 * in the page's place, and never kept across a restart.
 	 */
@@ -49,8 +50,8 @@ export interface BrowserTab {
 	readonly containerName?: string;
 	/**
 	 * The zoom its page is drawn at, DevHub's (`zoom.ts`): its site's, said
-	 * as each navigation starts and when the person zooms; the document's
-	 * CSS `zoom` of its `<webview>`. A popup's window has none (100 %).
+	 * as each navigation starts and when the person zooms; its page's own
+	 * factor in Chromium's isolated zoom mode. A popup's window has none (100 %).
 	 */
 	zoom?: number;
 	/** Chromium's id for the tab, once asked (`targetIdOf`). */
@@ -117,11 +118,11 @@ export interface WorkspaceBrowser {
 	tabs(): readonly BrowserTab[];
 	/** The tab in front, the one the person sees. */
 	activeTab(): BrowserTab | undefined;
-	/** Open a tab loading `url`, in front when `activate`. */
+	/** Open a tab loading `url`, in front unless its disposition says behind. */
 	openTab(
 		url: string,
 		options?: {
-			readonly activate?: boolean;
+			readonly disposition?: TabDisposition;
 			readonly incognito?: boolean;
 			/** A container by number; absent, `incognito` or the front tab's. */
 			readonly container?: number;

@@ -133,10 +133,16 @@ describe("libghostty-vt binding: its own scrollback", () => {
 			),
 		);
 		expect(rowText(p.read(true), 2)).toBe("line 9");
+		const bottom = p.read(true);
+		expect(bottom.back).toBe(0);
 		p.scroll(-4);
 		const up = p.read(true);
 		expect(rowText(up, 0)).toBe("line 3");
 		expect(rowText(up, 2)).toBe("line 5");
+		// Where the view is, for a view made again to be put back there
+		// (`keptViews.ts`): its first row, and the rows under the screen.
+		expect(up.top).toBe((bottom.top ?? 0) - 4);
+		expect(up.back).toBe(4);
 		p.scroll("bottom");
 		expect(rowText(p.read(true), 2)).toBe("line 9");
 	});

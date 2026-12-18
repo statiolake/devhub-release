@@ -307,9 +307,12 @@ completion menu and its details, a hover, a tooltip, a notice, a dialog.
   `--elevation-modal`: over the window (picker, command line, dialog). The
   ring is part of the token; a float never also has a border.
 - **`--float-width` (440)** is the width a float grows to: a dialog, the
-  completion menu's details panel. The command line's completion menu is
-  at least that wide, so a command's title and the name typed for it read
-  whole.
+  completion menu's details panel. Every completion menu (the Editor's and
+  the command line's) is that wide, whatever its rows say, so a label and
+  its detail read whole and the menu does not jump as the rows change.
+- **`--float-page-height` (480)** is the one height of a float that holds
+  an extension's page (a status item's card, "Status bar"): a page fills
+  what it is given and has no height of its own.
 - **A scrim only under a dialog**: a question that must be answered. A
   picker has none; it does not stop the person reading what is under it.
 - A question inside a conversation is not a float: it is a card in the flow,
@@ -866,6 +869,27 @@ count, tone?, tooltip, press? }`. **The left says what the page is and
   browser's, a conversation neither (#312); both list their choices the
   most an Agent may do first (#309). A tooltip or an item's own card hangs over the item, `--space-2`
   above the bar.
+- **An item's card** is the bar's one popover (`StatusItem.card`,
+  `StatusBar.tsx`): DevHub's own (GitHub's on the Orchestrator) and an
+  extension's page (a server that declares `statusPage`) are the same
+  card. It is `--raised` with `--elevation-float` and `--radius-medium`,
+  `--space-2` over the bar, hung from its item's edge on the item's side
+  of the bar's middle (right of it: the card's right edge on the item's
+  right edge, growing left; left of it, the other way), so it never runs
+  off the bar. Its **tail** is the card's ground, `--space-3` across and
+  `--space-2` deep, filling the gap down to the bar with its point over
+  the item's middle: what the card is of is read without looking for it.
+  An extension's page in it is one size, `--float-width` by
+  `--float-page-height` (440 by 480), never more than the window has room
+  for over the bar, and wears the card's corners; DevHub draws the card,
+  the page inside is the extension's, as in its pane. **One card at a
+  time**: another item's replaces it. A press on its item opens it and
+  the next closes it; Escape (before anything in the card hears it) and a
+  press anywhere else close it, as does the keys going elsewhere. Opened,
+  it **takes the keys** (its first control, or the page); closed by
+  Escape or its item it **gives them back** where they were, and closed
+  by a press elsewhere it leaves them where the press put them. It fades
+  in at `--motion-fast`.
 - **Short of room**, an item leaves whole, never cut in a word: the last
   of the left, then the first of the right, alternately. The first item of
   the left never leaves.
@@ -912,21 +936,34 @@ goes. It is a component of the shell, not of the Editor or of a page.
   under the title bar. `--raised`, `--radius-large`, `--elevation-modal`.
   No scrim; a press outside it closes it. While it is open the pane that
   had the keys shows no focus edge.
-- **Two widths.** The list alone: 640 (`--picker-width`). With a preview:
-  960 (`--picker-width-preview`), the list 400 and the preview the rest,
-  parted by a soft divider. Whether a sheet has a preview is its source's,
-  from the moment it opens: rows or sessions read later, and what a preview
-  holds, never widen or narrow it (what does not fit wraps, is cut or
-  scrolls inside). Never wider than
-  the window less the gutter each side; when that leaves under 720, the
-  preview is left out and it is the list alone. Between 720 and 960 the
-  preview is what narrows, to 320 at 720, and never under that: where
-  there is less the list gives way. The split is the picker's own,
-  whatever hangs it: a sheet drawn as the picker inside a dialog's scrim
-  (the MCP servers) is 960 with the same two columns, not the
-  dialog's 440. Such a sheet's second column is acted on, not read, so
-  under 720 it is not left out: it goes under the list, each the sheet's
-  width.
+- **One width.** Every picker is 960 (`--picker-width`), with a preview
+  or without: room for a preview beside the list is set aside from the
+  moment it opens, whether or not one ever comes, so neither rows read
+  later nor a preview that comes partway (or never) widen or narrow it
+  (what does not fit wraps, is cut or scrolls inside). With a preview the
+  list is 400 and the preview the rest, parted by a soft divider; without
+  one the list takes the width. Never wider than the window less the
+  gutter each side; when that leaves under 720, the preview is left out
+  and it is the list alone. Between 720 and 960 the preview is what
+  narrows, to 320 at 720, and never under that: where there is less the
+  list gives way. The width is the picker's own, whatever hangs it: a
+  sheet drawn as the picker inside a dialog's scrim (the MCP servers) is
+  960 with the same two columns, not the dialog's 440. Such a sheet's
+  second column is acted on, not read, so under 720 it is not left out:
+  it goes under the list, each the sheet's width.
+- **Whether it has a preview** is a fact of its source, declared where the
+  picker is opened (`PickerProps.preview`: `"none"`, `"rows"` or the
+  source's own `aside`), never read from what the sheet holds: not from
+  the rows, a listing or a preview that comes. A source with a preview
+  has its column from the first frame, empty until there is something to
+  show and on a row that has nothing; one without never has it, and a row
+  of such a source that carries a preview is not drawn with one. So the
+  inner split is the one the sheet opened with, as its width is
+  (statiolake/project-items#320). With a preview: the tab picker (its
+  rows), the agent picker and `/resume` (the session the person is on),
+  the Editor's pickers (the file in the Editor), a quick pick whose asker
+  declares `sessionPreview` (`pane … --choose`). Every other picker is the
+  list alone.
 - **Height.** The list alone is as tall as its rows, at most 10 (two-line
   rows: 8), then it scrolls. With a preview the body is 400 tall whatever
   the list holds, so the preview does not jump as the list narrows.
@@ -989,7 +1026,8 @@ goes. It is a component of the shell, not of the Editor or of a page.
     its usage, what it does, its keys) is the completion menu's details
     panel, a float beside the menu as an editor's completion docs are,
     for the candidate selected. The line never widens for it: it is the
-    list alone, 640, whatever is typed or selected.
+    list alone, every picker's one width (`--picker-width`), whatever is
+    typed or selected.
   - **Keys.** Down, Up, Ctrl-N and Ctrl-P go to the completion menu while
     it is open, and Tab or Return puts the selected candidate in the line.
     Ctrl-E closes the menu; then the same keys select rows of the history,
@@ -1032,17 +1070,22 @@ the Editor and on the command line alike.
 
 - **The menu**: a float (`--elevation-float`, `--radius-medium`, padded
   `--space-1` on every side) of the one row at `--row-height`,
-  `--radius-small`, so no row touches the menu's edge.
+  `--radius-small`, so no row touches the menu's edge. One width,
+  `--float-width` (440), whatever the rows say (narrower only where there
+  is no room), in the Editor and on the command line alike: no menu sized
+  to its content, none widened for one place.
 - **The kind**: a 16 square (`--radius-small`, the kind's colour as its
   wash) clear of the row's edges, holding a 12 glyph in the kind's own colour (the colour the buffer
   gives what the kind names: `monacoTheme.ts` `KIND_SCOPES`), in the 16
   column.
-- **The label** in the code role, matched characters emphasised (a
-  command's title is prose: the UI role, its name after it as code, below).
-- **A short detail** (a key, a value, a type) at the row's end,
-  `--text-small`, UI role, `--secondary`, up to two fifths of the row; the
-  label gives way first. A detail every row would say alike is not a
-  column.
+- **The label** in the code role: what accepting it inserts, matched
+  characters emphasised.
+- **A short detail** (a command's title, a value, a type) at the row's end,
+  `--text-small`, UI role, `--secondary`, in the width the label leaves,
+  cut with an ellipsis where it does not fit. The label comes first: it
+  reads whole, and is cut only when it alone is wider than the row; no
+  share of the row is reserved for the detail. A detail every row would
+  say alike is not a column.
 - The **selected row** is `--selection-focused`; its kind keeps its colour
   (`editor.css` restates Monaco's kind rules for that row and
   `designLanguage.test.ts` holds the two lists equal).
@@ -1050,11 +1093,10 @@ the Editor and on the command line alike.
 What a source puts in the row's right column and in the panel is the
 declaration's, never a second text:
 
-- **a command**: the label is what it does (its title: 「レビュー」,
-  「Review: Open Current File」) in the UI role, then the name typed for it
-  in the code role at `--text-small`, `--secondary`, which gives way first
-  (cut at its end); matched on both. Its first key in effect at the
-  right; in the panel its
+- **a command**: the label is its name, as inserted
+  (`show_page:statiolake/review-relay`); what it does (its title:
+  「レビュー」, 「Review: Open Current File」) at the right; matched on its
+  name, its title, its English title and where it belongs. In the panel its
   usage as code (`commandLine.ts` `helpUsage`), then what it does, where it
   belongs and its keys (`helpMarkdown`). Every built-in command declares
   what it does (`registry.test.ts` holds none untitled);
@@ -1184,6 +1226,11 @@ follows.
   button's tooltip and accessible description. A surface whose buttons
   are never filled (a notice, an empty state) recommends nothing: its
   default is only where its own answer stands.
+- **What an extension contributes is not an answer.** An extension's
+  entries on a surface that asks (a task's `command.task`, review-relay's
+  差分を開く) are handed as `contribution`: in the one row they stand at
+  the leading edge and the answers at the trailing edge, with the space
+  between (`--space-2` gaps within each); in a column they come last.
 - **The primitive orders them, not the caller.** A surface names each
   answer by its role (default, alternative, destructive; Cancel is the
   surface's own) and the row lays them out (`Answers.tsx`): `Dialog`, the
@@ -1537,7 +1584,9 @@ what is not shown (the last two items):
   was last checked and when it will be next, for a gate DevHub cannot
   check itself). The state is the status primitive (its mark and its
   word); the one flag is queued; an Agent is its status mark and name at
-  `--text-caption`.
+  `--text-caption`. A card has one spinner: while its state turns (処理中,
+  a member at work), an Agent at work is that same fact and stands by its
+  glyph.
 - **A node's edge says one thing**: a task that asks the person has an
   accent hairline and a 3px `--selection-focused` ring; an unread one a
   dashed `--line-strong` edge; a gate has no fill, only the hairline and

@@ -523,6 +523,9 @@ class FakePorts implements TellPorts {
 		editEscalation: (id, change) =>
 			escalationWire(this.service.editEscalation(id, change)),
 		withdraw: (id, note) => escalationWire(this.service.withdraw(id, note)),
+		editMemory: (text, digest, by) => {
+			this.service.editMemory(text, digest, by);
+		},
 		forwardQuestion: (agentId, request, note) =>
 			this.service.forwardQuestion(agentId, request, note),
 		reraiseEscalation: (id, changes, raisedBy) =>
@@ -3906,7 +3909,7 @@ describe("no command line answers a permission prompt", () => {
 		["agent", "answer", "aaaa", "req-2", "--text", "allow"],
 		["agent", "answer", "aaaa", "req-2", "--allow"],
 		["agent", "answer", "aaaa", "req-2", "--deny"],
-		["agent", "send", "aaaa", "yes, allow it"],
+		["agent", "send", "aaaa", "--text", "yes, allow it"],
 		["agent", "interrupt", "aaaa"],
 		["agent", "read", "aaaa"],
 		["agent", "requests", "aaaa"],
@@ -5921,6 +5924,7 @@ describe("the Orchestrator row from the command line", () => {
 		const raised = await run([
 			"trouble",
 			"new",
+			"--title",
 			"DevHub への要望: 案内が分かりにくい",
 			"--body",
 			"どこで迷ったか",
@@ -5931,13 +5935,14 @@ describe("the Orchestrator row from the command line", () => {
 		);
 		expect(raised.data).not.toHaveProperty("about");
 		expect(() =>
-			run(["trouble", "new", "止まる", "--body", "b", "--blocking"]),
+			run(["trouble", "new", "--title", "止まる", "--body", "b", "--blocking"]),
 		).toThrow(/--task <t>.*--no-task/u);
 		await run(["task", "new", "--title", "済んだ"]);
 		await run(["task", "done", "2", "--body", "終わりました"]);
 		const late = await run([
 			"trouble",
 			"new",
+			"--title",
 			"完了後に気づいた",
 			"--body",
 			"通知が誤っていた",
@@ -5963,6 +5968,7 @@ describe("the Orchestrator row from the command line", () => {
 		await run([
 			"trouble",
 			"new",
+			"--title",
 			"案内が分かりにくい",
 			"--body",
 			"どこで迷ったか",
@@ -6000,6 +6006,7 @@ describe("the Orchestrator row from the command line", () => {
 		const raised = await run([
 			"trouble",
 			"new",
+			"--title",
 			"壊れた",
 			"--body",
 			"動かない",
@@ -6086,6 +6093,7 @@ describe("the Orchestrator row from the command line", () => {
 		const raised = await run([
 			"trouble",
 			"new",
+			"--title",
 			"通知が誤っている",
 			"--body",
 			"CI は通っている",
@@ -6395,7 +6403,11 @@ describe("the Orchestrator row from the command line", () => {
 		ports.service.setDirectTalk("aaaa1111-0000", true);
 		const worker = callerFromOrigin("local\tscratch\taaaa1111-0000");
 		await expect(
-			viaSocket(service, ["agent", "send", "aaaa", "続けて"], coordinator),
+			viaSocket(
+				service,
+				["agent", "send", "aaaa", "--text", "続けて"],
+				coordinator,
+			),
 		).rejects.toThrow(/直接会話中/u);
 		await expect(
 			viaSocket(service, ["agent", "stop", "aaaa"], coordinator),
@@ -6403,7 +6415,11 @@ describe("the Orchestrator row from the command line", () => {
 		// Reading is the orchestrator's still.
 		await viaSocket(service, ["agent", "read", "aaaa"], coordinator);
 		// Anyone else may write to it.
-		await viaSocket(service, ["agent", "send", "aaaa", "やあ"], undefined);
+		await viaSocket(
+			service,
+			["agent", "send", "aaaa", "--text", "やあ"],
+			undefined,
+		);
 		await expect(
 			viaSocket(
 				service,
@@ -6421,12 +6437,20 @@ describe("the Orchestrator row from the command line", () => {
 			),
 		).rejects.toThrow(/マスターと直接会話中です/u);
 		await expect(
-			viaSocket(service, ["agent", "send", ORCHESTRATOR, "聞いて"], worker),
+			viaSocket(
+				service,
+				["agent", "send", ORCHESTRATOR, "--text", "聞いて"],
+				worker,
+			),
 		).rejects.toThrow(/マスターと直接会話中です/u);
 		// Over: as ever.
 		ports.service.setDirectTalk("aaaa1111-0000", false);
 		await new Promise((resolve) => setTimeout(resolve, 0));
-		await viaSocket(service, ["agent", "send", "aaaa", "続けて"], coordinator);
+		await viaSocket(
+			service,
+			["agent", "send", "aaaa", "--text", "続けて"],
+			coordinator,
+		);
 	});
 
 	// statiolake/project-items#168: the command line's --event and --pr
@@ -6951,6 +6975,7 @@ describe("the Orchestrator row from the command line", () => {
 				"instructMember",
 				"taskHeldBy",
 				"editEscalation",
+				"editMemory",
 				"forks",
 				"dropFork",
 				"dropWaitingForks",
@@ -7851,7 +7876,7 @@ describe("resuming the agent that did a task's work", () => {
 		).toBe("aaaa1111-0000");
 		const sent = await viaSocket(
 			service,
-			["agent", "send", "cccc", "ここを見て"],
+			["agent", "send", "cccc", "--text", "ここを見て"],
 			coordinator,
 		);
 		expect(sent.message).not.toMatch(
@@ -7888,7 +7913,7 @@ describe("resuming the agent that did a task's work", () => {
 		] as const) {
 			const given = await viaSocket(
 				service,
-				["agent", "send", who, words],
+				["agent", "send", who, "--text", words],
 				coordinator,
 			);
 			expect(given.message).toMatch(/^%\d+ のメンバー .* に渡しました/u);
@@ -7923,7 +7948,7 @@ describe("resuming the agent that did a task's work", () => {
 		await expect(
 			viaSocket(
 				service,
-				["agent", "send", "aaaa", "続きをやって"],
+				["agent", "send", "aaaa", "--text", "続きをやって"],
 				coordinator,
 			),
 		).rejects.toThrow(
@@ -7933,7 +7958,7 @@ describe("resuming the agent that did a task's work", () => {
 		expect(ports.service.task(task.id)?.instruction).toBeUndefined();
 		const typed = await viaSocket(
 			service,
-			["agent", "send", "aaaa", "ここを見て"],
+			["agent", "send", "aaaa", "--text", "ここを見て"],
 			undefined,
 		);
 		expect(typed.message).not.toMatch(
@@ -7958,7 +7983,7 @@ describe("resuming the agent that did a task's work", () => {
 		];
 		const typed = await viaSocket(
 			service,
-			["agent", "send", "aaaa", "あとで見て"],
+			["agent", "send", "aaaa", "--text", "あとで見て"],
 			undefined,
 		);
 		expect(ports.interrupting).toEqual([]);
@@ -7991,7 +8016,7 @@ describe("resuming the agent that did a task's work", () => {
 		expect(wire.primaryAgentId).toBe("aaaa1111-0000");
 		const kept = await viaSocket(
 			service,
-			["agent", "send", "aaaa", "続きをやって"],
+			["agent", "send", "aaaa", "--text", "続きをやって"],
 			coordinator,
 		);
 		expect(kept.message).toBe(
@@ -8031,7 +8056,7 @@ describe("resuming the agent that did a task's work", () => {
 		await expect(
 			viaSocket(
 				service,
-				["agent", "send", "aaaa", "続きをやって"],
+				["agent", "send", "aaaa", "--text", "続きをやって"],
 				coordinator,
 			),
 		).rejects.toThrow(/^%\d+ のメンバー .*何も送っていません。$/u);
@@ -8172,7 +8197,7 @@ describe("resuming the agent that did a task's work", () => {
 		// agent send %T: the same one.
 		const sent = await viaSocket(
 			service,
-			["--json", "agent", "send", "%1", "続けて"],
+			["--json", "agent", "send", "%1", "--text", "続けて"],
 			self,
 		);
 		expect(sent.data).toMatchObject({ agentId: "aaaa1111-0000" });
@@ -10825,7 +10850,7 @@ describe("the session context: live first, its rules and its records", () => {
 		expect(body.message).toBe(BRIEF);
 		const markdown = body.message + "\n\n## 実行結果\n検証が通りました。";
 		const parsed = tellFromWords(
-			["escalation", "reraise", "1", "--body", "-"],
+			["escalation", "reraise", "1", "--title", "本番反映", "--body", "-"],
 			"/",
 			"/home/d",
 			markdown,
@@ -10848,7 +10873,7 @@ describe("the session context: live first, its rules and its records", () => {
 		expect(ports.service.escalation(2)?.draft).toBeUndefined();
 	});
 
-	it("withdrawn, the member adds what is missing (--add), and the reraised one carries the whole body with the addition, on the store and as the leader's screening reads it (#204)", async () => {
+	it("withdrawn, the member writes it again whole (--title, --body; --add is gone), and the reraised one is that text, on the store and as the leader's screening reads it (#204, #345)", async () => {
 		const { service, ports, a } = world();
 		ports.service.bindTask(a.id, ["aaaa1111-0000"], "primary");
 		const router = callerFromOrigin("local\tw1\tbbbb2222-0000");
@@ -10876,25 +10901,56 @@ describe("the session context: live first, its rules and its records", () => {
 		ports.service.observe();
 		await viaSocket(
 			service,
-			["escalation", "withdraw", "1", "--note", "検証結果を追記してください"],
+			["escalation", "withdraw", "1", "--note", "検証結果を書いてください"],
 			router,
 		);
-		// The words to the member name --add: what it gives is added, not
-		// the whole body.
-		expect(injected("sent_back", { ID: "1", TITLE: "t", WHY: "w" })).toContain(
-			"escalation reraise 1 --add -",
-		);
+		// The words to the member name a whole rewrite, never an appendix.
+		const sentBack = injected("sent_back", { ID: "1", TITLE: "t", WHY: "w" });
+		expect(sentBack).toContain("escalation reraise 1 --title");
+		expect(sentBack).toContain("前の文面に書き足すのではなく");
+		expect(sentBack).not.toContain("--add");
+		// Appending is refused, and so is a reraise not written whole.
+		expect(
+			tellFromWords(
+				["escalation", "reraise", "1", "--add", "-"],
+				"/",
+				"/h",
+				undefined,
+			),
+		).toMatchObject({
+			kind: "invalid",
+			message: expect.stringMatching(/--add はなくなりました/u),
+		});
+		expect(
+			tellFromWords(
+				["escalation", "reraise", "1", "--body", "x"],
+				"/",
+				"/h",
+				undefined,
+			),
+		).toMatchObject({
+			kind: "invalid",
+			message: expect.stringMatching(/--title <t> と --body <text>\|- の両方/u),
+		});
+		const whole = `${BRIEF}\n\n検証が通りました。反映してよいか`;
 		const parsed = tellFromWords(
-			["escalation", "reraise", "1", "--add", "-"],
+			[
+				"escalation",
+				"reraise",
+				"1",
+				"--title",
+				"本番反映 (検証済み)",
+				"--body",
+				"-",
+			],
 			"/",
 			"/home/d",
-			"検証が通りました。",
+			whole,
 		);
 		if (parsed.kind !== "tell") throw new Error("expected a reraise command");
 		await service.run(parsed.command, WORKER);
-		const whole = `${BRIEF}\n\n## 追記\n\n検証が通りました。`;
 		expect(ports.service.escalation(2)).toMatchObject({
-			title: "本番反映",
+			title: "本番反映 (検証済み)",
 			question: { markdown: whole, options: ["反映する", "待つ"] },
 			agentId: "aaaa1111-0000",
 		});
@@ -10902,11 +10958,6 @@ describe("the session context: live first, its rules and its records", () => {
 		ports.service.observe();
 		withAgent(ports, "bbbb2222-0000", { status: "idle" });
 		ports.service.observe();
-		console.log(
-			"DBG",
-			JSON.stringify(ports.service.escalation(2)),
-			JSON.stringify(ports.service.taskStates().get(a.id)),
-		);
 		expect(ports.service.escalation(2)?.screening).toBeDefined();
 		const shown = await viaSocket(
 			service,
@@ -11325,10 +11376,10 @@ describe("devhub --tell extensions", () => {
 	function withExtensions() {
 		const h = setup();
 		const forgotten: string[] = [];
-		const refreshed: boolean[] = [];
+		const refreshed: string[] = [];
 		Object.assign(h.ports, {
 			extensions: {
-				status: (refresh: boolean) => {
+				status: (refresh: string) => {
 					refreshed.push(refresh);
 					return Promise.resolve(rows);
 				},
@@ -11353,7 +11404,7 @@ describe("devhub --tell extensions", () => {
 			"o/app  v1.0.0  installed  enabled  v1.1.0 available",
 		);
 		await run(["extensions", "update"]);
-		expect(refreshed).toEqual([false, true]);
+		expect(refreshed).toEqual(["daily", "now"]);
 		expect((await run(["extensions", "forget", "o/app"])).message).toMatch(
 			/を忘れました/u,
 		);

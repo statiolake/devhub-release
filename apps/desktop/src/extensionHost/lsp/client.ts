@@ -1076,6 +1076,9 @@ export class LspClient {
         ...(config.statusCommand === undefined
           ? {}
           : { statusCommand: config.statusCommand }),
+        ...(config.statusPage === undefined
+          ? {}
+          : { statusPage: config.statusPage }),
         state,
         ...(message === undefined ? {} : { message }),
         ...(status === undefined ? {} : { status }),

@@ -210,7 +210,6 @@ export const PageApp = memo(function PageApp({
             appearance={view.appearance}
             hideTitle
             hidden={!visible}
-            takesFocus={focused}
           />
         </>
       ) : (

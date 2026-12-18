@@ -256,10 +256,11 @@ export function ConversationPane({
           savedDraft={draft}
           issues={issues}
           composerSend={composerSend}
+          kept={`conversation:${agentId}`}
         />
       </SourceClock.Provider>
     ),
-    [transcript, actions, hidden, label, draft, issues, clock],
+    [transcript, actions, hidden, label, draft, issues, clock, agentId],
   );
   // What the conversation's switches are, in the window's status bar: on
   // the right, quiet at rest, lit while on. The Workspace's terminal and

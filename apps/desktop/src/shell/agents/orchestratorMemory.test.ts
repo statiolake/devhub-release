@@ -1,6 +1,7 @@
 /**
- * The left pane's memory keeps nothing of a task or an escalation the board
- * no longer shows (`releaseOrchestratorMemory`): a done task holds nothing.
+ * The left pane's memory keeps nothing of a task the board no longer shows
+ * (`releaseOrchestratorMemory`): a done task holds nothing, and the unsent
+ * answers that went with it are returned, to be said.
  */
 
 import { afterEach, describe, expect, it } from "vitest";
@@ -19,7 +20,11 @@ function used(id: number): void {
   memory.instructions.set(id, "これも");
   memory.instructed.add(id);
   memory.pictures.set(`instruct ${String(id)}`, []);
-  memory.drafts.set(id + 1000, "答え");
+  memory.drafts.set(id + 1000, {
+    question: { id: id + 1000, taskId: id } as EscalationWire,
+    text: "答え",
+    parked: false,
+  });
   memory.pictures.set(`answer ${String(id + 1000)}`, []);
 }
 
@@ -65,7 +70,7 @@ describe("the pane's memory of finished work", () => {
     });
   });
 
-  it("says when an unsent answer went, once", () => {
+  it("returns an unsent answer that went with its task, once", () => {
     used(1);
     used(2);
     const board = {
@@ -74,13 +79,29 @@ describe("the pane's memory of finished work", () => {
       inProgress: [],
       waiting: [],
     };
-    expect(releaseOrchestratorMemory(board)).toBe(true);
+    expect(
+      releaseOrchestratorMemory(board).map((one) => one.question.id),
+    ).toEqual([1001]);
     expect([...memory.drafts.keys()]).toEqual([1002]);
     expect([...memory.pictures.keys()].sort()).toEqual([
       "answer 1002",
       "instruct 2",
     ]);
-    expect(releaseOrchestratorMemory(board)).toBe(false);
+    expect(releaseOrchestratorMemory(board)).toEqual([]);
+  });
+
+  it("keeps an unsent answer whose question left the board while its task is on it (held, it comes back)", () => {
+    used(1);
+    expect(
+      releaseOrchestratorMemory({
+        revision: 2,
+        answer: [{ id: 1, escalations: [] } as unknown as TaskWire],
+        inProgress: [],
+        waiting: [],
+      }),
+    ).toEqual([]);
+    expect(memory.drafts.get(1001)?.text).toBe("答え");
+    expect(memory.pictures.has("answer 1001")).toBe(true);
   });
 
   it("lets nothing go on a board main has not published (the page's first, no orchestrator)", () => {
@@ -93,7 +114,7 @@ describe("the pane's memory of finished work", () => {
         inProgress: [],
         waiting: [],
       }),
-    ).toBe(false);
+    ).toEqual([]);
     expect(sizes()).toEqual(before);
   });
 });

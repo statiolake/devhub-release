@@ -21,6 +21,7 @@ import {
 	type ExtensionInstalledWire,
 	type ExtensionRuntimeWire,
 	type ExtensionStatusWire,
+	type UpdateAsk,
 } from "../../ipc/extensions.js";
 import { approvedFor, asked, asks } from "./approval.js";
 import { checkExtensionConfig, type LinkCandidate } from "./checks.js";
@@ -150,11 +151,11 @@ export class ExtensionService {
 	 * Every configured extension, then each installed one the settings do
 	 * not name (`not-in-settings`, at its locked tag).
 	 */
-	async status(refresh: boolean): Promise<readonly ExtensionStatusWire[]> {
+	async status(updates: UpdateAsk): Promise<readonly ExtensionStatusWire[]> {
 		const config = this.#options.config();
 		const configured = await Promise.all(
 			Object.entries(config).map(([repository, one]) =>
-				this.#row(repository, one, refresh),
+				this.#row(repository, one, updates),
 			),
 		);
 		const unnamed = this.#options
@@ -231,12 +232,12 @@ export class ExtensionService {
 	async #row(
 		repository: string,
 		config: Config["extensions"][string],
-		refresh: boolean,
+		updates: UpdateAsk,
 	): Promise<ExtensionStatusWire> {
 		const update = await this.#updates.check(
 			repository,
 			config.version,
-			refresh,
+			updates,
 		);
 		const local = this.#local(repository, config);
 		const runtime =
@@ -245,8 +246,8 @@ export class ExtensionService {
 				: undefined;
 		return {
 			...local,
-			...(update.kind === "available" ? { available: update.tag } : {}),
-			...(update.kind === "unknown" ? { updateError: update.reason } : {}),
+			...(update?.kind === "available" ? { available: update.tag } : {}),
+			...(update?.kind === "unknown" ? { updateError: update.reason } : {}),
 			...(runtime === undefined ? {} : { runtime }),
 		};
 	}
@@ -332,13 +333,13 @@ export class ExtensionService {
 		}
 		lock.recordApproval(repository, asked(manifest.manifest));
 		this.#options.changed?.();
-		return this.status(false);
+		return this.status("daily");
 	}
 
 	/** Retry: a part down past the restart rule is started afresh. */
 	async retry(repository: string): Promise<readonly ExtensionStatusWire[]> {
 		await this.#options.retry?.(repository);
-		return this.status(false);
+		return this.status("daily");
 	}
 }
 

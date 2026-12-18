@@ -5,10 +5,13 @@
  *
  * # Paint order
  *
- * The browsers' pages are `<webview>`s in a layer before this root
- * (`side/webviewLayer.ts`), so everything here paints over them. The shell
- * region is in the flow (not positioned): its ground is painted with the
- * root's, under the webviews. Every other region is positioned and makes no
+ * The browsers' pages are native views of main's over the whole document
+ * (`main/browser/tabViews.ts`); while anything floats (the float layer after
+ * this root shows something, `floats.ts`, or the Sidebar is lifted), every
+ * page is a still of itself in a layer before this root
+ * (`pageHost/browserPlaces.ts`), so everything here paints over it. The
+ * shell region is in the flow (not positioned): its ground is painted with
+ * the root's, under the stills. Every other region is positioned and makes no
  * stacking context (`document.css`), so what is in it — a popover, a menu, a
  * divider — sits in the document's one stacking order (`tokens.css`) and
  * paints over the regions drawn after it: a popup is never trapped under a
@@ -42,7 +45,7 @@ import { SidebarApp } from "../sidebar/SidebarApp";
 import { AgentsApp, ConversationsApp } from "../agents/AgentsApp";
 import { PaneApp } from "../pane/PaneApp";
 import { PageApp } from "../pane/PageApp";
-import { WebviewLayer, type Rect } from "../pageHost/webviewLayer";
+import { BrowserPlaces } from "../pageHost/browserPlaces";
 import { FloatHost } from "../components/shell/floatHost";
 import { PickerApp } from "../picker/PickerApp";
 import { resumePicker } from "../picker/resume";
@@ -50,10 +53,9 @@ import { ToastsApp } from "../toasts/ToastsApp";
 import { TooltipApp } from "../tooltip/TooltipApp";
 import { mountEditor } from "../../editor/page/mount";
 import { wearEditorTheme } from "../../editor/monaco/theme";
-import { useWindowLayout } from "./arrangement";
+import { useWindowLayout, windowLayout } from "./arrangement";
 import { shellBridge } from "./bridge";
 import {
-  mayTakeFocus,
   placedRegion,
   placeAgain,
   registerRegion,
@@ -67,18 +69,16 @@ import { DocumentCommandLine } from "./DocumentCommandLine";
 import { Region } from "./Region";
 import { StatusBar } from "../statusBar/StatusBar";
 import { StatusPage } from "../statusBar/registry";
-import {
-  regionKey,
-  statusBarRect,
-  statusPage,
-  surfaceRect,
-} from "../../model/windowLayout";
+import { regionKey, statusBarRect, statusPage } from "../../model/windowLayout";
 import { useGlanceLeft, usePaneMotion } from "./paneGlide";
 import { useLingering } from "../motion";
 import type { OpenModal } from "../../ipc/contract";
 import { watchSlots } from "./slots";
 import { editorTreeOptions } from "./editorTree";
+import { StatusPageCard } from "../pageHost/PageHostPages";
 import { documentModel, useModel } from "../model/documentModel";
+import { floatLayer } from "./floats";
+import { createPortal } from "react-dom";
 import "./document.css";
 
 /** The Agent panes' zoom, from the appearance (`terminalZoom`). */
@@ -107,7 +107,7 @@ function ShellRegion() {
 }
 
 /**
- * A Workspace's Editor, mounted once in its region and kept: it reads the
+ * A Workspace's Editor, mounted once in its region and stopped as it goes: it reads the
  * Workspace's tree from the projection, newest revision only, and its
  * windows' slots (`slots.ts`).
  */
@@ -123,14 +123,26 @@ function EditorRegion({
     const own = element.current;
     if (own === null) throw new Error("an Editor region has no element");
     const bridge = shellBridge();
-    void mountEditor(own, bridge.editor(instance), {
+    const stop = mountEditor(own, bridge.editor(instance), {
       instance,
-      mayFocus: mayTakeFocus,
       ...editorTreeOptions(bridge, workspaceId),
       statusKey: (window) => `page:${workspaceId}:editor:${String(window)}`,
+      pageCard: (repository, title) => (
+        <StatusPageCard
+          workspaceId={workspaceId}
+          repository={repository}
+          title={title}
+        />
+      ),
     });
-    // Not unmounted: the Editor lives while its instance does, and its
-    // region goes with it.
+    // Its region going (its Workspace's pages discarded, or the page made
+    // again as a new instance): it stops hearing the tree and the slots,
+    // which the next Editor of the Workspace is given.
+    return () => {
+      void stop.then((stopped) => {
+        stopped();
+      });
+    };
   }, [instance, workspaceId]);
   return <div ref={element} className="editor-region" />;
 }
@@ -181,56 +193,51 @@ function ModalLayer() {
     return registerRegion({ kind: "picker" }, element);
   }, [element]);
   if (!open) return null;
-  return (
+  // A float of the window's: in the float layer (`floats.ts`).
+  return createPortal(
     <div ref={setElement} className="modal-layer">
       {drawn.map(({ item, leaving }) => (
         <ModalSlot key={item.id} modal={item} leaving={leaving} />
       ))}
-    </div>
+    </div>,
+    floatLayer(document),
   );
 }
 
-/** The browsers' pages, in the layer under every region. */
-function useWebviews(ground: Rect): WebviewLayer | undefined {
-  const [layer, setLayer] = useState<WebviewLayer | undefined>(undefined);
-  const groundNow = useRef(ground);
-  groundNow.current = ground;
+/** The browsers' pages: where each is seen, and its still in the layer under every region. */
+function useBrowserPlaces(): BrowserPlaces | undefined {
+  const [places, setPlaces] = useState<BrowserPlaces | undefined>(undefined);
   useEffect(() => {
-    const element = document.getElementById("webviews");
+    const element = document.getElementById("browser-stills");
     if (element === null)
-      throw new Error("the document has no #webviews layer");
+      throw new Error("the document has no #browser-stills layer");
     const bridge = shellBridge();
-    const made = new WebviewLayer(element, {
+    const made = new BrowserPlaces(element, {
       bridge: {
-        browserGuestAttached: bridge.browserGuestAttached,
-        browserPageClosed: bridge.browserPageClosed,
-        raiseFailure: bridge.raiseFailure,
-        // A tab's page goes at the frame the arrangement that moves its
-        // panes to another tab is drawn (`atFrame`): never a frame of an
-        // empty pane between them (#286).
-        onBrowserGuests: (listener) =>
-          bridge.onBrowserGuests((wire) => {
-            documentModel().atFrame(() => {
-              listener(wire);
-            });
-          }),
+        browserPlaces: bridge.browserPlaces,
+        onBrowserStill: bridge.onBrowserStill,
+        focusBrowserPage: bridge.focusBrowserPage,
+        onBrowserTargetUrl: bridge.onBrowserTargetUrl,
       },
       shown: browserPageShown,
-      ground: () => groundNow.current,
+      // The floating Sidebar is a region, never moved into the float layer
+      // (`floats.ts`): while it is lifted over the content, it floats.
+      lifted: () =>
+        windowLayout(documentModel().get()).state?.sidebar.overlay === true,
     });
     setBrowserPages((workspaceId, tab) => made.page(workspaceId, tab));
     // A browser tab's page is laid over its pane's slot (`slots.ts`).
     const off = watchSlots("browser", (workspaceId, tab, element) => {
       made.slot(workspaceId, Number(tab), element);
     });
-    setLayer(made);
+    setPlaces(made);
     return () => {
       off();
       setBrowserPages(() => undefined);
       made.dispose();
     };
   }, []);
-  return layer;
+  return places;
 }
 
 /**
@@ -351,13 +358,7 @@ export function ShellDocument() {
   // Where the grounds of panes that were are drawn while panes move.
   const ghosts = useRef<HTMLDivElement>(null);
   const zoom = usePaneZoom();
-  // The ground: the content area's (`.surface`), the whole window before
-  // main said the layout.
-  const webviews = useWebviews(
-    state === undefined
-      ? { x: 0, y: 0, width: size.width, height: size.height }
-      : surfaceRect(size, state),
-  );
+  const browserPages = useBrowserPlaces();
 
   // The person's bindings in the Editor's modes, for every Editor and code
   // view of this document (`editor/page/personKeymap.ts`).
@@ -408,10 +409,10 @@ export function ShellDocument() {
     [],
   );
 
-  // Every webview laid out again when any region moved, came or went.
+  // Every browser page laid again when any region moved, came or went.
   useLayoutEffect(() => {
-    webviews?.place();
-  }, [webviews, regions, size, state]);
+    browserPages?.place();
+  }, [browserPages, regions, size, state]);
 
   usePaneMotion(regions, layout.input, ghosts);
   // A glance that leaves: its page's region stays, inert, for its leaving
@@ -506,12 +507,15 @@ export function ShellDocument() {
       <PageBoundary>
         <ToastsApp />
       </PageBoundary>
-      <PageBoundary>
-        <TooltipApp
-          windowSize={size}
-          column={state === undefined ? 0 : sidebarTrailingEdge(size, state)}
-        />
-      </PageBoundary>
+      {createPortal(
+        <PageBoundary>
+          <TooltipApp
+            windowSize={size}
+            column={state === undefined ? 0 : sidebarTrailingEdge(size, state)}
+          />
+        </PageBoundary>,
+        floatLayer(document),
+      )}
     </>
   );
 }

@@ -1072,9 +1072,10 @@ function hostFor(
 	return new BrowserHost({
 		userData,
 		shell: () => ({
-			window: {} as Electron.BrowserWindow,
-			// The document: told its webviews and what is over a page, which
-			// these tests do not read.
+			// No window to lay pages in: these tests make none.
+			window: { isDestroyed: () => true } as unknown as Electron.BrowserWindow,
+			// The document: told where pages are and what is over a page,
+			// which these tests do not read.
 			contents: {
 				isDestroyed: () => false,
 				send: () => undefined,
@@ -1088,6 +1089,8 @@ function hostFor(
 			},
 			pageHostWorkspaces: () => [...pages.keys()],
 			browserOnScreen: () => false,
+			mayMoveKeyboard: () => false,
+			giveDocumentKeys: () => undefined,
 		}),
 		showTab: () => undefined,
 		showBeside: () => undefined,
@@ -1601,6 +1604,37 @@ describe("a URL handed outside DevHub", () => {
 			await host.askExternal("w1", ZOOM);
 			expect(waiting("w1")).toHaveLength(1);
 			expect(handedOut).toEqual([ZOOM]);
+		});
+
+		it("is one question per tab's page, however many links it tries by itself, and never takes the keys (#370)", async () => {
+			const { host, inside, shown, waiting, answer } = asking();
+			const focused: boolean[] = [];
+			vi.spyOn(host as never, "showFront").mockImplementation(((
+				id: string,
+				focus: boolean,
+			) => {
+				shown.push(id);
+				focused.push(focus);
+			}) as never);
+			// A Slack tab opened again at start: a new deep link each try.
+			await host.askExternal("w1", "slack://open?t=1", "page", 7);
+			await host.askExternal("w1", "slack://open?t=2", "page", 7);
+			await host.askExternal("w1", "slack://open?t=3", "page", 7);
+			expect(waiting("w1").map((one) => one.url)).toEqual(["slack://open?t=1"]);
+			expect(focused).toEqual([false]);
+			// Another tab's page is a question of its own.
+			await host.askExternal("w1", "slack://other", "page", 8);
+			expect(waiting("w1")).toHaveLength(2);
+			await answer("w1", false);
+			// Declined, and the page tries another link by itself: not asked.
+			await host.askExternal("w1", "slack://open?t=4", "page", 7);
+			expect(waiting("w1").map((one) => one.url)).toEqual(["slack://other"]);
+			expect(handedOut).toEqual([]);
+			// The person acts in a page: the tab's next link is asked.
+			inside.outside.personActed();
+			await host.askExternal("w1", "slack://open?t=5", "page", 7);
+			expect(waiting("w1")).toHaveLength(2);
+			expect(handedOut).toEqual([]);
 		});
 
 		it("is never asked when the question cannot be shown, and can be asked again", async () => {

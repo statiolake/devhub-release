@@ -183,6 +183,7 @@ function PromptSheet({
 }) {
   return (
     <Picker
+      preview="none"
       title={prompt.title}
       question={prompt.question}
       step={controls.step}

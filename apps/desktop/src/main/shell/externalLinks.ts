@@ -24,7 +24,6 @@
  */
 
 import { isFrameOf } from "./framesProtocol.js";
-import { electron } from "../electron.js";
 import { SHELL_SCHEME } from "./shellPageProtocol.js";
 import { DIAGRAMS_PAGE } from "../../ipc/origins.js";
 
@@ -44,21 +43,40 @@ let opener:
 	| undefined;
 
 /**
- * The app's one way to open a link (`AppController.openLink`). Until it is
- * set no Workspace exists, so there is no browser of DevHub's to open one in:
- * the system's handler takes it.
+ * The links a page let go of before the link opener was set, in order:
+ * handed to it the moment it is (`setLinkOpener`).
+ */
+const waiting: { readonly url: string; readonly from: Electron.WebContents }[] =
+	[];
+
+/**
+ * The app's one way to open a link (`AppController.openLink`): its one
+ * rule for a URL leaving DevHub (`outsideLinks.ts`) — a web page in
+ * DevHub's own browser, another app's scheme only once the person says so
+ * in the browser's pane, a refusal said to the person. A link let go of
+ * before it is set waits for it, and goes the same way then: no URL is
+ * ever handed to the system's handler from here, whatever the timing
+ * (the owner: 「セキュリティは十分配慮して。ローカルファイルとかも信頼してないと
+ * 開かないように。」).
  */
 export function setLinkOpener(
 	open: (url: string, from: Electron.WebContents) => Promise<void>,
 ): void {
 	opener = open;
+	for (const one of waiting.splice(0)) leave(one.url, one.from);
 }
 
 function leave(url: string, from: Electron.WebContents): void {
-	const open =
-		opener ??
-		((link: string) => electron.shell.openExternal(link) as Promise<void>);
-	void open(url, from).catch((error: unknown) => {
+	if (opener === undefined) {
+		// Not lost and not opened behind the person's back: it waits for the
+		// app's link opener, which asks or refuses as it does for any link.
+		waiting.push({ url, from });
+		console.warn(
+			`[devhub] ${url} waits for DevHub to finish starting before it is opened`,
+		);
+		return;
+	}
+	void opener(url, from).catch((error: unknown) => {
 		console.error(`[devhub] ${url} could not be opened`, error);
 	});
 }
@@ -90,7 +108,7 @@ export function staysInItsFrame(url: string): boolean {
  *
  * Called for the window's one document (`shellWindow.ts`): it never
  * navigates and opens no window; a link out goes to the link opener. A
- * browser tab is a guest with rules of its own (`browser/webviews.ts`).
+ * browser tab is a guest with rules of its own (`browser/pagePolicy.ts`).
  */
 export function sendLinksToTheBrowser(contents: Electron.WebContents): void {
 	contents.setWindowOpenHandler(({ url }) => {

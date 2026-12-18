@@ -321,7 +321,7 @@ export interface Judgement {
 
 /** The line every refusal of the rule table ends with: the way to say it is wrong. */
 export function troubleLine(task: number | undefined): string {
-	return `断られたのがおかしいと思うなら devhub --tell trouble new "<題>" --body - --task ${task === undefined ? "<タスク>" : String(task)} で困りごととして知らせてください。`;
+	return `断られたのがおかしいと思うなら devhub --tell trouble new --title "<題>" --body - --task ${task === undefined ? "<タスク>" : String(task)} で困りごととして知らせてください。`;
 }
 
 /** What the rule table says of `command` from a session of `context`. */

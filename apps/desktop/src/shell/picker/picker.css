@@ -1,10 +1,16 @@
 /*
- * The modal layer (`ShellDocument.tsx`, `PickerApp.tsx`): over every region
- * and every page's webview while a question is open, and clear. A picker
+ * The modal layer (`ShellDocument.tsx`, `PickerApp.tsx`): in the float
+ * layer, over every region and every browser page (the pages are stills
+ * while it is up, `window/floats.ts`) while a question is open, and clear. A picker
  * dims nothing; a dialog brings its own scrim (`.mac-dialog-scrim`).
  */
 .modal-layer {
   position: fixed;
-  z-index: var(--z-sheet);
   inset: 0;
+}
+
+/* A float of the window's: its tier is in the float layer
+   (`window/floats.ts`), and nowhere else. */
+:where(#floats) .modal-layer {
+  z-index: var(--z-sheet);
 }

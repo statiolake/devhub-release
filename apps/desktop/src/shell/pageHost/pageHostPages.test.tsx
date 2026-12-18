@@ -56,9 +56,7 @@ function draw(ui: ReactNode) {
 }
 
 beforeAll(() => {
-  (window as unknown as { devhub: unknown }).devhub = {
-    onBrowserOverlay: () => () => undefined,
-  };
+  (window as unknown as { devhub: unknown }).devhub = {};
   globalThis.ResizeObserver ??= class {
     observe(): void {}
     unobserve(): void {}
@@ -89,6 +87,29 @@ describe("an extension's page in a pane", () => {
     expect(page?.shown).toBe(false);
     drawn.unmount();
     expect(pageHostSurface(AREA).pages.has("me/lazy")).toBe(false);
+  });
+
+  it("drawn in a second place under an id of its own (a status item's card), is a page of its own: closing it leaves the pane's open", () => {
+    const pane = draw(
+      <ExtensionPageFrame repository="me/two" title="Two" visible={false} />,
+    );
+    const card = render(
+      <InArea>
+        <ExtensionPageFrame
+          repository="me/two"
+          id="status:me/two"
+          title="Two"
+          visible
+        />
+      </InArea>,
+    );
+    const pages = pageHostSurface(AREA).pages;
+    expect(pages.get("status:me/two")?.extension).toBe("me/two");
+    expect(pages.get("status:me/two")?.shown).toBe(true);
+    card.unmount();
+    expect(pages.has("status:me/two")).toBe(false);
+    expect(pages.has("me/two")).toBe(true);
+    pane.unmount();
   });
 
   it("on screen: drawn, shown, and its keys the page's", () => {

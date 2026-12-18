@@ -26,12 +26,6 @@ export interface TerminalSurfaceProps {
    * is shown.
    */
   readonly hidden?: boolean;
-  /**
-   * Whether it may take the keyboard by itself (coming on screen, attached):
-   * of a layout's panes, only the one with the keyboard. When it turns true
-   * the surface takes it, if its region has the keyboard. Default true.
-   */
-  readonly takesFocus?: boolean;
 }
 
 export { ControlTerminalSurface as TerminalSurface } from "./control/ControlTerminalSurface";

@@ -12,7 +12,7 @@ vi.mock("../electron.js", () => ({
 	},
 }));
 
-const { sendLinksToTheBrowser, staysInItsFrame } = await import(
+const { sendLinksToTheBrowser, setLinkOpener, staysInItsFrame } = await import(
 	"./externalLinks.js"
 );
 
@@ -85,8 +85,20 @@ describe("the window's document", () => {
 			"https://example.com/w",
 		])
 			expect(windowOpen!({ url }).action, url).toBe("deny");
-		// Only the web left the app, to the link opener (here the system's);
-		// a local file is never handed on.
-		expect(opened).toEqual(["https://example.com/", "https://example.com/w"]);
+		// Before the app's link opener is set, nothing goes to the system's
+		// handler: the links wait for it, then go its way (the person asked,
+		// or refused with why) — never past it, whatever the timing.
+		expect(opened).toEqual([]);
+		const handed: string[] = [];
+		setLinkOpener((url) => {
+			handed.push(url);
+			return Promise.resolve();
+		});
+		// Only the web left the page, to the link opener; a local file is
+		// never handed on.
+		expect(handed).toEqual(["https://example.com/", "https://example.com/w"]);
+		navigate("mailto:a@example.com");
+		expect(handed.at(-1)).toBe("mailto:a@example.com");
+		expect(opened).toEqual([]);
 	});
 });

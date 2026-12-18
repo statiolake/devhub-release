@@ -1,6 +1,7 @@
 import { SILENT_TURN_MS } from "../../model/memberState.js";
 import { SAVING_FORK_CAP } from "./mode.js";
 import { answerAbout, answeredNext } from "./events.js";
+import { WordsUnread, type UnreadWords } from "./leaderWords.js";
 import { INJECTED_TEXTS } from "../../model/injectedTexts.js";
 import { describe, expect, it } from "vitest";
 import { DEFAULT_ORCHESTRATOR } from "../../model/orchestratorSettings.js";
@@ -128,6 +129,8 @@ function pool(
 		pinned?: (events: readonly OrchestratorEvent[]) => boolean;
 		/** What a send to the router settles to; absent: taken at once. */
 		routerSend?: () => Promise<{ written?: number } | false>;
+		/** The reading of a leader turn's last words for the master (#183). */
+		readWords?: ForkPorts["readWords"];
 	} = {},
 ) {
 	const inits: string[] = [];
@@ -161,6 +164,11 @@ function pool(
 	/** The person's pictures with each message routed to the router. */
 	const routedPictures: (readonly string[])[] = [];
 	const summaries = new Map<string, string | undefined>();
+	/** The message each fork's turn is on (`ForkTurn.asked`); absent: not said. */
+	const asked = new Map<string, string>();
+	const logs: string[] = [];
+	/** The last words that could not be checked, with the task each was on. */
+	const unread: [UnreadWords, number][] = [];
 	const clock = { now: 1_000_000 };
 	const timers: { ms: number; run: () => void; live: boolean }[] = [];
 	const state = {
@@ -196,11 +204,17 @@ function pool(
 		},
 		// Its conversation: a turn over once the test ended it (`finish`).
 		finished: (id) =>
-			Promise.resolve(
-				summaries.has(id)
+			Promise.resolve({
+				...(summaries.has(id)
 					? { over: true, text: summaries.get(id) }
-					: { over: false, text: undefined },
-			),
+					: { over: false, text: undefined }),
+				...(asked.has(id) ? { asked: asked.get(id)! } : {}),
+			}),
+		...(options.readWords === undefined
+			? {}
+			: { readWords: options.readWords }),
+		unread: (one, taskId) => unread.push([one, taskId]),
+		log: (line) => logs.push(line),
 		close: (id) => closed.push(id),
 		now: () => clock.now,
 		deliver: (_agent, text, pictures, origin) => {
@@ -279,6 +293,9 @@ function pool(
 		state,
 		finish,
 		summaries,
+		asked,
+		logs,
+		unread,
 		clock,
 		dropped,
 		letGo,
@@ -1169,10 +1186,16 @@ describe("a fork's turn, from its conversation", () => {
 		expect(forkTurnOf([...history, user("/make-progress …")])).toEqual({
 			over: false,
 			text: undefined,
+			asked: "/make-progress …",
 		});
 		expect(
 			forkTurnOf([...history, user("/make-progress …"), said("見ている")]),
-		).toEqual({ over: false, text: "見ている", did: "[assistant] 見ている" });
+		).toEqual({
+			over: false,
+			text: "見ている",
+			asked: "/make-progress …",
+			did: "[assistant] 見ている",
+		});
 		expect(
 			forkTurnOf([
 				...history,
@@ -1183,6 +1206,7 @@ describe("a fork's turn, from its conversation", () => {
 		).toEqual({
 			over: true,
 			text: "送り返した",
+			asked: "/make-progress …",
 			// What it did on its delivery (its account, kept on the rung it
 			// took: statiolake/devhub#253) — never the router's past.
 			did: "[assistant] 送り返した",
@@ -1190,6 +1214,7 @@ describe("a fork's turn, from its conversation", () => {
 		expect(forkTurnOf([...history, user("/make-progress …"), ended])).toEqual({
 			over: true,
 			text: undefined,
+			asked: "/make-progress …",
 		});
 		// The delivery recorded as the command line it invokes.
 		const command = {
@@ -1203,10 +1228,12 @@ describe("a fork's turn, from its conversation", () => {
 		expect(forkTurnOf([...history, command])).toEqual({
 			over: false,
 			text: undefined,
+			asked: "c",
 		});
 		expect(forkTurnOf([...history, command, said("判定した"), ended])).toEqual({
 			over: true,
 			text: "判定した",
+			asked: "c",
 			did: "[assistant] 判定した",
 		});
 	});
@@ -2346,5 +2373,115 @@ describe("the person's pictures in a delivery (docs/orchestrator.md, 「Pictures
 		await tick();
 		expect(run.routed).toEqual(one.texts);
 		expect(run.routedPictures).toEqual([["/k/a.png", "/k/b.png"]]);
+	});
+});
+
+// statiolake/project-items#183: the master reads the board, not a fork's
+// last words — a remark or a question it ends with was read by no one.
+describe("a fork's last words, read for the master", () => {
+	const NOTE_HEAD =
+		"システム: この番の最後に書いた次の言葉は、マスターに届いていません";
+
+	it("tells a fork whose words are for the master once, keeps it open for its reply, then closes it with both", async () => {
+		const read: string[] = [];
+		const run = pool({
+			readWords: (text) => {
+				read.push(text);
+				return Promise.resolve("master");
+			},
+		});
+		run.forks.offer(ORCH, delivery(answered(12, 7, "はい")));
+		await tick();
+		run.asked.set("fork-1", "m1");
+		await run.finish(
+			"fork-1",
+			"!12 を代理回答した。マスター、%7 の方針はこれでよいですか？",
+		);
+		expect(read).toEqual([
+			"!12 を代理回答した。マスター、%7 の方針はこれでよいですか？",
+		]);
+		expect(run.closed).toEqual([]);
+		expect(run.overs).toEqual([]);
+		expect(run.routed).toHaveLength(1);
+		expect(run.routed[0]).toContain(NOTE_HEAD);
+		expect(run.routed[0]).toContain(
+			"> !12 を代理回答した。マスター、%7 の方針はこれでよいですか？",
+		);
+		expect(run.routed[0]).toContain("escalation new --task");
+		// Idle before the note is in its conversation: not over.
+		run.forks.observe([{ id: "fork-1", status: "idle" }]);
+		await tick();
+		expect(run.closed).toEqual([]);
+		// Its reply to the note: never read again, closed with both words.
+		run.asked.set("fork-1", "m2");
+		await run.finish("fork-1", "!13 で上げた");
+		expect(read).toHaveLength(1);
+		expect(run.routed).toHaveLength(1);
+		expect(run.closed).toEqual(["fork-1"]);
+		expect(run.overs).toHaveLength(1);
+		const done = run.logs.find((line) => line.includes("fork-1 done"));
+		expect(done).toContain("マスター、%7 の方針はこれでよいですか？");
+		expect(done).toContain("(システムの指摘への返事) !13 で上げた");
+	});
+
+	it("closes a fork whose words are only its record, as before", async () => {
+		const run = pool({ readWords: () => Promise.resolve("record") });
+		run.forks.offer(ORCH, delivery(answered(12, 7, "はい")));
+		await tick();
+		await run.finish("fork-1", "!12 を代理回答した");
+		expect(run.closed).toEqual(["fork-1"]);
+		expect(run.routed).toEqual([]);
+	});
+
+	it("closes a fork whose words could not be checked, and raises them as a trouble", async () => {
+		const run = pool({
+			readWords: () =>
+				Promise.reject(
+					new WordsUnread(
+						"no_profile",
+						"quick_text に使えるプロファイルがない",
+					),
+				),
+		});
+		run.forks.offer(ORCH, delivery(answered(12, 7, "はい")));
+		await tick();
+		await run.finish("fork-1", "マスターへ: 確認してください");
+		expect(run.closed).toEqual(["fork-1"]);
+		expect(run.routed).toEqual([]);
+		expect(run.unread).toHaveLength(1);
+		const [words] = run.unread[0]!;
+		expect(words.failure.kind).toBe("no_profile");
+		expect(words.text).toBe("マスターへ: 確認してください");
+		expect(words.who).toContain("!12 の対応");
+	});
+
+	it("closes a fork told whose note was not taken, on the turn it had", async () => {
+		const run = pool({
+			readWords: () => Promise.resolve("master"),
+			routerSend: () => Promise.resolve(false),
+		});
+		run.forks.offer(ORCH, delivery(answered(12, 7, "はい")));
+		await tick();
+		run.asked.set("fork-1", "m1");
+		await run.finish("fork-1", "マスターへ: 確認してください");
+		run.forks.observe([{ id: "fork-1", status: "idle" }]);
+		await tick();
+		expect(run.closed).toEqual(["fork-1"]);
+		expect(run.unread.map(([one]) => one.failure.kind)).toEqual(["not_taken"]);
+	});
+
+	it("reads no turn that ended with no words", async () => {
+		const read: string[] = [];
+		const run = pool({
+			readWords: (text) => {
+				read.push(text);
+				return Promise.resolve("master");
+			},
+		});
+		run.forks.offer(ORCH, delivery(answered(12, 7, "はい")));
+		await tick();
+		await run.finish("fork-1", "   ");
+		expect(run.closed).toEqual(["fork-1"]);
+		expect(read).toEqual([]);
 	});
 });

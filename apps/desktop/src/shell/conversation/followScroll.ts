@@ -49,6 +49,11 @@
  * reports means anything: its scrolls and resizes are ignored, and where it
  * was is put back when it is shown again — by entry, not by pixel, because the
  * pane may have been resized while it was parked.
+ *
+ * Given `kept`, where it was is also kept when the surface unmounts (its
+ * Workspace's pages discarded, `shell/window/keptViews.ts`), and the
+ * surface made again under the same name starts there, not following: put
+ * back on its entry as soon as that entry is drawn.
  */
 
 import {
@@ -60,6 +65,7 @@ import {
 } from "react";
 import { isChunk, topLevelEntry } from "./chunkElements";
 import { followGlide, type FollowGlide } from "./followGlide";
+import { keepView, takeView } from "../window/keptViews";
 
 /** How close to the end still counts as the end: sub-pixel scroll positions. */
 export const BOTTOM_SLACK_PX = 2;
@@ -165,13 +171,16 @@ function anchorOf(
   return { entry, offset: top - found.offsetTop };
 }
 
+/** Put the view back on `anchor`: whether its entry is drawn to be. */
 function restore(
   scroller: HTMLElement,
   content: HTMLElement,
   anchor: Anchor,
-): void {
+): boolean {
   const element = topLevelEntry(content, anchor.entry);
-  if (element) scroller.scrollTop = element.offsetTop + anchor.offset;
+  if (element === undefined) return false;
+  scroller.scrollTop = element.offsetTop + anchor.offset;
+  return true;
 }
 
 export interface FollowScroll {
@@ -192,6 +201,7 @@ export function useFollowScroll({
   hidden,
   revision,
   arrivals,
+  kept,
 }: {
   readonly scroller: RefObject<HTMLElement | null>;
   readonly content: RefObject<HTMLElement | null>;
@@ -204,12 +214,20 @@ export function useFollowScroll({
    * box that clips its block overflow (`.conversation-follow`).
    */
   readonly arrivals?: RefObject<number>;
+  /** The name its view is kept under while it is not mounted (`keptViews.ts`). */
+  readonly kept?: string;
 }): FollowScroll {
-  const [following, setFollowing] = useState(true);
+  // Where it was when a surface of the same name went: held there.
+  const [restored] = useState(() =>
+    kept === undefined ? undefined : takeView<Anchor>(kept),
+  );
+  const [following, setFollowing] = useState(restored === undefined);
   const [unseen, setUnseen] = useState(false);
   // Read by the observers without re-subscribing them on every change.
-  const followingNow = useRef(true);
-  const anchor = useRef<Anchor | undefined>(undefined);
+  const followingNow = useRef(restored === undefined);
+  const anchor = useRef<Anchor | undefined>(restored);
+  /** The kept place, until its entry is drawn and the view is put on it. */
+  const pending = useRef<Anchor | undefined>(restored);
   const glide = useRef<FollowGlide | undefined>(undefined);
   /** The draw just made added an entry: its follow glides. */
   const glideNext = useRef(false);
@@ -235,6 +253,13 @@ export function useFollowScroll({
       throw new Error("the conversation's scroller was not mounted");
     }
     element.toggleAttribute("data-following", followingNow.current);
+    /** The kept place put back, once there is a box and its entry is drawn. */
+    const putBack = () => {
+      const at = pending.current;
+      if (at === undefined || element.clientHeight === 0) return;
+      if (restore(element, inner, at)) pending.current = undefined;
+    };
+    putBack();
     const gliding = followGlide(inner);
     glide.current = gliding;
     /** Until when a scroll is the person's; a press holds it open. */
@@ -246,6 +271,12 @@ export function useFollowScroll({
     const intending = () => pressed || performance.now() < intentUntil;
     const onScroll = () => {
       if (element.clientHeight === 0) return;
+      // The kept place not put back yet: only the person moves the view
+      // from it, and then it is theirs.
+      if (pending.current !== undefined) {
+        if (!intending()) return;
+        pending.current = undefined;
+      }
       const atBottom = isAtBottom(element);
       if (followingNow.current && !intending()) {
         if (!atBottom) toBottom();
@@ -260,6 +291,7 @@ export function useFollowScroll({
     };
     const onResize = () => {
       if (element.clientHeight === 0) return;
+      putBack();
       const glides = glideNext.current;
       glideNext.current = false;
       if (!followingNow.current) return;
@@ -336,6 +368,18 @@ export function useFollowScroll({
     };
   }, [scroller, content, toBottom, setFollowingNow]);
 
+  // Unmounted: where it was, kept for the surface made again.
+  useLayoutEffect(
+    () => () => {
+      if (kept === undefined) return;
+      keepView(
+        kept,
+        followingNow.current ? undefined : (pending.current ?? anchor.current),
+      );
+    },
+    [kept],
+  );
+
   // New output, and being shown again. A following transcript is taken to
   // the end when its box is reported grown (above); a draw that added an
   // entry has that follow glide. Otherwise new output is flagged, and a
@@ -368,7 +412,8 @@ export function useFollowScroll({
       glideNext.current = newEntry && arrived && !shown;
       return;
     }
-    if (shown && anchor.current) restore(element, inner, anchor.current);
+    if (shown && anchor.current && pending.current === undefined)
+      restore(element, inner, anchor.current);
     if (arrived) setUnseen(true);
   }, [revision, hidden, scroller, content, toBottom, arrivals]);
 

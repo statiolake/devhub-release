@@ -17,7 +17,7 @@
  * tells main the draft at once (`flushDraft`).
  */
 
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   ConversationState,
   PendingId,
@@ -88,6 +88,39 @@ export function usePendingEdits(): {
 }
 
 /**
+ * The send to main from this conversation's own controls (the composer's
+ * Send and ⌘Return, a held message's Send now) that main has not answered
+ * yet, if one is. Another press meanwhile is the same send, not another:
+ * main takes the words or the held message only when it answers, and until
+ * then they are still shown as waiting, so a second press would send them
+ * twice or ask for a held message already gone. Cleared by main's answer,
+ * not by a timer.
+ */
+export interface SendInFlight {
+  /** The send on its way, while one is. */
+  readonly current: () => Promise<void> | undefined;
+  /** Make `sending` the send on its way until it settles. */
+  readonly track: (sending: Promise<void>) => Promise<void>;
+}
+
+export function useSendInFlight(): SendInFlight {
+  const inFlight = useRef<Promise<void> | undefined>(undefined);
+  return useMemo(
+    () => ({
+      current: () => inFlight.current,
+      track: (sending) => {
+        const tracked = sending.finally(() => {
+          if (inFlight.current === tracked) inFlight.current = undefined;
+        });
+        inFlight.current = tracked;
+        return tracked;
+      },
+    }),
+    [],
+  );
+}
+
+/**
  * The held messages, oldest first; nothing when none is held. Drawn again
  * only when they or the state change, not with each delta of the answer
  * above them.
@@ -97,6 +130,7 @@ export const QueuedMessages = memo(function QueuedMessages({
   state,
   reportEdit,
   flushDraft,
+  sending,
 }: {
   readonly pending: readonly PendingMessage[];
   readonly state: ConversationState;
@@ -104,6 +138,8 @@ export const QueuedMessages = memo(function QueuedMessages({
   readonly reportEdit: ReportEdit;
   /** Tell main the draft now: the keyboard left a message being changed. */
   readonly flushDraft: () => void;
+  /** The send from here main has not answered: Send now meanwhile does nothing. */
+  readonly sending: SendInFlight;
 }) {
   if (pending.length === 0) return null;
   const sendable = canSendNow(state);
@@ -121,6 +157,7 @@ export const QueuedMessages = memo(function QueuedMessages({
           total={pending.length}
           canSendNow={sendable}
           reportEdit={reportEdit}
+          sending={sending}
         />
       ))}
     </ol>
@@ -137,6 +174,7 @@ function PendingItem({
   total,
   canSendNow,
   reportEdit,
+  sending,
 }: {
   readonly message: PendingMessage;
   /** Its place in the queue, from 1. */
@@ -144,6 +182,7 @@ function PendingItem({
   readonly total: number;
   readonly canSendNow: boolean;
   readonly reportEdit: ReportEdit;
+  readonly sending: SendInFlight;
 }) {
   const {
     startEditingPending,
@@ -232,7 +271,10 @@ function PendingItem({
               title="今すぐ送信 — 実行中のターンが途中で受け取る"
               disabled={!canSendNow}
               onClick={() => {
-                void sendPendingNow(message.id).catch(reportFailure);
+                if (sending.current() !== undefined) return;
+                void sending
+                  .track(sendPendingNow(message.id))
+                  .catch(reportFailure);
               }}
             >
               <SendIcon />

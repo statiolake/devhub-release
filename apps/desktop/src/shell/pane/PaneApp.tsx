@@ -43,6 +43,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { createPortal } from "react-dom";
+import { useFloatSlot } from "../window/floats";
 import { motionMs, useLingering } from "../motion";
 import { agentStatus, unreadShows } from "../components/StatusMark";
 import type { AgentWire } from "../../ipc/appShell";
@@ -332,8 +334,10 @@ function TreeView({
         ),
         // The design's narrowest pane, in cells of this font.
         least: { cols: Math.ceil(PANE_LEAST_WIDTH / cell.width) },
+        // A fixed pane's pixels in cells (`LayoutArea.cell`).
+        cell: { width: cell.width, height: cell.height },
       };
-      const key = `${String(area.cols)}x${String(area.rows)}/${String(area.least.cols)}`;
+      const key = `${String(area.cols)}x${String(area.rows)}/${String(area.least.cols)}/${String(cell.width)}x${String(cell.height)}`;
       if (key === told) return;
       told = key;
       bridge.paneShown(workspaceId, area).catch(reportFailure);
@@ -387,6 +391,13 @@ function TreeView({
   const boxesRef = useRef(boxes);
   boxesRef.current = boxes;
   const rootRef = useRef<HTMLDivElement>(null);
+  // The tree's box: the drag's ghost is a float of the window's, drawn in
+  // the float layer over this box (`window/floats.ts`).
+  const [treeBox, setTreeBox] = useState<HTMLDivElement | null>(null);
+  const treeRef = useCallback((own: HTMLDivElement | null) => {
+    rootRef.current = own;
+    setTreeBox(own);
+  }, []);
   useEffect(() => {
     const move = (event: PointerEvent) => {
       const origin = rootRef.current?.getBoundingClientRect();
@@ -462,9 +473,10 @@ function TreeView({
       ghostRef.current.style.transform = `translate(${String(x - origin.left)}px, ${String(y - origin.top)}px)`;
   };
   const dragging = drag !== undefined;
+  const ghostSlot = useFloatSlot(dragging ? treeBox : null);
   useLayoutEffect(() => {
     if (dragging) placeGhost(ghostAt.current.x, ghostAt.current.y);
-  }, [dragging]);
+  }, [dragging, ghostSlot]);
   // A tab under the pointer for a moment is shown, so the place in it can
   // be chosen; the dwell is one tab's.
   const dwell = useRef<
@@ -670,7 +682,7 @@ function TreeView({
   );
 
   return (
-    <div className="app-shell pane-tree" ref={rootRef}>
+    <div className="app-shell pane-tree" ref={treeRef}>
       {strip ? (
         <TabStrip
           label={`${label} のタブ`}
@@ -887,13 +899,16 @@ function TreeView({
           style={px(item.rect)}
         />
       ))}
-      {drag === undefined ? null : (
-        <div className="pane-drag-ghost" ref={ghostRef} aria-hidden="true">
-          <span className="pane-drag-ghost-label">
-            {ghostLabel === "" ? "ペーン" : ghostLabel}
-          </span>
-        </div>
-      )}
+      {drag === undefined || ghostSlot === null
+        ? null
+        : createPortal(
+            <div className="pane-drag-ghost" ref={ghostRef} aria-hidden="true">
+              <span className="pane-drag-ghost-label">
+                {ghostLabel === "" ? "ペーン" : ghostLabel}
+              </span>
+            </div>,
+            ghostSlot,
+          )}
       {(shown?.seams ?? []).map((seam) => {
         const path = seam.path.join(".");
         const tab = layout?.active ?? 0;
@@ -907,8 +922,14 @@ function TreeView({
               previewLayout({ dividing: { workspaceId, tab, path, shares } });
             }}
             onCommit={(shares) => {
+              // In pixels: a fixed pane's size is the pixels it was given.
               bridge
-                .paneDivide(workspaceId, tab, seam.path, shares)
+                .paneDivide(
+                  workspaceId,
+                  tab,
+                  seam.path,
+                  shares.map((share) => share * seam.room),
+                )
                 .catch(reportFailure)
                 .finally(() => {
                   previewLayout({ dividing: null });

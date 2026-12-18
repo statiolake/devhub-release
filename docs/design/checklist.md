@@ -165,7 +165,7 @@ Re-read after the bar was built (`shell/statusBar/`).
 - [x] The completion menu's selected row keeps its kind's colour, and the guard holds the two lists equal (`editor/page/editor.css:503-870`; `designLanguage.test.ts`).
 - [x] L 1 "no 3px rules": the sheet draws no scrollbar. Monaco's slider is named in the one rule that draws every thumb (`shell/styles/tokens.css`, "Every scrollbar"), whose transparent border is the thumb's inset, not a rule.
 - [x] L 5 "states once": the sheet states none. The thumb under the pointer is the shared scrollbar rule's (`shell/styles/tokens.css`); the outline taken off inside Monaco is said for `:focus` alone, which covers the keys' focus (`editor/page/editor.css`, "Focus is the status line's"). The file tree's rows are `.mac-list-row` and state nothing.
-- [x] L 2 "heights": the command line's body has no preview height any more (it is the list alone, 640; a command's meaning is the completion menu's details, project-items #297). The Markdown preview reads `--leading` as the conversation's Markdown does (its headings set their own leading from the tokens); the others read `--leading` or `--leading-tight`; the file tree's rows are `--row-height`.
+- [x] L 2 "heights": the command line's body has no preview height any more (it is the list alone, `--picker-width`; a command's meaning is the completion menu's details, project-items #297). The Markdown preview reads `--leading` as the conversation's Markdown does (its headings set their own leading from the tokens); the others read `--leading` or `--leading-tight`; the file tree's rows are `--row-height`.
 - [x] L 1 "one ground inside a float": the Editor's question (`:s///c`) is the shared float (`.mac-float`) with the shared keycap (`.mac-keycap`); `.devhub-editor-notification` and the page's bare `kbd` rule are deleted, and the sheet says only where it stands (`editor/page/Question.tsx`; `editor/page/editor.css`, `.devhub-editor-question`).
 - [?] Gutter: numbers `--tertiary`, right-aligned, 16 before the text, the current line's in `--primary`, the severity's sign in the 16 before the number (`editor/monaco/options.ts:134` turns the glyph margin off): look at a file with an error.
 - [?] The current line is the wash across the pane, rounded only at the card's corner (`editor/monaco/options.ts:228`).
@@ -259,7 +259,7 @@ commit: the picker keeps the frame's two lines (boxes 8, ink 16, labels 40)
 instead of a menu's (4 and 12).
 
 - [x] One list control, one key table (`shell/components/shell/Picker.tsx`); the Editor's pickers mount it (`editor/page/picker/Picker.tsx:1-20`).
-- [x] The panel: `--raised`, `--radius-large`, hung `--space-2` under the title bar, 640 wide, 960 with a preview, never wider than the window less a gutter each side, no scrim (`shell/styles/macos.css:858-890`).
+- [x] The panel: `--raised`, `--radius-large`, hung `--space-2` under the title bar, one width (`--picker-width`, 960) with a preview or without, set aside from the start so a preview that comes later widens nothing; whether a preview column stands beside the list is the source's declaration (`PickerProps.preview`), there from the first frame or never (statiolake/project-items#320), never wider than the window less a gutter each side, no scrim (`shell/styles/macos.css:858-890`).
 - [x] Parts are parted by `--line-soft` (`shell/styles/macos.css:921`).
 - [x] The input is `--row-height-double` at `--text-title` with no edge (`shell/styles/macos.css:1014,1034`).
 - [x] Matched characters are semibold in the accent (`shell/styles/macos.css:1345`).
@@ -273,14 +273,14 @@ instead of a menu's (4 and 12).
 - [x] Row, height and padding: 28, or 44 with a second line, padded 0 by 8, parts 8 apart (`shell/styles/macos.css:440,463`); rows 2 apart (`:1070`).
 - [x] Question (header), padding: `--space-3` above and below and the gutter at each side (`shell/styles/macos.css`, `.picker-header`).
 - [x] Preview, padding: the gutter on every side (`shell/styles/macos.css`, `.picker-aside`).
-- [x] Preview, its body's height: 400 whatever the list holds, wherever the picker is hung (its layer, or a dialog's scrim as the MCP servers': statiolake/project-items#265) (`shell/styles/macos.css`, `.picker > .picker-body.has-aside`).
-- [x] Preview, the list's width beside it: 400, the preview the rest and never under 320, the picker 960 whatever hangs it (a dialog's 440 left the MCP servers' detail 40: statiolake/project-items#265); under 720 a dialog's sheet keeps its detail under the list (`shell/styles/macos.css`, `.picker:has(> .picker-body.has-aside)`, `.picker-body.has-aside > .picker-list`).
+- [x] Preview, its body's height: 400 whatever the list holds, wherever the picker is hung (its layer, or a dialog's scrim as the MCP servers': statiolake/project-items#265) (`shell/styles/macos.css`, `.picker.has-preview > .picker-body`).
+- [x] Preview, the list's width beside it: 400, the preview the rest and never under 320, the picker `--picker-width` whatever hangs it (a dialog's 440 left the MCP servers' detail 40: statiolake/project-items#265); under 720 a dialog's sheet keeps its detail under the list (`shell/styles/macos.css`, `.picker.has-preview`, `.picker.has-preview > .picker-body > .picker-list`).
 - [x] Foot, padding: `--space-2` by the gutter (`shell/styles/macos.css`, `.picker-footer`).
 - [x] Toolbar, padding: its controls from the inset, their ink on the gutter (`shell/styles/macos.css`, `.picker-toolbar`).
 - [x] Empty, padding: the sentence on the gutter (`shell/styles/macos.css`, `.picker-empty`).
 - [x] One left edge: the question, the input's glyph, a row's glyph, the preview and the foot start at 16; boxes (a row, a toolbar's control) at 8.
 - [x] One right edge: 16 for the count, the foot, a row's accessory (8 + the row's 8) and the preview.
-- [x] L "height: at most 10 rows, 8 two-line rows" (`shell/styles/macos.css`, `.picker-layer .picker-body:not(.has-aside) .picker-results`).
+- [x] L "height: at most 10 rows, 8 two-line rows" (`shell/styles/macos.css`, `.picker-layer .picker:not(.has-preview) .picker-results`).
 - [x] L "the picker is `--elevation-modal`" (`shell/styles/macos.css`, `.picker-layer > .picker`).
 - [?] L "nothing under a question says how a script would answer": read each question a picker asks (the note is printed with `white-space: pre-line`, `shell/styles/macos.css:1006`) for a `devhub …` form.
 - [x] P 7.2 names: no source in `shell/picker/` is named a sheet: each file and its component is named for what it is (`TabPicker.tsx`, `QuickPick.tsx`, `ThemePicker.tsx`, `IssueAssignmentPicker.tsx`, `CloseConfirmation.tsx`, `TrustReview.tsx`, `ChordHelp.tsx` and the rest).

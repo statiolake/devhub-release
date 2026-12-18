@@ -588,4 +588,38 @@ describe("the servers a host runs", () => {
 		// Its status command, as a binding names it.
 		expect(servers[0]?.statusCommand).toBe("ext:o/copilot:dashboard");
 	});
+	it("carry a server's status page as its extension's repository", async () => {
+		const servers = await uiServersWire(
+			[
+				extension(
+					"o/copilot",
+					{
+						ui: {
+							main: "ui.js",
+							capabilities: [],
+							servers: [
+								{
+									id: "copilot",
+									command: ["copilot-ls"],
+									languages: ["*"],
+									initializationOptions: {},
+									settings: {},
+									statusPage: true,
+								},
+							],
+						} as unknown as NonNullable<ExtensionManifest["parts"]["ui"]>,
+					},
+					{ ui: ["host.exec"] },
+				),
+			],
+			() =>
+				Promise.resolve({ kind: "resolved", path: "/node", environment: {} }),
+			"9.9.9",
+			() => {
+				throw new Error("nothing to say");
+			},
+		);
+		expect(servers[0]?.statusPage).toBe("o/copilot");
+		expect(servers[0]?.statusCommand).toBeUndefined();
+	});
 });

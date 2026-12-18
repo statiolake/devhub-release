@@ -823,13 +823,18 @@ summary:has(> .mac-twisty)::-webkit-details-marker {
  */
 .mac-dialog-scrim {
   position: fixed;
-  z-index: var(--z-sheet);
   inset: 0;
   display: flex;
   align-items: flex-start;
   justify-content: center;
   background: var(--scrim);
   animation: mac-fade-in var(--motion-fast) var(--ease-standard);
+}
+
+/* A float of the window's: its tier is in the float layer
+   (`window/floats.ts`), and nowhere else. */
+:where(#floats) .mac-dialog-scrim {
+  z-index: var(--z-sheet);
 }
 
 .mac-dialog {
@@ -905,6 +910,14 @@ summary:has(> .mac-twisty)::-webkit-details-marker {
   min-width: 0;
   justify-content: flex-end;
   gap: var(--space-2);
+}
+
+/* What an extension contributes stands at the leading edge, the answers at
+   the trailing one. */
+.mac-answers-contribution {
+  display: flex;
+  gap: var(--space-2);
+  margin-inline-end: auto;
 }
 
 .mac-answers[data-column] {
@@ -1104,13 +1117,21 @@ summary:has(> .mac-twisty)::-webkit-details-marker {
 }
 
 /* The one picker (`Picker.tsx`): a float under the title bar, over the
-   window's body, `--picker-width` wide, or `--picker-width-preview` with a
-   preview beside its list. No scrim:
-   its layer is clear, and a press on it closes the list. */
+   window's body, `--picker-width` wide whether or not it has a preview.
+   Whether it has one is its source's declaration, carried as
+   `.has-preview` from the first frame (`PickerPreviewColumn`), never read
+   from what the sheet holds, so nothing that arrives later splits or
+   widens it (#320). No scrim: its layer is clear, and a press on it closes the
+   list. */
 .picker-layer {
   position: fixed;
-  z-index: var(--z-sheet);
   inset: 0;
+}
+
+/* A float of the window's: its tier is in the float layer
+   (`window/floats.ts`), and nowhere else. */
+:where(#floats) .picker-layer {
+  z-index: var(--z-sheet);
 }
 
 .picker-layer > .picker {
@@ -1132,32 +1153,31 @@ summary:has(> .mac-twisty)::-webkit-details-marker {
   animation: picker-popover-in var(--motion-base) var(--ease-enter);
 }
 
-/* With a preview, wherever the picker is hung (its own layer, or a
-   dialog's scrim for a sheet that stays up, as the MCP servers'):
-   `--picker-width-preview`, the list 400 and the preview the rest, the body
-   400 tall whatever the list holds, so the preview does not jump as the
-   list narrows. Whether a sheet has a preview is its source's, never what
-   the rows or the preview hold (`Picker.tsx`): the width is set aside from
-   the start and nothing in it changes it. The split is this rule's and the
-   two under `.picker-count` below; a host that gave the picker its own
-   width (a dialog's 440) left the preview 40. */
-.picker:has(> .picker-body.has-aside) {
-  width: min(var(--picker-width-preview), calc(100vw - 2 * var(--gutter)));
+/* With a preview column (`.has-preview`, declared by the source), wherever the picker is hung (its own layer, or a
+   dialog's scrim for a sheet that stays up, as the MCP servers'): the one
+   `--picker-width`, the same as without one, the list 400 and the preview
+   the rest, the body 400 tall whatever the list holds, so the preview does
+   not jump as the list narrows. The width here is for a host that gave the
+   picker its own (a dialog's 440 left the preview 40); on the picker's own
+   layer it is the width it already had. The split is this rule's and the
+   two under `.picker-count` below. */
+.picker.has-preview {
+  width: min(var(--picker-width), calc(100vw - 2 * var(--gutter)));
   max-height: calc(100vh - var(--titlebar-height) - 2 * var(--space-2));
 }
 
-.picker > .picker-body.has-aside {
+.picker.has-preview > .picker-body {
   flex: 0 1 400px;
 }
 
 /* The list alone is as tall as its rows, at most 10 (two-line rows: 8),
    then it scrolls. */
-.picker-layer .picker-body:not(.has-aside) .picker-results {
+.picker-layer .picker:not(.has-preview) .picker-results {
   max-height: calc(10 * var(--row-height) + 9 * 2px + 2 * var(--space-2));
 }
 
 .picker-layer
-  .picker-body:not(.has-aside)
+  .picker:not(.has-preview)
   .picker-results:has(.mac-list-row[data-lines="2"]) {
   max-height: calc(8 * var(--row-height-double) + 7 * 2px + 2 * var(--space-2));
 }
@@ -1516,7 +1536,7 @@ summary:has(> .mac-twisty)::-webkit-details-marker {
   min-width: 0;
 }
 
-.picker-body.has-aside {
+.picker.has-preview > .picker-body {
   flex-direction: row;
 }
 
@@ -1627,12 +1647,12 @@ summary:has(> .mac-twisty)::-webkit-details-marker {
 
 /* The list is 400 and gives way before the preview does: the preview is
    never under 320 (what 720 of room leaves it). */
-.picker-body.has-aside > .picker-list {
+.picker.has-preview > .picker-body > .picker-list {
   flex: 0 1 400px;
   width: auto;
 }
 
-.picker-body.has-aside > .picker-aside {
+.picker.has-preview > .picker-body > .picker-aside {
   flex: 1 0 320px;
 }
 
@@ -2692,25 +2712,25 @@ summary:has(> .mac-twisty)::-webkit-details-marker {
    column is acted on, not read (the MCP servers' detail, in a dialog's
    scrim), keeps it: under the list, each taking the width. */
 @media (width < 752px) {
-  .picker-layer .picker-body.has-aside > .picker-aside {
+  .picker-layer .picker.has-preview > .picker-body > .picker-aside {
     display: none;
   }
 
-  .picker-body.has-aside > .picker-list {
+  .picker.has-preview > .picker-body > .picker-list {
     flex: 1;
   }
 
-  .mac-dialog-scrim .picker-body.has-aside {
+  .mac-dialog-scrim .picker.has-preview > .picker-body {
     flex: 1 1 auto;
     flex-direction: column;
   }
 
-  .mac-dialog-scrim .picker-body.has-aside > .picker-list {
+  .mac-dialog-scrim .picker.has-preview > .picker-body > .picker-list {
     flex: 0 1 auto;
     max-height: 40%;
   }
 
-  .mac-dialog-scrim .picker-body.has-aside > .picker-aside {
+  .mac-dialog-scrim .picker.has-preview > .picker-body > .picker-aside {
     flex: 1 1 auto;
     border-top: 1px solid var(--line-soft);
     border-left: 0;

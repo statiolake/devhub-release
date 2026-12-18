@@ -1,7 +1,9 @@
 /**
  * Where the one command line is (`docs/keybindings.md` "Where it is typed"):
  * one layer of the window's document, at the top of the window where its
- * sheets drop, whatever opened the line — the Editor's `:` `/` `?`, a code
+ * sheets drop, in the float layer (`shell/window/floats.ts`) with all it
+ * draws out of its box (its completion menu, the menu's details, its
+ * hovers), whatever opened the line — the Editor's `:` `/` `?`, a code
  * view's `/` `?`, `<D-q>:` anywhere. Every line is drawn into it
  * (`CommandLine.tsx`), so there is no second place and no second look.
  *
@@ -14,16 +16,17 @@
  */
 
 import { flushSync } from "react-dom";
+import { floatLayer } from "../../shell/window/floats";
 
 const LAYER = "devhub-command-line-layer";
 
-/** The layer every command line is drawn in: one per document, made when first asked for. */
+/** The layer every command line is drawn in: one per document, in its float layer, made when first asked for. */
 export function lineLayer(doc: Document): HTMLElement {
   const there = doc.querySelector<HTMLElement>(`.${LAYER}`);
   if (there !== null) return there;
   const layer = doc.createElement("div");
   layer.className = LAYER;
-  doc.body.append(layer);
+  floatLayer(doc).append(layer);
   return layer;
 }
 

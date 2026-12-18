@@ -52,7 +52,8 @@
  * **Every question that takes a choice among options is this control.** Not
  * a control like this one — this one: a panel under the title bar, over the
  * window's body, with no scrim (a list the person leaves at once dims
- * nothing), its preview beside the list where its rows have one. What is not
+ * nothing), a preview beside the list where its source declares one
+ * (`PickerProps.preview`). What is not
  * a list is not this control: a confirmation, and one line of typing, are a
  * dialog (`Dialog.tsx`), where Return takes the safe button when the other
  * one destroys something.
@@ -119,10 +120,34 @@ import type { PopoverAnchorWire } from "../../../ipc/contract";
 import { PickerResume } from "../../picker/resume";
 import { useKeysOffPanes } from "../../window/keysOffPanes";
 
-/** One row: what is drawn, and what the query is matched against. */
+/**
+ * Whether the picker has a preview column, and what fills it: a fact of the
+ * source, declared where the picker is opened and never read from what the
+ * sheet holds (statiolake/project-items#320).
+ *
+ * - `"none"`: the list alone, whatever its rows carry. A row's `preview`
+ *   in such a source is not drawn: the column is the source's, not a row's,
+ *   and a row cannot open one.
+ * - `"rows"`: the column of the row the person is on (`PickerItem.preview`);
+ *   empty on a row that has none, and before any row has come.
+ * - `{ aside }`: the column the source draws itself (an Editor's file, an
+ *   earlier session), about the row `onActiveChange` reports.
+ *
+ * A source that declares one has its column from the first frame, before a
+ * row, a listing or a preview has arrived; one that does not never has it.
+ * Nothing after the sheet opens adds or takes the column away, so the split
+ * of `--picker-width` (the list 400, the preview the rest) is the one the
+ * sheet opened with. Under 720 of room the column is left out by the
+ * stylesheet (`macos.css`), the one narrow-window rule.
+ */
+export type PickerPreviewColumn =
+  | "none"
+  | "rows"
+  | { readonly aside: ReactNode };
+
 /**
  * What the picker shows beside its list about the row the person is on
- * (`PickerItem.preview`): the general preview. `text` is words (a notice,
+ * (`PickerItem.preview`), in a source that declares `preview: "rows"`. `text` is words (a notice,
  * an Issue, a note); `still` is an existing component mounted still, taking
  * no key and no pointer (a file is the Editor's own, given as `aside`).
  */
@@ -216,7 +241,11 @@ function Preview({ preview }: { readonly preview: PickerPreview }) {
 export interface PickerItem extends Candidate {
   readonly id: string;
   readonly label: string;
-  /** Shown beside the list while the row is the current one. */
+  /**
+   * Shown beside the list while the row is the current one, in a source
+   * whose column is its rows' (`PickerProps.preview` `"rows"`); not drawn in
+   * any other.
+   */
   readonly preview?: PickerPreview;
   /**
    * More about the row on its own line, dimmed, after the name: a file's
@@ -425,8 +454,12 @@ export interface PickerProps {
   readonly toolbar?: ReactNode;
   /** Told which row the arrows or the pointer are on, for an `aside` about it. */
   readonly onActiveChange?: (item: PickerItem | undefined) => void;
-  /** Drawn beside the list: something about the row the person is on. */
-  readonly aside?: ReactNode;
+  /**
+   * Whether the source has a preview column beside its list, and what fills
+   * it (`PickerPreviewColumn`). Required: every source says, where it opens
+   * the picker, and nothing the sheet comes to hold changes it.
+   */
+  readonly preview: PickerPreviewColumn;
   /**
    * The control this list drops from, in the page's coordinates: the picker
    * is then a popover under it, a float like every other (no arrow),
@@ -551,7 +584,7 @@ export function Picker({
   onSend,
   toolbar,
   onActiveChange,
-  aside,
+  preview,
   anchor,
   inPlace = false,
   lineEnv = NO_LINE_ENV,
@@ -917,20 +950,11 @@ export function Picker({
       : `${String(state.ranked.length)} / ${String(state.items.length)}`
   }${capped ? "+" : ""}`;
 
-  // The general preview: beside the list once any row of the source has
-  // had one, and not in a popover, which is a short list under a control.
-  // Once there it stays for as long as the sheet does: rows that come, go
-  // or change never take the preview's room away again, so the sheet's
-  // width is never the rows' (`--picker-width-preview`, #320). The old one
-  // gives way to the new by a fade, and by none while keys arrive faster
-  // than the fade.
-  const previewing = [...items, ...pinned].some(
-    (one) => one.preview !== undefined,
-  );
-  const [previewed, setPreviewed] = useState(false);
-  if (previewing && !previewed) setPreviewed(true);
-  const previews =
-    aside === undefined && anchor === undefined && (previewing || previewed);
+  // The preview column is the source's declaration (`PickerPreviewColumn`):
+  // there from the first frame or never, whatever rows come, go or change.
+  // The old row's preview gives way to the new by a fade, and by none while
+  // keys arrive faster than the fade.
+  const columned = preview !== "none";
   const turned = useRef(0);
   const previewOf = activeItem?.id;
   const hurried = useMemo(() => {
@@ -940,20 +964,21 @@ export function Picker({
     return fast;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [previewOf]);
-  const beside = previews ? (
-    <div
-      key={previewOf}
-      className="picker-preview"
-      data-hurried={hurried ? "" : undefined}
-      inert
-    >
-      {activeItem?.preview === undefined ? null : (
-        <Preview preview={activeItem.preview} />
-      )}
-    </div>
-  ) : (
-    aside
-  );
+  const beside =
+    preview === "none" ? undefined : preview === "rows" ? (
+      <div
+        key={previewOf}
+        className="picker-preview"
+        data-hurried={hurried ? "" : undefined}
+        inert
+      >
+        {activeItem?.preview === undefined ? null : (
+          <Preview preview={activeItem.preview} />
+        )}
+      </div>
+    ) : (
+      preview.aside
+    );
 
   const scrim = (
     <div
@@ -978,7 +1003,7 @@ export function Picker({
       }}
     >
       <section
-        className={`picker${anchor === undefined ? "" : " is-popover"}`}
+        className={`picker${anchor === undefined ? "" : " is-popover"}${columned ? " has-preview" : ""}`}
         role="dialog"
         aria-modal="true"
         // Named by the heading that is now on screen rather than by a label
@@ -1055,9 +1080,7 @@ export function Picker({
             still does — so the sheet's seams do not move with its state. A
             line of typing has no list, and so no band. */}
         {
-          <div
-            className={`picker-body${beside === undefined ? "" : " has-aside"}`}
-          >
+          <div className="picker-body">
             <div className="picker-list">
               {showEmpty ? (
                 <p className="picker-empty mac-caption" role="status">
@@ -1180,9 +1203,7 @@ export function Picker({
                 })}
               </ul>
             </div>
-            {beside === undefined ? null : (
-              <aside className="picker-aside">{beside}</aside>
-            )}
+            {columned ? <aside className="picker-aside">{beside}</aside> : null}
           </div>
         }
 

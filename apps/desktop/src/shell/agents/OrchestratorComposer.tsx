@@ -23,7 +23,14 @@
  */
 
 import { BusyGlyph } from "../components/BusyGlyph";
-import { useCallback, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+} from "react";
 import type {
   EscalationWire,
   PictureUpload,
@@ -38,7 +45,7 @@ import { pressFocusesField } from "../conversation/fieldClick";
 import { failureWords } from "../failure";
 import { useAgentsPart } from "./AgentsContext";
 import { shellBridge } from "../window/bridge";
-import { memory } from "./orchestratorMemory";
+import { memory, type AnswerGone } from "./orchestratorMemory";
 import type { SpecialAction } from "./OrchestratorReport";
 import { ThreadActions } from "./orchestratorRichText";
 import { Answers } from "../components/shell/Answers";
@@ -119,6 +126,22 @@ function usePictures(key: string) {
   return { images, attach, remove, sent, problem };
 }
 
+/**
+ * What became of the question an unsent answer is written to, said in its
+ * composer: the words stay, to copy or keep (statiolake/project-items#110).
+ */
+function goneWords(question: EscalationWire, gone: AnswerGone): string {
+  const name = `!${String(question.id)}`;
+  switch (gone) {
+    case "held":
+      return `${name} はいま保留中です (このタスクでより優先するものが上がりました)。書きかけの回答は残してあり、${name} がまた表示されたら送れます。`;
+    case "answered":
+      return `${name} はほかで回答されました。この回答は送られていません。`;
+    case "withdrawn":
+      return `${name} は取り下げられました。この回答は送られていません。`;
+  }
+}
+
 /** "Yes" as a quick reply: the recommendation, short. */
 function yesLabel(text: string): string {
   const flat = text.replace(/\s+/gu, " ").trim();
@@ -163,27 +186,47 @@ export function TaskComposer(
   props:
     | {
         readonly question: EscalationWire;
+        /** The task's extensions' entries (`taskEntryButtons`), in the row of its quick replies. */
+        readonly entries?: readonly ReactElement[];
+        /**
+         * Why the question cannot take the answer now (`answerSubject`):
+         * the words stay, and the composer says so; undefined, it can.
+         */
+        readonly gone?: AnswerGone;
         /** The answer was sent (at the click, not its round trip): its task's id. */
         readonly onAnswered?: (taskId: number) => void;
+        /**
+         * The person sent, discarded or put aside the answer: what the
+         * task's composer answers may move (`answerSubject`).
+         */
+        readonly onSettled?: () => void;
       }
     | {
         readonly question?: undefined;
         readonly task: TaskWire;
         readonly actions?: readonly SpecialAction[];
+        /** The task's extensions' entries (`taskEntryButtons`), in the row of its quick replies. */
+        readonly entries?: readonly ReactElement[];
       },
 ) {
   const question = props.question;
   const task = props.question === undefined ? props.task : undefined;
   const actions = props.question === undefined ? (props.actions ?? []) : [];
+  const entries = props.entries ?? [];
   const onAnswered =
     props.question === undefined ? undefined : props.onAnswered;
+  const gone = props.question === undefined ? undefined : props.gone;
+  const onSettled = props.question === undefined ? undefined : props.onSettled;
   const reportFailure = useAgentsPart("reportFailure");
   const voice = useMemo(() => shellBridge().voice as VoiceApi | undefined, []);
   // The unsent words are kept for the pane's return (`orchestratorMemory`).
-  const drafts: Map<number, string> =
-    question === undefined ? memory.instructions : memory.drafts;
   const id = question?.id ?? task?.id ?? 0;
-  const [text, setTextState] = useState(() => drafts.get(id) ?? "");
+  const [text, setTextState] = useState(
+    () =>
+      (question === undefined
+        ? memory.instructions.get(id)
+        : memory.drafts.get(id)?.text) ?? "",
+  );
   const [sent, setSentState] = useState(
     () => task !== undefined && memory.instructed.has(task.id),
   );
@@ -204,16 +247,52 @@ export function TaskComposer(
     (value: string | ((current: string) => string)) => {
       setTextState((current) => {
         const next = typeof value === "string" ? value : value(current);
-        if (next === "") drafts.delete(id);
-        else drafts.set(id, next);
-        if (asks) toldDrafts();
+        if (!asks) {
+          if (next === "") memory.instructions.delete(id);
+          else memory.instructions.set(id, next);
+        }
         return next;
       });
     },
-    [drafts, id, asks, toldDrafts],
+    [id, asks],
   );
   const pictures = usePictures(`${asks ? "answer" : "instruct"} ${String(id)}`);
   const [sending, setSending] = useState(false);
+  // An answer is kept in `memory.drafts` while it has words or pictures,
+  // with the question it is written to: it is what the task's composer is
+  // about until the person sends it or lets it go (`answerSubject`). Not
+  // while it is being sent: it went at the click, and comes back if the
+  // send fails.
+  const written = text !== "" || pictures.images.length > 0;
+  useEffect(() => {
+    if (question === undefined || sending) return;
+    const had = memory.drafts.has(question.id);
+    if (written)
+      memory.drafts.set(question.id, {
+        question,
+        text,
+        parked: false,
+      });
+    else memory.drafts.delete(question.id);
+    if (had !== written) toldDrafts();
+  }, [question, sending, written, text, toldDrafts]);
+  /** The answer let go by the person: the composer answers what stands. */
+  const discard = () => {
+    if (question === undefined) return;
+    memory.drafts.delete(question.id);
+    for (const image of pictures.images) pictures.remove(image);
+    setTextState("");
+    toldDrafts();
+    onSettled?.();
+  };
+  /** Put aside while its question is held: kept for when it stands again. */
+  const park = () => {
+    if (question === undefined) return;
+    const draft = memory.drafts.get(question.id);
+    if (draft !== undefined)
+      memory.drafts.set(question.id, { ...draft, parked: true });
+    onSettled?.();
+  };
   // Why the last send did not go; the words stay, and so does the view.
   const [failed, setFailed] = useState<string | undefined>(undefined);
   // While one special action runs none can be pressed; one that failed
@@ -232,10 +311,10 @@ export function TaskComposer(
     ...answers.alternatives,
   ];
   const canSend = asks
-    ? text.trim() !== "" && !sending
+    ? text.trim() !== "" && !sending && gone === undefined
     : (text.trim() !== "" || pictures.images.length > 0) && !sending;
   const send = (words: string, choice?: string) => {
-    if (sending) return;
+    if (sending || gone !== undefined) return;
     if (asks ? words.trim() === "" : !canSend) return;
     setSending(true);
     setFailed(undefined);
@@ -249,17 +328,27 @@ export function TaskComposer(
       setFailed(message(error));
       return;
     }
+    // An answer goes at the click: it is no longer what the composer is
+    // about (the board shows its question answered, and that is not news).
+    // A send that fails puts it back, in `memory` directly: the field may
+    // be gone by then.
+    const draft =
+      question === undefined ? undefined : memory.drafts.get(question.id);
+    if (question !== undefined) memory.drafts.delete(question.id);
     const going =
       question !== undefined
         ? shellBridge()
             .answerEscalation(question.id, words, choice, uploads)
-            .then(() => {
-              // Kept until it went, then forgotten in `memory` directly:
-              // the field is gone by now (the board shows it answered).
-              memory.drafts.delete(question.id);
-              setTextState("");
-              toldDrafts();
-            })
+            .then(
+              () => {
+                setTextState("");
+                toldDrafts();
+              },
+              (error: unknown) => {
+                if (draft !== undefined) memory.drafts.set(question.id, draft);
+                throw error;
+              },
+            )
         : shellBridge()
             .sendOrchestratorInstruction(id, words.trim(), uploads)
             .then(() => {
@@ -314,7 +403,7 @@ export function TaskComposer(
                 aria-description={
                   isRecommended ? `推奨: ${recommended?.text ?? ""}` : undefined
                 }
-                disabled={sending}
+                disabled={sending || gone !== undefined}
                 onClick={() => {
                   const refused =
                     pictures.images.length === 0
@@ -372,11 +461,12 @@ export function TaskComposer(
       }}
     >
       {/* The quick replies: the question's own options, or a trouble's
-          special actions; none means no row. */}
+          special actions, and the task's extensions' entries at the leading edge, apart from
+          them, in one row; none means no row. */}
       <Answers
         className="orchestrator-options"
         aria-label={choices > 0 ? "クイック返信" : undefined}
-        data-empty={choices === 0 || undefined}
+        data-empty={choices + entries.length === 0 || undefined}
         by={{
           // The answer that goes on (the recommended one, else an approval's
           // yes) is last. The others, and a trouble's own actions, in
@@ -384,6 +474,7 @@ export function TaskComposer(
           default: optionButtons
             .filter((one) => one.goesOn)
             .map((one) => one.button),
+          contribution: entries,
           alternative: [
             ...optionButtons
               .filter((one) => !one.goesOn)
@@ -392,6 +483,31 @@ export function TaskComposer(
           ],
         }}
       />
+      {question === undefined || gone === undefined ? null : (
+        <div className="orchestrator-composer-gone" role="status">
+          <p>{goneWords(question, gone)}</p>
+          <div className="orchestrator-composer-gone-actions">
+            {gone === "held" ? (
+              <button
+                type="button"
+                className="mac-button"
+                data-size="small"
+                onClick={park}
+              >
+                あとで続ける
+              </button>
+            ) : null}
+            <button
+              type="button"
+              className="mac-button"
+              data-size="small"
+              onClick={discard}
+            >
+              書きかけの回答を破棄
+            </button>
+          </div>
+        </div>
+      )}
       {failed === undefined ? null : (
         <p className="orchestrator-composer-error" role="alert">
           送信できませんでした: {failed}
@@ -454,29 +570,51 @@ export function TaskComposer(
 export function PopoverFoot({
   task,
   question,
+  gone,
   actions,
+  entries,
   onAnswered,
+  onSettled,
 }: {
   readonly task: TaskWire;
   readonly question: EscalationWire | undefined;
+  /** Why `question` cannot take the answer now (`answerSubject`). */
+  readonly gone?: AnswerGone;
+  /** The person sent, discarded or put aside the answer. */
+  readonly onSettled?: () => void;
   /** The trouble the popover is about: its special actions, as quick replies. */
   readonly actions?: readonly SpecialAction[];
+  /** The task's extensions' entries (`taskEntryButtons`), beside its quick replies. */
+  readonly entries?: readonly ReactElement[];
   readonly onAnswered: (taskId: number) => void;
 }) {
-  if (question === undefined && task.done !== undefined) return null;
+  // A done task takes no words: its entries are the row alone.
+  if (question === undefined && task.done !== undefined)
+    return entries === undefined || entries.length === 0 ? null : (
+      <div className="orchestrator-popover-foot">
+        <Answers
+          className="orchestrator-options"
+          by={{ contribution: entries }}
+        />
+      </div>
+    );
   return (
     <div className="orchestrator-popover-foot">
       {question !== undefined ? (
         <TaskComposer
           key={`answer ${String(question.id)}`}
           question={question}
+          {...(entries === undefined ? {} : { entries })}
+          {...(gone === undefined ? {} : { gone })}
           onAnswered={onAnswered}
+          {...(onSettled === undefined ? {} : { onSettled })}
         />
       ) : (
         <TaskComposer
           key="instruct"
           task={task}
           {...(actions === undefined ? {} : { actions })}
+          {...(entries === undefined ? {} : { entries })}
         />
       )}
     </div>

@@ -62,8 +62,10 @@ and the Editor's pickers alike. Not lists that look alike: one component
   are drawn a page at a time, more as the list scrolls.
 - **What may differ** is the edge only: where the candidates come from,
   what choosing does with the row and its modifiers, what a row's glyph,
-  description and second line say, an aside about the row the person is on
-  (the Editor's preview), and where it is mounted — a sheet over the
+  description and second line say, whether a preview column stands beside
+  the list (the source's declaration, `PickerProps.preview`: there from
+  the first frame or never, `design-language.md` "Whether it has a
+  preview") and what fills it (the Editor's preview), and where it is mounted — a sheet over the
   window, a popover under a control (`anchor`), or a panel over the
   Editor's windows (`rect`).
 

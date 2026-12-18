@@ -155,6 +155,8 @@ interface AskOf {
 	readonly rows: readonly AskRow[];
 	/** Rows that arrive while it stands, after `rows`. */
 	readonly later?: Promise<readonly AskRow[]>;
+	/** Its rows' sessions are previewed (`PaneQuestion.sessionPreview`). */
+	readonly sessionPreview?: boolean;
 }
 
 class Declined extends Error {
@@ -166,6 +168,12 @@ export interface PaneQuestion {
 	readonly title: string;
 	readonly question: string;
 	readonly rows: readonly PaneQuestionRow[];
+	/**
+	 * The question previews its rows' earlier sessions beside the list
+	 * (`QuickPickRequestWire.sessionPreview`): said when it is put up, before
+	 * the rows that carry one arrive (`more`).
+	 */
+	readonly sessionPreview?: boolean;
 }
 
 /** A row of it: DevHub's words, and the same in English (`QuickPickRowWire.english`). */
@@ -176,7 +184,10 @@ export interface PaneQuestionRow {
 	readonly detail?: string;
 	/** Why the row cannot be chosen: it is listed with the reason. */
 	readonly unavailable?: string;
-	/** The earlier session the row goes on with, previewed beside the list. */
+	/**
+	 * The earlier session the row goes on with, previewed beside the list
+	 * in a question that declares `sessionPreview`.
+	 */
 	readonly session?: SessionRowWire;
 }
 
@@ -919,6 +930,8 @@ export class PaneService {
 			question: `${workspace.name} の${where}に開くもの`,
 			rows,
 			later,
+			// Its earlier sessions come in `later`: the column is declared now.
+			sessionPreview: true,
 		});
 		const variant = made.find(
 			(one) => one.unavailable === undefined && variantWord(one) === answer,
@@ -1183,6 +1196,7 @@ export class PaneService {
 					title: ask.title,
 					question: ask.question,
 					rows: ask.rows.map(({ word: _word, ...row }) => row),
+					...(ask.sessionPreview === true ? { sessionPreview: true } : {}),
 				});
 			} catch {
 				// No window to ask in: nobody can answer.
@@ -1502,6 +1516,22 @@ export class PaneService {
 				await port.equalize(ws);
 				return done("画面のタブのペーンを等しくしました。");
 			}
+			case "fix": {
+				const pane = await one(request.pane);
+				await this.permit(
+					caller,
+					workspace,
+					pane,
+					"ペーンのサイズを固定・解除する",
+				);
+				const fixed = await port.fix(ws, pane.id, request.to);
+				return done(
+					fixed
+						? `${pane.id} のサイズを固定しました。ほかのペーンが変わっても、このペーン自身を変えるまでそのままです。`
+						: `${pane.id} のサイズの固定を解除しました。`,
+					pane.id,
+				);
+			}
 			case "broadcast": {
 				const panes = await panesOf();
 				const inTab = panes.filter((p) =>
@@ -1795,6 +1825,7 @@ export class PaneService {
 				bound: pane.bound ?? null,
 				locked: pane.locked === true,
 				broadcast: pane.broadcast === true,
+				fixed: pane.fixed === true,
 				width: pane.width,
 				height: pane.height,
 				command: program?.command ?? null,
@@ -1820,7 +1851,7 @@ export class PaneService {
 			);
 			for (const pane of inTab)
 				lines.push(
-					`  ${pane.id}  ${pane.where.padEnd(13)} ${pane.focused ? "*" : " "} ${paneLine(panes.find((p) => p.id === pane.id)!).padEnd(24)} ${pane.cwd ?? ""}  ${pane.yours ? "あなたのもの" : this.ownerText(this.ports.owners.owner(pane.id))}${!pane.yours && pane.mayAct ? " (あなたに共有)" : ""}`,
+					`  ${pane.id}  ${pane.where.padEnd(13)} ${pane.focused ? "*" : " "} ${paneLine(panes.find((p) => p.id === pane.id)!).padEnd(24)}${pane.fixed ? " (サイズ固定)" : ""} ${pane.cwd ?? ""}  ${pane.yours ? "あなたのもの" : this.ownerText(this.ports.owners.owner(pane.id))}${!pane.yours && pane.mayAct ? " (あなたに共有)" : ""}`,
 				);
 		}
 		return {

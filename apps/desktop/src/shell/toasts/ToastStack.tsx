@@ -19,9 +19,13 @@
  * away, it stays away while the condition holds (`noticeBoard.ts`, rule 8). Its parts are `NoticeParts`, the same the notification history
  * draws.
  *
- * In the window's document, over every region and every browser's page
- * (`--z-toast`, `tokens.css`): the window is what it is drawn in, so a notice
- * can be anywhere in it and takes no room from anything under it.
+ * In the window's document, over every region (`--z-toast`, `tokens.css`):
+ * the window is what it is drawn in, so a notice can be anywhere in it and
+ * takes no room from anything under it. It stands beside the browsers' live
+ * pages (`besidePages`), never in the float layer, so a notice never makes
+ * the page the person works in a still; only where the window leaves no
+ * room beside them is the stack drawn in the float layer
+ * (`window/floats.ts`), over a page that is then a still.
  *
  * What is on it is main's (`main/shell/noticeBoard.ts`): a failure that
  * stands is one toast while it stands, so the stack cannot flap, and what a
@@ -38,13 +42,17 @@
  * at once.
  */
 
-import { useRef } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
+import { createPortal } from "react-dom";
 import type { ToastWire } from "../../ipc/contract";
 import { isImeComposing } from "../accessibility/ime";
 import { useGlide } from "../glide";
 import { useLeave, useLingering } from "../motion";
 import { useAutoHide } from "./autoHide";
 import { isOneLine, NoticeParts } from "./NoticeParts";
+import { besidePages } from "./besidePages";
+import { onPagePlaces, pagePlacesNow } from "../pageHost/browserPlaces";
+import { floatLayer } from "../window/floats";
 
 function toastKey(element: HTMLElement): string | undefined {
   return element.dataset.toast;
@@ -199,14 +207,24 @@ export function ToastStack({
   // What is on the board, and what has left it and is still fading.
   const drawn = useLingering(toasts, (toast) => String(toast.id));
   const stack = useRef<HTMLDivElement | null>(null);
-  useGlide(stack, ".toast", toastKey, drawn.map((one) => one.item.id).join());
+  const shown = drawn.map((one) => one.item.id).join();
+  useGlide(stack, ".toast", toastKey, shown);
+  const [place, setPlace] = useState<number | "over" | undefined>(undefined);
+  // Its host first: the stack is in the document when it is measured.
+  const host = useStackHost(place === "over");
+  useBesidePages(stack, shown, setPlace);
+  const right = typeof place === "number" ? place : undefined;
 
   // Nothing at all when there is nothing to say: no box over the window's
   // corner to take a click for nothing.
   if (drawn.length === 0) return null;
 
-  return (
-    <div className="toast-stack" ref={stack}>
+  return createPortal(
+    <div
+      className="toast-stack"
+      ref={stack}
+      style={right === undefined ? undefined : { right }}
+    >
       {drawn.map(({ item: toast, leaving }) => (
         <Toast
           // The entry's id: a fact standing is one entry, its words updated
@@ -230,6 +248,73 @@ export function ToastStack({
           onCopy={onCopy}
         />
       ))}
-    </div>
+    </div>,
+    host,
   );
+}
+
+/**
+ * Where the stack is drawn: beside the pages, in the document's body; over
+ * a page (`over`), in the float layer. One element, moved between the two,
+ * so the notices on it are the same nodes wherever it is.
+ */
+function useStackHost(over: boolean): HTMLElement {
+  const [host] = useState(() => {
+    const element = document.createElement("div");
+    element.className = "toast-host";
+    return element;
+  });
+  useLayoutEffect(() => {
+    (over ? floatLayer(document) : document.body).append(host);
+  }, [host, over]);
+  useLayoutEffect(
+    () => () => {
+      host.remove();
+    },
+    [host],
+  );
+  return host;
+}
+
+/**
+ * Where the stack stands beside the browsers' live pages (`besidePages`):
+ * measured as the notices on it, the pages' places or the window move.
+ */
+function useBesidePages(
+  stack: RefObject<HTMLDivElement | null>,
+  shown: string,
+  setRight: (place: number | "over" | undefined) => void,
+): void {
+  const [moved, setMoved] = useState(0);
+  useLayoutEffect(() => {
+    const again = () => {
+      setMoved((count) => count + 1);
+    };
+    const off = onPagePlaces(again);
+    window.addEventListener("resize", again);
+    return () => {
+      off();
+      window.removeEventListener("resize", again);
+    };
+  }, []);
+  useLayoutEffect(() => {
+    const element = stack.current;
+    if (element === null) {
+      setRight(undefined);
+      return;
+    }
+    const box = element.getBoundingClientRect();
+    const gutter =
+      Number.parseFloat(
+        getComputedStyle(element).getPropertyValue("--gutter"),
+      ) || 0;
+    setRight(
+      besidePages(
+        { x: box.left, y: box.top, width: box.width, height: box.height },
+        pagePlacesNow(),
+        document.documentElement.clientWidth,
+        gutter,
+      ),
+    );
+  }, [stack, shown, moved, setRight]);
 }

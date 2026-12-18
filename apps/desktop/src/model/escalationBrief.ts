@@ -6,24 +6,14 @@
  * (`concernsBlock`). A report should stand on its own (no pointer outside
  * itself — 前回, 先ほど, 上記のタスク, as discussed —, every `#12`, `PR
  * 1234` or `Issue 56` resolvable to a URL in it, a title that says the
- * matter in words), and a step's approval show its evidence. **Never a
- * rule that sends one back or refuses its release** (the owner: never
- * send back by rule): the screener still decides, these in mind.
+ * matter in words). **Never a rule that sends one back or refuses its
+ * release** (the owner: never send back by rule): the screener still
+ * decides, these in mind.
  *
  * Pure: no DOM, no Node.
  */
 
-import type { EscalationKind } from "./escalations.js";
-
-/** An approval's evidence: a section of results, under one of these. */
-const EVIDENCE_HEADINGS: readonly string[] = [
-  "実行結果",
-  "テスト結果",
-  "出力",
-  "動作確認",
-  "Evidence",
-  "Results",
-];
+import type { PendingStep } from "./projectWorkflow.js";
 
 /**
  * Words that point at something outside the brief — an earlier question,
@@ -42,43 +32,6 @@ function withoutCode(markdown: string): string {
     )
     .replace(/(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/gu, blank)
     .replace(/\$\$[\s\S]*?\$\$/gu, blank);
-}
-
-function normalized(heading: string): string {
-  return heading
-    .replace(/[*_`]/gu, "")
-    .replace(/[\s:：]+$/u, "")
-    .trim()
-    .toLowerCase();
-}
-
-/**
- * The text under the first heading that starts with one of `names` (any
- * level), up to the next heading of the same level or above; `undefined`
- * when there is no such heading. Headings inside code do not count.
- */
-function sectionText(
-  markdown: string,
-  names: readonly string[],
-): string | undefined {
-  const lines = markdown.split("\n");
-  const plain = withoutCode(markdown).split("\n");
-  const wanted = names.map(normalized);
-  for (let index = 0; index < plain.length; index += 1) {
-    const heading = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/u.exec(plain[index]!);
-    if (heading === null) continue;
-    const title = normalized(heading[2]!);
-    if (!wanted.some((name) => title.startsWith(name))) continue;
-    const level = heading[1]!.length;
-    const body: string[] = [];
-    for (let next = index + 1; next < plain.length; next += 1) {
-      const deeper = /^ {0,3}(#{1,6})\s/u.exec(plain[next]!);
-      if (deeper !== null && deeper[1]!.length <= level) break;
-      body.push(lines[next]!);
-    }
-    return body.join("\n").trim();
-  }
-  return undefined;
 }
 
 /** A reference by number: `#12`, `PR 1234`, `PR #1234`, `Issue 56`. */
@@ -136,19 +89,6 @@ export function urlsIn(markdown: string): readonly string[] {
   );
 }
 
-/** Whether an approval shows what was made: a picture, code or results. */
-function hasEvidence(request: {
-  readonly body: string;
-  readonly attachments: number;
-}): boolean {
-  return (
-    request.attachments > 0 ||
-    /^ {0,3}(?:`{3,}|~{3,})/mu.test(request.body) ||
-    /!\[[^\]]*\]\([^)]+\)/u.test(withoutCode(request.body)) ||
-    sectionText(request.body, EVIDENCE_HEADINGS) !== undefined
-  );
-}
-
 /** The words that point outside the escalation, in its title and body. */
 function outsideReferences(request: {
   readonly title: string;
@@ -166,12 +106,9 @@ function outsideReferences(request: {
 }
 
 export interface ScreenedReport {
-  readonly kind: EscalationKind;
   readonly title: string;
   readonly body: string;
   readonly links: readonly string[];
-  /** The files in its folder (`--attach`): evidence too. */
-  readonly attachments: number;
   /** The numbers of its task's own pull requests (`123`), as the task links them. */
   readonly ownPulls: readonly string[];
 }
@@ -185,6 +122,59 @@ export function concernsBlock(lines: readonly string[]): string {
   return lines.length === 0
     ? ""
     : [CONCERNS_HEAD, ...lines.map((line) => `- ${line}`)].join("\n");
+}
+
+/**
+ * What DevHub knows of a task's steps when one of its escalations is
+ * screened (statiolake/project-items#349, #375), read from the same
+ * workflow `escalation new --step` is checked against: none (no workflow,
+ * or none of its states names an `approval` or `exit_approval`), every one
+ * proceeded, the ones not proceeded yet and the moves they gate, or not
+ * known yet (its Issue or its cards not read: the steps its workflow
+ * names, if any).
+ */
+export type StepFacts =
+  | { readonly kind: "none" }
+  | { readonly kind: "proceeded" }
+  | { readonly kind: "pending"; readonly pending: readonly PendingStep[] }
+  | { readonly kind: "unknown"; readonly steps: readonly string[] };
+
+/** What `stepFactsLine` is headed with, for whoever screens to refer to it by. */
+export const STEP_FACTS_NAME = "このタスクの工程";
+
+const STEP_FACTS_HEAD = `${STEP_FACTS_NAME} (DevHub が読んだ事実):`;
+
+/**
+ * The step facts of task `task`, said to whoever screens its escalation —
+ * the screener and the leader's screening turn alike — in every case, so
+ * `SCREENER_CRITERIA.stepless` is never guessed at: it applies only while
+ * a step is pending. With none pending, `--step` is never to be asked for
+ * (on a task with no steps `escalation new --step` is refused: asking for
+ * it sends the raiser round in a circle).
+ */
+export function stepFactsLine(task: number, facts: StepFacts): string {
+  const name = `%${String(task)}`;
+  const never =
+    "--step を付けて上げ直すよう求めてはいけない (基準 4 はこのエスカレーションには当てはまらない)";
+  switch (facts.kind) {
+    case "none":
+      return `${STEP_FACTS_HEAD} ${name} は工程 (承認の段) のないタスクです。このタスクのエスカレーションには --step を付けられない (付けると断られる) ので、${never}。`;
+    case "proceeded":
+      return `${STEP_FACTS_HEAD} ${name} の工程はどれもマスターの承認が済んでいて、承認待ちの工程はありません。${never}。`;
+    case "unknown":
+      return facts.steps.length === 0
+        ? `${STEP_FACTS_HEAD} ${name} の工程はまだ読めていません (Issue をまだ読めていない)。承認待ちの工程があるとは分からないので、${never}。`
+        : `${STEP_FACTS_HEAD} ${name} のワークフローの工程は ${facts.steps.map((one) => `「${one}」`).join("、")} ですが、どれが承認待ちかはまだ読めていません。本文がそのどれかの工程が守る動きをしてよいかを聞いているときだけ基準 4 を当てはめ、ほかのときは --step を付けて上げ直すよう求めてはいけない。`;
+    case "pending": {
+      const steps = facts.pending
+        .map(
+          (one) =>
+            `「${one.step}」(${one.gates === "enter" ? `状態「${one.state}」に入る` : `今の状態「${one.state}」から出る`})`,
+        )
+        .join("、");
+      return `${STEP_FACTS_HEAD} ${name} のワークフローには、まだマスターの承認がない工程があります: ${steps}。--step のない問いがそのどれかの動きをしてよいかを聞いているなら、答えても工程の承認は記録されません: escalation new --task ${String(task)} --step <工程> で上げ直すよう差し戻す (基準 4)。そうでない問いには --step を求めない。`;
+    }
+  }
 }
 
 /**
@@ -219,9 +209,5 @@ export function screeningConcerns(report: ScreenedReport): readonly string[] {
         : `本文の「${one.text}」には URL がありません。マスターがどれのことかたどれますか？`,
     );
   }
-  if (report.kind === "approval" && !hasEvidence(report))
-    lines.push(
-      "工程の承認ですが、証拠 (画像・コードブロック・「## 実行結果」の節・添付) が見当たりません。承認してよいとわかる根拠が書かれていますか？",
-    );
   return lines;
 }

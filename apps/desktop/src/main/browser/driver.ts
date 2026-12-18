@@ -1206,7 +1206,7 @@ export class BrowserDriver {
 		const shut = this.gate();
 		if (shut !== undefined) throw new NotTheAgentsTurn(shut);
 		const tab = await this.browser.openTab(url, {
-			activate: !background,
+			disposition: background ? "background" : "foreground",
 			incognito,
 			...(container === undefined ? {} : { named: container }),
 		});
@@ -1255,7 +1255,7 @@ export class BrowserDriver {
 
 	/**
 	 * Who opened a page: a popup with features (a window of its own, which
-	 * keeps its opener, `webviews.ts` rule f) and the tab of its opener, by
+	 * keeps its opener, `pagePolicy.ts` rule f) and the tab of its opener, by
 	 * index; a tab a page opened, by its opener's index.
 	 */
 	private openedBy(tab: BrowserTab): {

@@ -158,6 +158,23 @@ describe("Settings ▸ Extensions", () => {
     expect(within(await card()).queryByRole("combobox")).toBeNull();
   });
 
+  it("is the same card while main answers: its state line says it is reading, then the state", async () => {
+    const answer = deferred<readonly ExtensionStatusWire[]>();
+    render(
+      <ExtensionsGroup
+        config={config}
+        update={vi.fn()}
+        api={api({ status: () => answer.promise })}
+      />,
+    );
+    expect(await card("me/docker.devhub")).toHaveTextContent(
+      "状態と権限を読み込み中…",
+    );
+    answer.resolve([row({})]);
+    await screen.findByText(/使ったときに起動/u);
+    expect(await card()).not.toHaveTextContent("読み込み中");
+  });
+
   it("installs on a press, shows what it asks for, and lets it run only on Allow", async () => {
     const installing = deferred<ExtensionInstalledWire>();
     const install = vi.fn(() => installing.promise);

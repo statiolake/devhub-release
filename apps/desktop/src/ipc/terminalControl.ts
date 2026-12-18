@@ -5,6 +5,7 @@
  * the page's input.
  */
 
+import type { Cell, Selection, Unit } from "./terminalSelection.js";
 import { TerminalFailure, validateIdentity } from "./terminal.js";
 
 /** A cell's look, apart from its text. Colours are 24-bit RGB; absent is the default. */
@@ -76,6 +77,20 @@ export interface VtFrame {
 	 * (`scrollGlide.ts`); output moving the screen is not a scroll.
 	 */
 	readonly scrolled?: number;
+	/**
+	 * The screen's first row among every row the engine keeps, history first
+	 * (`VtPane.viewport`): what a selection's rows count from, so that it
+	 * stays on its text as the view scrolls and the output moves it, and is
+	 * copied whole however far it went past the screen (`copy`).
+	 */
+	readonly top?: number;
+	/**
+	 * How many rows of the history are under the screen (`VtPane.viewport`):
+	 * 0 at the bottom, where the program writes. A view scrolled back is
+	 * put back where it was when its region is made again
+	 * (`shell/window/keptViews.ts`).
+	 */
+	readonly back?: number;
 }
 
 /** Cells `x0`…`x1` (inclusive) of row `y` of the terminal. */
@@ -142,6 +157,13 @@ export type PageToControl =
 	| { readonly kind: "wheel"; readonly lines: number }
 	| { readonly kind: "visible"; readonly visible: boolean }
 	| { readonly kind: "ack"; readonly seq: number }
+	/**
+	 * DevHub's selection to the clipboard (Cmd+C, the scrollback mode's
+	 * `y`), in the engine's rows (`VtFrame.top`): its text is read from every
+	 * row the engine keeps, the history the screen scrolled past too, and
+	 * comes back as `clipboard`.
+	 */
+	| { readonly kind: "copy"; readonly selection: Selection }
 	| {
 			readonly kind: "colors";
 			readonly foreground: number;
@@ -180,6 +202,17 @@ function count(value: unknown, max = 100_000): number {
 		throw new TerminalFailure("invalid_request");
 	}
 	return value;
+}
+
+/** A cell of a selection, in the engine's rows (`VtFrame.top`). */
+function cell(value: unknown): Cell {
+	const c = record(value);
+	const coordinate = (v: unknown) => {
+		if (typeof v !== "number" || !Number.isInteger(v) || Math.abs(v) > 1e9)
+			throw new TerminalFailure("invalid_request");
+		return v;
+	};
+	return { x: coordinate(c.x), y: coordinate(c.y) };
 }
 
 function rgb(value: unknown): number {
@@ -246,10 +279,25 @@ export function validateControlRequest(value: unknown): ControlRequest {
 				typeof lines !== "number" ||
 				!Number.isInteger(lines) ||
 				lines === 0 ||
-				Math.abs(lines) > 1000
+				Math.abs(lines) > 1_000_000
 			)
 				throw new TerminalFailure("invalid_request");
 			message = { kind: "wheel", lines };
+			break;
+		}
+		case "copy": {
+			const selection = record(m.selection);
+			const unit = selection.unit;
+			if (unit !== "cell" && unit !== "word" && unit !== "line")
+				throw new TerminalFailure("invalid_request");
+			message = {
+				kind: "copy",
+				selection: {
+					anchor: cell(selection.anchor),
+					head: cell(selection.head),
+					unit: unit satisfies Unit,
+				},
+			};
 			break;
 		}
 		case "visible":

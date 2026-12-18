@@ -2,11 +2,11 @@
 // window's own hit-testing, in every state a person reaches it in: DevHub
 // from this checkout on the harness profile (`test/harness/app.mjs`).
 //
-// The input is the window's: CDP `Input.dispatchMouseEvent` on the window's
-// document, which the browser process routes as it routes a person's mouse
-// (it hit-tests the document and every frame and webview in it), never into
-// the page itself, which would go round whatever sits over it. The page
-// records each press it gets.
+// The input is X's, as a person's mouse gives it (`xdotool`), at the
+// window's point: the window system routes it to whatever is there, the
+// tab's view over the document (`main/browser/tabViews.ts`) or the
+// document's own controls, never into the page itself, which would go round
+// whatever sits over it. The page records each press it gets.
 //
 //   scripts/with-xvfb.sh node test/app/browser-clicks.mjs   (after the build)
 import assert from "node:assert/strict";
@@ -121,20 +121,30 @@ try {
   );
 
   /**
-   * The page at `url` shown in the window now: its webview's box. A browser
-   * tab is a place of the Workspace's tree, so several pages can be on
-   * screen at once, each at its place.
+   * The page at `url` shown in the window now: the box of the page slot its
+   * view is laid to. A browser tab is a place of the Workspace's tree, so
+   * several pages can be on screen at once, each at its place: the slot is
+   * the one shown whose size is the page's (its view is laid to it).
    */
-  const shownBox = (url) =>
-    doc.evaluate(`(() => {
-      const shown = [...document.querySelectorAll("#webviews > .browser-page:not([data-hidden])")];
-      window.__shownUrls = shown.map((one) => one.getURL?.());
-      const page = shown.find((one) => one.getURL?.() === ${JSON.stringify(url)});
-      if (page === undefined) return undefined;
-      const r = page.getBoundingClientRect();
-      if (r.width === 0 || r.height === 0) return undefined;
+  const shownBox = async (url) => {
+    const target = (await targets()).find((t) => t.url === url);
+    if (target === undefined) return undefined;
+    const session = await cdp(target.webSocketDebuggerUrl);
+    const seen = await session.evaluate(
+      "[document.visibilityState, innerWidth, innerHeight]",
+    );
+    session.close();
+    if (seen[0] !== "visible") return undefined;
+    return doc.evaluate(`(() => {
+      const slots = [...document.querySelectorAll(".browser-page-slot")]
+        .filter((one) => one.closest("[data-hidden]") === null)
+        .map((one) => one.getBoundingClientRect());
+      window.__shownSlots = slots.map((r) => [Math.round(r.width), Math.round(r.height)]);
+      const r = slots.find((one) => Math.round(one.width) === ${String(seen[1])} && Math.round(one.height) === ${String(seen[2])});
+      if (r === undefined || r.width === 0 || r.height === 0) return undefined;
       return { x: r.x, y: r.y, width: r.width, height: r.height };
     })()`);
+  };
   /** What the document draws at a point, for the failure's message. */
   const topAt = (x, y) =>
     doc.evaluate(`(() => {
@@ -164,22 +174,34 @@ try {
       seen.observe({ type: "element" });
       document.body.append(mark);
     })`);
+  /** X input, as a person's pointer and keyboard give it. */
+  const xdotool = (...args) =>
+    execFileSync("xdotool", args, { env: process.env }).toString();
+  /** Where the window's content is on the screen. */
+  const windowAt = () => {
+    const geometry = Object.fromEntries(
+      xdotool("getwindowfocus", "getwindowgeometry", "--shell")
+        .trim()
+        .split("\n")
+        .map((line) => line.split("=")),
+    );
+    return { x: Number(geometry.X), y: Number(geometry.Y) };
+  };
   /**
    * A press and release at the window's (x, y), as the mouse gives it: the
    * pointer comes there first, and the press waits for what that move drew
    * to be on the screen, as a person presses what they see.
    */
   const press = async (x, y) => {
-    await doc.send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+    const at = windowAt();
+    xdotool(
+      "mousemove",
+      "--sync",
+      String(Math.round(at.x + x)),
+      String(Math.round(at.y + y)),
+    );
     await presented();
-    for (const type of ["mousePressed", "mouseReleased"])
-      await doc.send("Input.dispatchMouseEvent", {
-        type,
-        x,
-        y,
-        button: "left",
-        clickCount: 1,
-      });
+    xdotool("click", "1");
   };
   /** The presses the page at `url` got. */
   const pressesOf = async (url) => {
@@ -197,7 +219,7 @@ try {
     ).catch(async (error) => {
       // What the document has of every page and every browser place.
       throw new Error(
-        `${error.message}; pages ${await doc.evaluate(`JSON.stringify([...document.querySelectorAll("#webviews > .browser-page")].map((one) => [one.getURL?.(), one.hasAttribute("data-hidden"), Math.round(one.getBoundingClientRect().width)]))`)}; places ${await doc.evaluate(`JSON.stringify([...document.querySelectorAll(".region[data-of='browser']")].map((one) => [one.hasAttribute("data-hidden"), Math.round(one.getBoundingClientRect().width)]))`)}; pages ${await doc.evaluate(`JSON.stringify([...document.querySelectorAll(".region[data-region='page']")].map((one) => [one.dataset.of, one.hasAttribute("data-hidden"), one.style.width]))`)}`,
+        `${error.message}; slots ${await doc.evaluate("JSON.stringify(window.__shownSlots ?? null)")}; places ${await doc.evaluate(`JSON.stringify([...document.querySelectorAll(".region[data-of='browser']")].map((one) => [one.hasAttribute("data-hidden"), Math.round(one.getBoundingClientRect().width)]))`)}; pages ${await doc.evaluate(`JSON.stringify([...document.querySelectorAll(".region[data-region='page']")].map((one) => [one.dataset.of, one.hasAttribute("data-hidden"), one.style.width]))`)}`,
       );
     });
     const x = Math.round(box.x + box.width / 2);
@@ -210,7 +232,7 @@ try {
       4_000,
     ).catch(async (error) => {
       throw new Error(
-        `${error.message}; at (${x}, ${y}) the document has ${await topAt(x, y)}, showing ${await doc.evaluate("JSON.stringify(window.__shownUrls)")}`,
+        `${error.message}; at (${x}, ${y}) the document has ${await topAt(x, y)}, slots ${await doc.evaluate("JSON.stringify(window.__shownSlots ?? null)")}`,
       );
     });
     assert.ok(got);
@@ -412,9 +434,6 @@ try {
     doc.evaluate(
       `[...document.querySelectorAll(${JSON.stringify(selector)})].some((e) => e.closest("[data-hidden]") === null && e.getBoundingClientRect().width > 0)`,
     );
-  /** X input, as a person's pointer and keyboard give it. */
-  const xdotool = (...args) =>
-    execFileSync("xdotool", args, { env: process.env }).toString();
   /** Esc, as the person presses it: to whatever has the keys. */
   const escape = () => xdotool("key", "Escape");
 
@@ -424,8 +443,10 @@ try {
       "void Promise.reject(new Error('a toast over the page')), true",
     );
     await until("the toast", () => shownIn(".toast"));
-    // While it is there, the page beside it takes presses.
-    await pressReaches(`${site}/a2`, "with a toast shown");
+    // Where the window leaves it no room beside the page, it stands over
+    // it, in the float layer, and the page is its still
+    // (`toasts/besidePages.ts`, `window/floats.ts`): the toast is drawn and
+    // pressed, and the page takes presses once it is gone.
     await pressOn("the toast's close", ".toast-close");
     await until("the toast gone", async () => !(await shownIn(".toast")));
     await pressReaches(`${site}/a2`, "after the toast closed");
@@ -479,34 +500,38 @@ try {
     await pressReaches(`${site}/a2`, "after the popover");
   });
 
-  await check("comment pins drawn over the page", async () => {
-    const box = await until("the page shown", () => shownBox(`${site}/a2`));
-    // Its own place's: another tab of the browser is on screen beside it.
-    await pressOn("the pick button", "button", "要素にコメント", box);
-    await until("picking", () => shownIn(".browser-comments-picking"));
-    const before = (await pressesOf(`${site}/a2`))?.length ?? 0;
-    // A pick: DevHub's, not the page's. The page is lower now: what the
-    // pane says about picking is drawn above it.
-    const picked = await until("the page shown while picking", () =>
-      shownBox(`${site}/a2`),
-    );
-    await press(Math.round(picked.x + 40), Math.round(picked.y + 20));
-    await until("a pin over the page", () =>
-      shownIn(".browser-pin-mark"),
-    ).catch(async (error) => {
-      const page = ((await pressesOf(`${site}/a2`))?.length ?? 0) - before;
-      throw new Error(
-        `${error.message}; the page itself got ${String(page)} press(es) while the drawer said it was picking`,
+  await check(
+    "a comment picked on the page, the page still pressed",
+    async () => {
+      const box = await until("the page shown", () => shownBox(`${site}/a2`));
+      // Its own place's: another tab of the browser is on screen beside it.
+      await pressOn("the pick button", "button", "要素にコメント", box);
+      await until("picking", () => shownIn(".browser-comments-picking"));
+      const before = (await pressesOf(`${site}/a2`))?.length ?? 0;
+      // A pick: DevHub's, not the page's. The page is lower now: what the
+      // pane says about picking is drawn above it.
+      const picked = await until("the page shown while picking", () =>
+        shownBox(`${site}/a2`),
       );
-    });
-    escape();
-    await until(
-      "picking stopped",
-      async () => !(await shownIn(".browser-comments-picking")),
-    );
-    assert.ok(await shownIn(".browser-pin-mark"), "the pin stays drawn");
-    await pressReaches(`${site}/a2`, "under the pins' layer");
-  });
+      await press(Math.round(picked.x + 40), Math.round(picked.y + 20));
+      // Its pin is the page's overlay's, drawn only over a page an Agent
+      // operates (`pageOverlay/`): what the person picked is in the drawer.
+      await until("a comment in the drawer", () =>
+        shownIn(".browser-comments li, .browser-comment"),
+      ).catch(async (error) => {
+        const page = ((await pressesOf(`${site}/a2`))?.length ?? 0) - before;
+        throw new Error(
+          `${error.message}; the page itself got ${String(page)} press(es) while the drawer said it was picking`,
+        );
+      });
+      escape();
+      await until(
+        "picking stopped",
+        async () => !(await shownIn(".browser-comments-picking")),
+      );
+      await pressReaches(`${site}/a2`, "with a comment on it");
+    },
+  );
 
   // The right area's own tabs are gone: a tab of the Workspace's tree
   // with something else in front of the page, then back.

@@ -441,6 +441,7 @@ describe("checks against the manifest", () => {
 				part: "ui" as const,
 				palette: [],
 				task: [{ id: "open", title: "Open", key }],
+				fileTree: [],
 			},
 		});
 		const review = { repository: "o/review", manifest: withTask("d") };
@@ -656,7 +657,7 @@ describe("the service the settings window asks", () => {
 		expect(service.awaiting()).toBe(1);
 		expect(service.local("me/sample.devhub")?.state).toBe("not-installed");
 		expect(calls).toEqual([]);
-		const [before] = await service.status(true);
+		const [before] = await service.status("now");
 		expect(before?.state).toBe("not-installed");
 		expect(before?.available).toBe("v1.1.0");
 		// Install: fetched, verified, locked; what it asks for comes back, and
@@ -679,7 +680,7 @@ describe("the service the settings window asks", () => {
 			],
 		});
 		expect(calls.some((args) => args.includes("verify-asset"))).toBe(true);
-		const [waiting] = await service.status(false);
+		const [waiting] = await service.status("daily");
 		expect(waiting?.state).toBe("not-allowed");
 		expect(waiting?.asks).toEqual(installed.asks);
 		expect(running.config().extensions).toEqual([]);
@@ -760,7 +761,7 @@ describe("the service the settings window asks", () => {
 		const { "me/sample.devhub": _gone, ...rest } = config;
 		config = rest;
 		expect(service.mismatched()).toEqual(["me/other.devhub"]);
-		const rows = await service.status(false);
+		const rows = await service.status("daily");
 		expect(rows.map((row) => [row.repository, row.state])).toEqual([
 			["me/other.devhub", "not-installed"],
 			["me/off.devhub", "not-installed"],
@@ -817,17 +818,17 @@ describe("the service the settings window asks", () => {
 			],
 		});
 		info = undefined;
-		expect((await service.status(false))[0]?.runtime).toBeUndefined();
+		expect((await service.status("daily"))[0]?.runtime).toBeUndefined();
 		info = part("stopped");
-		expect((await service.status(false))[0]?.runtime).toEqual({
+		expect((await service.status("daily"))[0]?.runtime).toEqual({
 			state: "idle",
 		});
 		info = part("running");
-		expect((await service.status(false))[0]?.runtime).toEqual({
+		expect((await service.status("daily"))[0]?.runtime).toEqual({
 			state: "running",
 		});
 		info = part("down", "it exited 1");
-		expect((await service.status(false))[0]?.runtime).toEqual({
+		expect((await service.status("daily"))[0]?.runtime).toEqual({
 			state: "failed",
 			message: "it exited 1",
 		});
@@ -835,7 +836,7 @@ describe("the service the settings window asks", () => {
 		expect(retried).toEqual(["me/sample.devhub"]);
 		// The settings now name another tag: an update to install.
 		version = "v1.1.0";
-		const [row] = await service.status(false);
+		const [row] = await service.status("daily");
 		expect(row?.state).toBe("not-installed");
 		expect(row?.installedTag).toBe("v1.0.0");
 		expect(service.awaiting()).toBe(1);
@@ -899,7 +900,7 @@ describe("an installed extension that does not run", () => {
 		expect(said).toEqual([["me/sample.devhub", why]]);
 		expect(logged).toEqual([why]);
 		// Installing it again would not help: the row offers no Install.
-		const [row] = await service.status(false);
+		const [row] = await service.status("daily");
 		expect(row?.state).toBe("older-api");
 		expect(row?.problems).toEqual([why]);
 		// Mended and allowed: the notice goes.

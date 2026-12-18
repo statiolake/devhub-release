@@ -3,8 +3,8 @@ import {
   extendTo,
   gridRows,
   lineAt,
+  onScreen,
   routeMouse,
-  scrolledBy,
   selectedText,
   selectionSpans,
   wordAt,
@@ -107,17 +107,39 @@ describe("selection geometry", () => {
     expect(selectedText(sel([4, 0], [4, 0], "word"), cjk)).toBe("a日本語b");
   });
 
-  it("stays on its text as the view scrolls, and is gone once that leaves the screen", () => {
-    const text = rows(["one", "two", "three", "four"], 6);
-    const before = sel([0, 2], [2, 2]);
-    expect(selectedText(before, text)).toBe("thr");
-    // The view moved one row up into the history: the text moved down.
-    const after = scrolledBy(before, -1, 4)!;
-    expect(after.anchor.y).toBe(3);
-    expect(selectedText(after, rows(["zero", "one", "two", "three"], 6))).toBe(
-      "thr",
+  it("is in the engine's rows: drawn where its rows are on the screen, and copied whole from rows past it", () => {
+    // Every row the engine keeps, history first; the screen shows 3…5.
+    const engine = rows(
+      ["zero", "one", "two-and-", "more", "four   ", "five", "six"],
+      8,
+      [2],
     );
-    expect(scrolledBy(before, -2, 4)).toBeUndefined();
+    const screen = rows(["more", "four   ", "five"], 8);
+    const top = 3;
+    // Begun on "one" (row 1), extended to "five" (row 5) as the view moved.
+    const s = sel([0, 1], [3, 5]);
+    // On the screen only the rows it shows are drawn, from their start.
+    expect(selectionSpans(onScreen(s, top), screen)).toEqual([
+      { y: 0, x0: 0, x1: 7 },
+      { y: 1, x0: 0, x1: 7 },
+      { y: 2, x0: 0, x1: 3 },
+    ]);
+    // Copied from the engine's rows: those the screen scrolled past too,
+    // the soft wrap joined and the trailing blanks dropped.
+    expect(selectedText(s, engine)).toBe("one\ntwo-and-more\nfour\nfive");
+    // The other way round, with the head above the screen.
+    expect(selectedText(sel([3, 5], [0, 1]), engine)).toBe(
+      "one\ntwo-and-more\nfour\nfive",
+    );
+    // Lines too: a line's soft wrap is read where the screen does not show it.
+    expect(selectedText(sel([2, 3], [0, 5], "line"), engine)).toBe(
+      "two-and-more\nfour\nfive",
+    );
+    // Wholly off the screen: nothing drawn, all of it copied.
+    expect(selectionSpans(onScreen(sel([0, 0], [2, 1]), top), screen)).toEqual(
+      [],
+    );
+    expect(selectedText(sel([0, 0], [2, 1]), engine)).toBe("zero\none");
   });
 
   it("a shift-click moves the end nearer the click", () => {

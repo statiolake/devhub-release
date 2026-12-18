@@ -164,9 +164,16 @@ export interface ExtensionInstalledWire {
 	readonly asks: readonly ExtensionAskWire[];
 }
 
+/**
+ * How a status read learns of newer releases: `known` asks nobody (only an
+ * answer already had, so the rows come at once), `daily` asks GitHub when
+ * the last answer is a day old, `now` asks it again now.
+ */
+export type UpdateAsk = "known" | "daily" | "now";
+
 export interface ExtensionsSettingsApi {
-	/** Every configured extension; `refresh` asks GitHub again now. */
-	status(refresh: boolean): Promise<readonly ExtensionStatusWire[]>;
+	/** Every configured extension, its newer release asked as `updates` says. */
+	status(updates: UpdateAsk): Promise<readonly ExtensionStatusWire[]>;
 	/**
 	 * Fetch `tag` of `repository` with the person's `gh`, verify, lock and
 	 * unpack it; it does not run until allowed. Rejects with the refusal's

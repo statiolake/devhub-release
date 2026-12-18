@@ -28,7 +28,8 @@ import type {
 } from "../../ipc/contract";
 import type { InsertPrimitives } from "../core/view";
 import { listenInput, type InputTarget } from "../monaco/input";
-import { Chrome } from "./Chrome";
+import { Chrome, type StatusPageCard } from "./Chrome";
+import { floatSlot } from "../../shell/window/floats";
 import { FLOAT_INPUT } from "./Float";
 import { EditorController } from "./controller";
 import { subscribeEditorTheme, wornEditorTheme } from "../monaco/theme";
@@ -91,11 +92,6 @@ export interface EditorMountOptions {
   /** Its instance: the extension hosts' ports are marked with it. */
   readonly instance: number;
   /**
-   * Whether the Editor may take the keyboard as it starts: only when it is
-   * where the window's keyboard is (`window/keyboard.ts`, `mayTakeFocus`).
-   */
-  readonly mayFocus: (element: HTMLElement) => boolean;
-  /**
    * Hear the Workspace's layout tree as the window reads it: now, then each
    * change. The result stops hearing.
    */
@@ -107,6 +103,8 @@ export interface EditorMountOptions {
   readonly readTree: () => Promise<void>;
   /** The key a window's status items are registered under (`Chrome`). */
   readonly statusKey?: (window: number) => string;
+  /** A server's extension's page as the card over its word (`Chrome`). */
+  readonly pageCard?: StatusPageCard;
   /** Hear the slots of this Workspace's Editor windows (`watchSlots`). */
   readonly slots: (
     listener: (window: number, element: HTMLElement | undefined) => void,
@@ -115,21 +113,27 @@ export interface EditorMountOptions {
 
 /**
  * Start a Workspace's Editor in `container`, on its half of the bridge.
- * Resolves once it is drawn.
+ * Resolves once it is drawn, to what stops it when its region goes.
  */
 export async function mountEditor(
   container: HTMLElement,
   bridge: EditorBridge,
   options: EditorMountOptions,
-): Promise<void> {
+): Promise<() => void> {
   watchDocument();
   const page = document.createElement("div");
   page.className = "devhub-editor-page devhub-editor-root";
   const windowsLayer = document.createElement("div");
   windowsLayer.className = "devhub-editor-held";
-  const chromeLayer = document.createElement("div");
-  page.append(windowsLayer, chromeLayer);
+  page.append(windowsLayer);
   container.append(page);
+  // What the page draws over the places — the question, the float, the
+  // pickers — floats out of the windows' frames: drawn in the window's
+  // float layer, over the page's box (`shell/window/floats.ts`).
+  const chromeSlot = floatSlot(page);
+  const chromeLayer = document.createElement("div");
+  chromeLayer.className = "devhub-editor-page devhub-editor-chrome";
+  chromeSlot.element.append(chromeLayer);
 
   /**
    * The editor's background when its node first appeared, before any
@@ -194,66 +198,72 @@ export async function mountEditor(
   const treeRead = new Promise<void>((resolve) => {
     readTree = resolve;
   });
-  const controller = new EditorController(windowsLayer, where, worn, {
-    report: (notice) => {
-      bridge.reportEditorNotice(notice);
+  const controller = new EditorController(
+    windowsLayer,
+    chromeLayer,
+    where,
+    worn,
+    {
+      report: (notice) => {
+        bridge.reportEditorNotice(notice);
+      },
+      resolve: (key) => {
+        bridge.resolveEditorNotice(key);
+      },
+      saveSession: (session) => {
+        bridge.saveEditorSession(session);
+      },
+      readClipboard: () => bridge.readClipboard(),
+      writeClipboard: (text) => bridge.writeClipboard(text),
+      showMenu: (request) => bridge.showContextMenu(request),
+      runShell: (id, requests) => bridge.runShell(id, requests),
+      cancelShell: (id) => {
+        bridge.cancelShell(id);
+      },
+      openLink: (url) => bridge.openEditorLink(url),
+      runBoundCommand: (command, args) => bridge.runBoundCommand(command, args),
+      commandLineEntries: () =>
+        bridge.commandLineNow().then((now) => now.entries),
+      runCommandLine: (line) => bridge.runCommandLine(line),
+      setRunSetting: (key, value, language) => {
+        bridge.setEditorSetting(key, value, language);
+      },
+      persistSetting: (key, value, language) =>
+        bridge.persistEditorSetting(key, value, language),
+      listDirectory: (path) => bridge.listEditorDirectory(path),
+      readFile: (file, large) =>
+        readsHeld === undefined
+          ? bridge.readEditorFile(file, large)
+          : readsHeld.then(() => bridge.readEditorFile(file, large)),
+      containerName: () => bridge.getEditorContainer(),
+      ask: (request) => bridge.askEditor(request),
+      writeFile: (request) => bridge.writeEditorFile(request),
+      watchFiles: (files) => {
+        bridge.watchEditorFiles(files);
+      },
+      tellModified: (names) => {
+        bridge.tellEditorModified(names);
+      },
+      backup: (backup) => {
+        bridge.backupEditorBuffer(backup);
+      },
+      discardBackup: (number) => {
+        bridge.discardEditorBackup(number);
+      },
+      reconnectHosts: () => {
+        bridge.reconnectExtensionHosts();
+      },
+      createPath: (path, directory) => bridge.createEditorPath(path, directory),
+      renamePath: (from, to) => bridge.renameEditorPath(from, to),
+      removePath: (path) => bridge.deleteEditorPath(path),
+      runPane: (words, byKey) =>
+        bridge.runEditorPane(words, byKey).then(() => options.readTree()),
+      tellWindows: (windows) => {
+        bridge.tellEditorWindows(windows);
+      },
+      listenFrame: (frame) => listenOn(frame),
     },
-    resolve: (key) => {
-      bridge.resolveEditorNotice(key);
-    },
-    saveSession: (session) => {
-      bridge.saveEditorSession(session);
-    },
-    readClipboard: () => bridge.readClipboard(),
-    writeClipboard: (text) => bridge.writeClipboard(text),
-    showMenu: (request) => bridge.showContextMenu(request),
-    runShell: (id, requests) => bridge.runShell(id, requests),
-    cancelShell: (id) => {
-      bridge.cancelShell(id);
-    },
-    openLink: (url) => bridge.openEditorLink(url),
-    runBoundCommand: (command, args) => bridge.runBoundCommand(command, args),
-    commandLineEntries: () =>
-      bridge.commandLineNow().then((now) => now.entries),
-    runCommandLine: (line) => bridge.runCommandLine(line),
-    setRunSetting: (key, value, language) => {
-      bridge.setEditorSetting(key, value, language);
-    },
-    persistSetting: (key, value, language) =>
-      bridge.persistEditorSetting(key, value, language),
-    listDirectory: (path) => bridge.listEditorDirectory(path),
-    readFile: (file, large) =>
-      readsHeld === undefined
-        ? bridge.readEditorFile(file, large)
-        : readsHeld.then(() => bridge.readEditorFile(file, large)),
-    containerName: () => bridge.getEditorContainer(),
-    ask: (request) => bridge.askEditor(request),
-    writeFile: (request) => bridge.writeEditorFile(request),
-    watchFiles: (files) => {
-      bridge.watchEditorFiles(files);
-    },
-    tellModified: (names) => {
-      bridge.tellEditorModified(names);
-    },
-    backup: (backup) => {
-      bridge.backupEditorBuffer(backup);
-    },
-    discardBackup: (number) => {
-      bridge.discardEditorBackup(number);
-    },
-    reconnectHosts: () => {
-      bridge.reconnectExtensionHosts();
-    },
-    createPath: (path, directory) => bridge.createEditorPath(path, directory),
-    renamePath: (from, to) => bridge.renameEditorPath(from, to),
-    removePath: (path) => bridge.deleteEditorPath(path),
-    runPane: (words, byKey) =>
-      bridge.runEditorPane(words, byKey).then(() => options.readTree()),
-    tellWindows: (windows) => {
-      bridge.tellEditorWindows(windows);
-    },
-    listenFrame: (frame) => listenOn(frame),
-  });
+  );
   started.controller = controller;
   // A notice's button pressed: the page runs its closure (`notices.ts`).
   bridge.onEditorNoticeAction(({ handle, index }) => {
@@ -289,10 +299,15 @@ export async function mountEditor(
     where.root,
     {
       list: (path) => bridge.listEditorDirectory(path),
-      create: (path, directory) => bridge.createEditorPath(path, directory),
-      rename: (from, to) => bridge.renameEditorPath(from, to),
-      copy: (from, to) => bridge.copyEditorPath(from, to),
-      remove: (path) => bridge.deleteEditorPath(path),
+      op: (op) => bridge.editorTreeOp(op),
+      reveal: (path) => bridge.revealEditorPath(path),
+      writeClipboard: (text) => bridge.writeClipboard(text),
+      runPane: (words) =>
+        bridge.runEditorPane(words, false).then(() => options.readTree()),
+      showMenu: (request) => bridge.showContextMenu(request),
+      entries: () => bridge.editorFileTreeEntries(),
+      runEntry: (repository, id, root, paths) =>
+        bridge.runEditorFileTreeEntry(repository, id, root, paths),
       watch: (paths) => {
         bridge.watchEditorDirectories(paths);
       },
@@ -301,6 +316,8 @@ export async function mountEditor(
       remote: where.remote,
     },
     controller,
+    // As the page this one replaces left it (its page discarded).
+    where.fileTree,
   );
   bridge.onEditorDirectoryChanged((change) => {
     tree.listingChanged(change);
@@ -397,24 +414,29 @@ export async function mountEditor(
   // goes now (the page gets no pagehide), and where each window is.
   bridge.onEditorFlush(() => {
     controller.flushSave();
-    bridge.editorFlushed(controller.viewStates(), controller.settingLocals());
+    bridge.editorFlushed(
+      controller.viewStates(),
+      controller.settingLocals(),
+      tree.kept(),
+    );
   });
   // The tree: its tabs and the place with the keyboard (`setTree`), and
-  // where this Workspace's windows are drawn (`setSlot`).
-  options.tree((now) => {
+  // where this Workspace's windows are drawn (`setSlot`) — while this page
+  // is the Workspace's (`stop`).
+  const offTree = options.tree((now) => {
     controller.setTree(now);
     readTree();
   });
-  options.slots((window, element) => {
+  const offSlots = options.slots((window, element) => {
     controller.setSlot(window, element);
     // The keyboard placed on its place before its frame was there
-    // (`window/keyboard.ts`): it lands now.
+    // (`window/keyboard.ts`): it lands now, where the Editor may put it
+    // (`EditorController.focus`).
     const m = controller.mountedWindows().get(window);
     if (
       element !== undefined &&
       m !== undefined &&
-      controller.session.current === window &&
-      options.mayFocus(m.frame)
+      controller.session.current === window
     )
       controller.focus();
   });
@@ -618,7 +640,11 @@ export async function mountEditor(
           reportFailure: controller.floatPorts.reportFailure,
         }}
       />
-      <Chrome controller={controller} statusKey={options.statusKey} />
+      <Chrome
+        controller={controller}
+        statusKey={options.statusKey}
+        pageCard={options.pageCard}
+      />
       <PickerLayer
         pickers={pickers}
         controller={controller}
@@ -640,6 +666,7 @@ export async function mountEditor(
     tree,
     pickers,
     page,
+    floats: chromeLayer,
     errors,
     cspViolations,
     firstBackground: () => firstBackground,
@@ -659,4 +686,14 @@ export async function mountEditor(
       };
     },
   });
+
+  // Its region gone (the Workspace's pages discarded, or the page made
+  // again): it no longer hears the tree or the slots — the Workspace's
+  // next Editor does — and its windows leave the places they were drawn.
+  return () => {
+    offTree();
+    offSlots();
+    for (const m of controller.mountedWindows().values()) m.host.remove();
+    chromeSlot.dispose();
+  };
 }

@@ -57,7 +57,11 @@ import {
 	type Closed,
 } from "../../model/archive.js";
 import { itemLinkKey } from "./invariant.js";
-import type { MemoryGiven, MemoryLesson } from "../../model/leaderMemory.js";
+import type {
+	LessonFailure,
+	MemoryGiven,
+	MemoryLesson,
+} from "../../model/leaderMemory.js";
 import {
 	EscalationError,
 	closedAt,
@@ -1948,6 +1952,20 @@ export class TaskStore {
 		this.#commit(lessons.length === 0 ? rest : { ...rest, lessons });
 	}
 
+	/** The last lesson reading for the memory that failed (`LessonFailure`). */
+	lessonFailure(): LessonFailure | undefined {
+		return this.#file.lessonFailure;
+	}
+
+	/** The last failed lesson reading recorded; undefined: a reading succeeded since. */
+	setLessonFailure(failure: LessonFailure | undefined): void {
+		if (failure === undefined && this.#file.lessonFailure === undefined) return;
+		const { lessonFailure: _was, ...rest } = this.#file;
+		this.#commit(
+			failure === undefined ? rest : { ...rest, lessonFailure: failure },
+		);
+	}
+
 	/** The main leader's context the memory was last given in (`memoryCheck`). */
 	memoryGiven(): MemoryGiven | undefined {
 		return this.#file.memoryGiven;
@@ -2032,17 +2050,10 @@ export class TaskStore {
 
 	/**
 	 * The leader's screening turn releases a member's escalation to the
-	 * person (`releaseScreened`); `branches`: an `approval`'s pull request
-	 * head DevHub read now.
+	 * person (`releaseScreened`).
 	 */
-	release(
-		id: number,
-		by: string,
-		reason: string,
-		now: number,
-		branches: Readonly<Record<string, string>> = {},
-	): Escalation {
-		const result = releaseScreened(this.#file, id, by, reason, now, branches);
+	release(id: number, by: string, reason: string, now: number): Escalation {
+		const result = releaseScreened(this.#file, id, by, reason, now);
 		this.#commit(result.file);
 		return result.escalation;
 	}

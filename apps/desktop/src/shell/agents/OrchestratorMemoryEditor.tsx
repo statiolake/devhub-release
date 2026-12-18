@@ -7,7 +7,9 @@
  * button) saves, Esc closes. Deleting a line forgets it; editing one
  * rewrites it. The text is the board's (`OrchestratorBoardWire.memory`) as
  * it stood when it opened; a save made on a list that changed meanwhile is
- * refused by main, in words shown here.
+ * refused by main, in words shown here. The last lesson reading that
+ * failed (`memory.failure`) is one line under the hint, as the board has
+ * it now, until a later reading succeeds.
  */
 
 import { BusyGlyph } from "../components/BusyGlyph";
@@ -15,13 +17,15 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { shellBridge } from "../window/bridge";
 import { displayKeys } from "../../model/keyNotation";
 import { Answers } from "../components/shell/Answers";
+import { clockTime } from "../../model/clockTime";
+import type { OrchestratorBoardWire } from "../../ipc/contract";
 
 export function MemoryEditor({
   memory,
   onClose,
 }: {
   /** The board's memory now: what opening reads. */
-  readonly memory: { readonly text: string; readonly digest: string };
+  readonly memory: OrchestratorBoardWire["memory"];
   /** Closed: the keys go back to the board. */
   readonly onClose: () => void;
 }) {
@@ -90,6 +94,11 @@ export function MemoryEditor({
           "リーダーの記憶。マスターの答えがリーダーの判断と食い違った件から学んだことを、1 行に 1 つ書きます。行を消すと忘れ、書き直すと置き換わります。保存すると、リーダーに今の記憶が渡ります。"
         }
       </p>
+      {memory.failure === undefined ? null : (
+        <p className="orchestrator-composer-error" role="status">
+          {`前回の教訓の読み取りに失敗しました (${clockTime(memory.failure.at, Date.now())}、!${String(memory.failure.from)} の答え): ${memory.failure.reason}`}
+        </p>
+      )}
       <div className="conversation-composer-box orchestrator-request-box">
         <textarea
           ref={field}

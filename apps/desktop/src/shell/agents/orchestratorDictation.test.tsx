@@ -244,7 +244,7 @@ describe("dictating an answer to an escalation", () => {
     hear(4800);
     fireEvent.click(screen.getByRole("button", { name: "音声入力を停止" }));
     await waitFor(() => expect(answer().value).toBe("これを直して今"));
-    expect(memory.drafts.get(1)).toBe("これを直して今");
+    expect(memory.drafts.get(1)?.text).toBe("これを直して今");
     expect(answerEscalation).not.toHaveBeenCalled();
     expect(tracksStopped).toBe(1);
     // Sent as anything typed: ⌘Return, and back to the board.

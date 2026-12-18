@@ -22,22 +22,20 @@ contextBridge.exposeInMainWorld("devhub", {
   raiseFailure: (error) => {
     ipcRenderer.send(channels.raiseFailure, error);
   },
-  browserGuestAttached: (guest) =>
-    ipcRenderer.invoke(channels.browserGuestAttached, guest),
-  browserPageClosed: (page) =>
-    ipcRenderer.invoke(channels.browserPageClosed, page),
-  onBrowserOverlay: (listener) => on(channels.browserOverlay, listener),
-  browserCursorArrived: (arrived) =>
-    ipcRenderer.invoke(channels.browserCursorArrived, arrived),
-  onBrowserGuests: (listener) => {
-    let listening = true;
-    const stop = on(channels.browserGuestsChanged, listener);
-    void ipcRenderer.invoke(channels.getBrowserGuests).then((all) => {
-      if (listening) for (const one of all) listener(one);
-    });
-    return () => {
-      listening = false;
-      stop();
-    };
+  browserPlaces: (places) => {
+    ipcRenderer.send(channels.browserPlaces, places);
   },
+  onBrowserStill: (listener) => on(channels.browserStill, listener),
+  focusBrowserPage: (page) => {
+    ipcRenderer.send(channels.focusBrowserPage, page);
+  },
+  onBrowserTargetUrl: (listener) => on(channels.browserTargetUrl, listener),
+});
+
+// What a page's overlay draws and says, for the standalone browsers'
+// slots, by Workspace (`page.tsx`): the test's own, not the window's.
+contextBridge.exposeInMainWorld("devhubPageOverlayTest", {
+  onOverlay: (listener) => on("browser-test:page-overlay", listener),
+  act: (workspaceId, act) =>
+    ipcRenderer.invoke("browser-test:page-overlay-act", workspaceId, act),
 });

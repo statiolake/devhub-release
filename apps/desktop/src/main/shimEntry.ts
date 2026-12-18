@@ -12,6 +12,7 @@
 
 import { electron } from "./electron.js";
 import { letAgentsPageDictate } from "./voice/microphonePermission.js";
+import { holdEverySession } from "./shell/systemHandoff.js";
 import { holdDefaultPermissions } from "./shell/defaultPermissions.js";
 import { installQuitTrace } from "./shell/quitTrace.js";
 import { installMainErrorExit } from "./diagnostics/mainErrors.js";
@@ -23,6 +24,11 @@ installQuitTrace(electron.app, process);
 // shown in a native box, and the end of the process
 // (`diagnostics/mainErrors.ts`).
 installMainErrorExit();
+
+// Every session held at its creation, the default one first of all: no
+// page of any session can have Chromium launch another app, and every ask
+// to is said (`shell/systemHandoff.ts`).
+holdEverySession(electron.app);
 
 // Registered here so it runs before `main.ts`'s own `ready` listener: see
 // `voice/microphonePermission.ts`.

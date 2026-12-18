@@ -53,8 +53,19 @@
  *   machine. The old path, and every path under a renamed directory, is no
  *   longer followed from here on, so its going is not said as a deletion:
  *   the page points the buffers at the new path.
- * - **Delete** (`remove`): `removeTree`. A loaded buffer of it hears of it
- *   as of any deletion (E211).
+ * - **Delete** (`remove`): `removeTree`, for a workspace edit's delete. A
+ *   loaded buffer of it hears of it as of any deletion (E211).
+ * - **The tree's operations** (`treeOp`, `EditorTreeOpWire`) are confined
+ *   to the tree's root: each path is resolved on the machine (`realpath`
+ *   of its folder, symbolic links followed, so a link that points out of
+ *   the root does not take an operation with it; a link row itself is
+ *   moved or trashed as the link) and refused unless it is under the
+ *   root's own resolved path; the root itself is never renamed, moved or
+ *   trashed. A move or a copy (`transfer`) follows `transferPlan` (never
+ *   into itself) and lands under `freeName`'s name (`a copy.txt`), never
+ *   over anything. A trash goes to the Trash (`trash`, `shell.trashItem`,
+ *   this Mac only), never deleted for good: on another machine it is
+ *   refused, and said.
  * - **Following listings** (`watchDirectories`): the tree's open
  *   directories, as files are followed: an `fs.watch` of each locally, a
  *   poll at the cadence elsewhere. A directory whose names (or kinds)
@@ -70,12 +81,19 @@ import type {
 	EditorDirectoryChangeWire,
 	EditorListingWire,
 	EditorPathDoneWire,
+	EditorTreeDoneWire,
+	EditorTreeOpWire,
 	EditorFileChangeWire,
 	EditorFileReadWire,
 	EditorFileWriteWire,
 	EditorFileWrittenWire,
 } from "../../ipc/contract.js";
 import { failureText } from "../../model/wire.js";
+import {
+	freeName,
+	isWithin,
+	transferPlan,
+} from "../../model/fileTreeCommands.js";
 import { PROBE_LIMITS } from "../runtime/remoteShellRuntime.js";
 import type { Runtime, ToolchainRuntime } from "../runtime/runtime.js";
 import { OperationDeadline } from "../terminal/command.js";
@@ -132,6 +150,11 @@ export interface EditorFilesOptions {
 	onChange(change: FileChange): void;
 	/** A followed directory's entries changed (`watchDirectories`). */
 	onListing?(change: EditorDirectoryChangeWire): void;
+	/**
+	 * Put a path in the Trash (`shell.trashItem`): only for files on this
+	 * Mac. Without it the tree's trash is refused, never a delete.
+	 */
+	trash?(path: string): Promise<void>;
 }
 
 /** How long a create, rename or delete may take. */
@@ -153,7 +176,7 @@ export type FilesRuntime = Pick<
 >;
 /** What the file tree's create, rename and delete need too: a machine's `Runtime`. */
 export type TreeRuntime = FilesRuntime &
-	Pick<Runtime, "makeDirectory" | "removeTree">;
+	Pick<Runtime, "makeDirectory" | "removeTree" | "realpath">;
 
 export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 	/**
@@ -372,35 +395,6 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 		}
 	}
 
-	/**
-	 * Copy `from` (a file, or a directory and everything in it) to `to`
-	 * (the directories on the way made); refused when `to` is taken, so
-	 * nothing is overwritten (the file tree's drop, statiolake/project-items#324).
-	 */
-	async copy(
-		this: EditorFiles<TreeRuntime>,
-		from: string,
-		to: string,
-	): Promise<EditorPathDoneWire> {
-		try {
-			const runtime = await this.resolve();
-			if ((await runtime.stat(from)) === "absent")
-				return {
-					kind: "failed",
-					reason: `${posix.basename(from)} はもうありません`,
-				};
-			if ((await runtime.stat(to)) !== "absent")
-				return {
-					kind: "failed",
-					reason: `${posix.basename(to)} はすでにあります`,
-				};
-			await runtime.makeDirectory(posix.dirname(to));
-			return await this.shell(['cp -R -- "$1" "$2"', from, to]);
-		} catch (error: unknown) {
-			return { kind: "failed", reason: plainReason(failureText(error)) };
-		}
-	}
-
 	/** Delete `path`, and everything in it. */
 	async remove(
 		this: EditorFiles<TreeRuntime>,
@@ -411,6 +405,159 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 			return { kind: "done" };
 		} catch (error: unknown) {
 			return { kind: "failed", reason: plainReason(failureText(error)) };
+		}
+	}
+
+	/**
+	 * One of the file tree's operations, confined to its root
+	 * (`EditorTreeOpWire`): what it made, and what it could not, with why.
+	 */
+	async treeOp(
+		this: EditorFiles<TreeRuntime>,
+		op: EditorTreeOpWire,
+	): Promise<EditorTreeDoneWire> {
+		const done: { from?: string; path: string }[] = [];
+		const failed: { path: string; reason: string }[] = [];
+		const fail = (path: string, reason: string) => {
+			failed.push({ path, reason });
+		};
+		let runtime: TreeRuntime;
+		let root: string;
+		try {
+			runtime = await this.resolve();
+			root = await runtime.realpath(op.root);
+		} catch (error: unknown) {
+			const reason = plainReason(failureText(error));
+			const paths =
+				op.kind === "create"
+					? [op.path]
+					: op.kind === "rename"
+						? [op.from]
+						: op.paths;
+			return { done, failed: paths.map((path) => ({ path, reason })) };
+		}
+		const confine = new Confinement(runtime, root);
+		const outside = (path: string) =>
+			`${posix.basename(path)} はツリーのルート (${op.root}) の外にあります`;
+		switch (op.kind) {
+			case "create": {
+				if (!(await confine.below(op.path))) {
+					fail(op.path, outside(op.path));
+					break;
+				}
+				const made = await this.create(op.path, op.directory);
+				if (made.kind === "done") done.push({ path: op.path });
+				else fail(op.path, made.reason);
+				break;
+			}
+			case "rename": {
+				if (!(await confine.operand(op.from))) {
+					fail(op.from, outside(op.from));
+					break;
+				}
+				if (!(await confine.below(op.to))) {
+					fail(op.from, outside(op.to));
+					break;
+				}
+				const moved = await this.rename(op.from, op.to);
+				if (moved.kind === "done") done.push({ from: op.from, path: op.to });
+				else fail(op.from, moved.reason);
+				break;
+			}
+			case "transfer": {
+				const folder = await confine.folder(op.folder);
+				if (folder === undefined) {
+					for (const path of op.paths) fail(path, outside(op.folder));
+					break;
+				}
+				if ((await runtime.stat(op.folder)) !== "directory") {
+					for (const path of op.paths)
+						fail(path, `${posix.basename(op.folder)} はフォルダではありません`);
+					break;
+				}
+				for (const from of op.paths) {
+					const plan = transferPlan(from, op.folder, op.way);
+					if (plan.kind === "stay") continue;
+					if (plan.kind === "refused") {
+						fail(from, plan.why);
+						continue;
+					}
+					const source =
+						op.outside === true
+							? await confine.resolved(from)
+							: await confine.operand(from);
+					if (source === undefined) {
+						fail(from, outside(from));
+						continue;
+					}
+					// Into itself through a link: refused as a plain path is.
+					const resolvedPlan = transferPlan(source, folder, op.way);
+					if (resolvedPlan.kind === "refused") {
+						fail(from, resolvedPlan.why);
+						continue;
+					}
+					const went = await this.transferOne(runtime, from, op.folder, op.way);
+					if ("path" in went) done.push({ from, path: went.path });
+					else fail(from, went.reason);
+				}
+				break;
+			}
+			case "trash": {
+				const trash = this.options.trash;
+				for (const path of op.paths) {
+					if (trash === undefined) {
+						fail(
+							path,
+							"このワークスペースは別のマシンにあるため、ゴミ箱に入れられません (完全には削除しません)",
+						);
+						continue;
+					}
+					if ((await confine.operand(path)) === undefined) {
+						fail(path, outside(path));
+						continue;
+					}
+					try {
+						await trash(path);
+						done.push({ path });
+					} catch (error: unknown) {
+						fail(path, plainReason(failureText(error)));
+					}
+				}
+				break;
+			}
+		}
+		return { done, failed };
+	}
+
+	/** `from` moved or copied into `folder`, under a free name (`freeName`). */
+	private async transferOne(
+		runtime: TreeRuntime,
+		from: string,
+		folder: string,
+		way: "move" | "copy",
+	): Promise<{ readonly path: string } | { readonly reason: string }> {
+		try {
+			if ((await runtime.stat(from)) === "absent")
+				return { reason: `${posix.basename(from)} はもうありません` };
+			const name = await freeName(
+				posix.basename(from),
+				async (one) =>
+					(await runtime.stat(posix.join(folder, one))) !== "absent",
+			);
+			const to = posix.join(folder, name);
+			// Looked at again just before the act: a name taken meanwhile is
+			// still never overwritten.
+			const done = await this.shell([
+				`if [ -e "$2" ] || [ -L "$2" ]; then echo "$3 はすでにあります" >&2; exit 1; fi; ${way === "move" ? "mv" : "cp -R"} -- "$1" "$2"`,
+				from,
+				to,
+				name,
+			]);
+			if (done.kind !== "done") return { reason: done.reason };
+			if (way === "move") this.forget(from);
+			return { path: to };
+		} catch (error: unknown) {
+			return { reason: plainReason(failureText(error)) };
 		}
 	}
 
@@ -814,4 +961,59 @@ function listingKey(listing: EditorListingWire): string {
 			.map((entry) => `${entry.directory ? "d" : "f"}${entry.name}`)
 			.sort(),
 	);
+}
+
+/**
+ * Where the tree's paths really are (`EditorFiles.treeOp`): each resolved
+ * on the machine against the root's resolved path, `root`.
+ */
+class Confinement {
+	constructor(
+		private readonly runtime: TreeRuntime,
+		private readonly root: string,
+	) {}
+
+	/**
+	 * `path` resolved: the deepest part of it that is there `realpath`ed,
+	 * the rest as written. A path with `..` or a NUL is never one.
+	 */
+	async resolved(path: string): Promise<string | undefined> {
+		if (
+			!path.startsWith("/") ||
+			path.includes("\0") ||
+			path.split("/").includes("..")
+		)
+			return undefined;
+		const rest: string[] = [];
+		let at = posix.normalize(path);
+		while (at !== "/" && (await this.runtime.stat(at)) === "absent") {
+			rest.unshift(posix.basename(at));
+			at = posix.dirname(at);
+		}
+		try {
+			return posix.join(await this.runtime.realpath(at), ...rest);
+		} catch {
+			return undefined;
+		}
+	}
+
+	/** A path acted on (renamed, moved, copied, trashed): its folder resolved, itself as it is (a link stays a link). Under the root, never the root. */
+	async operand(path: string): Promise<string | undefined> {
+		const folder = await this.resolved(posix.dirname(path));
+		if (folder === undefined) return undefined;
+		const at = posix.join(folder, posix.basename(path));
+		return at !== this.root && isWithin(at, this.root) ? at : undefined;
+	}
+
+	/** A path to be made (a create's, a rename's new one): under the root, never the root. */
+	async below(path: string): Promise<boolean> {
+		const at = await this.resolved(path);
+		return at !== undefined && at !== this.root && isWithin(at, this.root);
+	}
+
+	/** A folder something lands in: the root or under it. */
+	async folder(path: string): Promise<string | undefined> {
+		const at = await this.resolved(path);
+		return at !== undefined && isWithin(at, this.root) ? at : undefined;
+	}
 }

@@ -11,7 +11,8 @@
  *   in the editor font under it, the match marked as the editor marks a
  *   search's);
  * - **the aside**: a preview of the row the person is on, in the editor
- *   font, beside the list when the panel is wide enough;
+ *   font: every Editor picker's declared column (`preview`), left out only
+ *   by the stylesheet's narrow-window rule;
  * - **what choosing does**: `<CR>` opens in the current window, to the
  *   side (`<D-CR>`) in a split to the right, or (`<D-S-CR>`) in one
  *   below; `<D-l>` sends a grep's query to
@@ -48,9 +49,6 @@ import {
   type Pickers,
 } from "./pickers";
 import { Preview } from "./preview";
-
-/** In a window narrower than this the preview is left out. */
-const PREVIEW_MIN_WIDTH = 720;
 
 /** What each picker asks, as the one picker's title. */
 const TITLE: Record<PickerSource, string> = {
@@ -229,7 +227,6 @@ function PickerPanel({
 }) {
   const items = useRows(state.items);
   const panel = useRef<HTMLDivElement>(null);
-  const withPreview = window.innerWidth >= PREVIEW_MIN_WIDTH;
   const grep = state.source === "grep";
   const empty = EMPTY[state.source];
   const status = state.status;
@@ -303,17 +300,18 @@ function PickerPanel({
         }}
         inPlace
         lineEnv={lineEnv}
-        {...(withPreview
-          ? {
-              aside: (
-                <PreviewPane
-                  pickers={pickers}
-                  controller={controller}
-                  ports={ports}
-                />
-              ),
-            }
-          : {})}
+        // Every Editor picker previews the row it is on, in the Editor: its
+        // declared column (a narrow window leaves it out by the stylesheet's
+        // one rule, `macos.css`).
+        preview={{
+          aside: (
+            <PreviewPane
+              pickers={pickers}
+              controller={controller}
+              ports={ports}
+            />
+          ),
+        }}
       />
     </div>
   );

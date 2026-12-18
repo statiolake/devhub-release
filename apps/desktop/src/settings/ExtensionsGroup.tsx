@@ -24,6 +24,12 @@
  * block is gone. Each extension is then one card (name, version, switch,
  * state, what it asks for). Installed extensions the
  * settings do not name are listed last.
+ *
+ * The first rows are what is on this Mac (`status("known")`), so they come
+ * at once; asking GitHub for newer releases follows and only adds
+ * "available". Until the first rows come the screen is already this one:
+ * the same cards, each saying in its state line that its state and what it
+ * asks for are being read, filled in place.
  */
 
 import { BusyGlyph } from "../shell/components/BusyGlyph";
@@ -34,6 +40,7 @@ import {
   type ExtensionAskWire,
   type ExtensionStatusWire,
   type ExtensionsSettingsApi,
+  type UpdateAsk,
 } from "../ipc/extensions";
 import { Group, Row } from "./controls";
 import { failureWords } from "../shell/failure";
@@ -255,20 +262,23 @@ export function ExtensionsGroup({
   useEffect(() => {
     if (api === undefined) return;
     let live = true;
-    // Opening the window asks GitHub again, as the design has it; a save
-    // only reads what is on this Mac again.
-    const refresh = !asked.current;
+    const read = (updates: UpdateAsk) =>
+      api.status(updates).then(
+        (next) => {
+          if (!live) return;
+          setRows(next);
+          setListFailure(undefined);
+        },
+        (error: unknown) => {
+          if (live) setListFailure(failureWords(error));
+        },
+      );
+    // Opening the window asks GitHub again, as the design has it, but the
+    // rows do not wait on it: what is on this Mac comes first, and the
+    // answer only adds "available". A save reads this Mac again.
+    if (asked.current) void read("daily");
+    else void read("known").then(() => read("now"));
     asked.current = true;
-    api.status(refresh).then(
-      (next) => {
-        if (!live) return;
-        setRows(next);
-        setListFailure(undefined);
-      },
-      (error: unknown) => {
-        if (live) setListFailure(failureWords(error));
-      },
-    );
     return () => {
       live = false;
     };
@@ -358,7 +368,7 @@ export function ExtensionsGroup({
   const notNow = (name: string) => {
     set<Confirm>(setConfirm, name, undefined);
     if (api === undefined) return;
-    api.status(false).then(setRows, (error: unknown) => {
+    api.status("daily").then(setRows, (error: unknown) => {
       setListFailure(failureWords(error));
     });
   };
@@ -435,7 +445,7 @@ export function ExtensionsGroup({
         }
       }
       setSync((now) => (now === undefined ? now : { ...now, running: false }));
-      api.status(false).then(setRows, (error: unknown) => {
+      api.status("daily").then(setRows, (error: unknown) => {
         setListFailure(failureWords(error));
       });
     })();
@@ -603,7 +613,14 @@ export function ExtensionsGroup({
                 }}
               />
             </div>
-            {row === undefined ? null : (
+            {rows === undefined ? (
+              listFailure === undefined ? (
+                <p className="sf-extension-state mac-caption" role="status">
+                  <span className="mac-spinner" aria-hidden="true" />{" "}
+                  状態と権限を読み込み中…
+                </p>
+              ) : null
+            ) : row === undefined ? null : (
               <p className="sf-extension-state mac-caption">
                 {stateWords(row)}
               </p>

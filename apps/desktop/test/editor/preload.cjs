@@ -156,10 +156,22 @@ const editor = {
     ipcRenderer.invoke(channels.createEditorPath, path, directory),
   renameEditorPath: (from, to) =>
     ipcRenderer.invoke(channels.renameEditorPath, from, to),
-  copyEditorPath: (from, to) =>
-    ipcRenderer.invoke(channels.copyEditorPath, from, to),
   deleteEditorPath: (path) =>
     ipcRenderer.invoke(channels.deleteEditorPath, path),
+  editorTreeOp: (op) => ipcRenderer.invoke(channels.editorTreeOp, op),
+  revealEditorPath: (path) =>
+    ipcRenderer.invoke(channels.revealEditorPath, path),
+  editorFileTreeEntries: () =>
+    ipcRenderer.invoke(channels.editorFileTreeEntries),
+  runEditorFileTreeEntry: async (repository, id, root, paths) => {
+    await ipcRenderer.invoke(
+      channels.runEditorFileTreeEntry,
+      repository,
+      id,
+      root,
+      paths,
+    );
+  },
   watchEditorDirectories: (paths) => {
     ipcRenderer.send(channels.watchEditorDirectories, paths);
   },

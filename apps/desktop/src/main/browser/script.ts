@@ -560,7 +560,7 @@ class ScriptHost implements ScriptPort {
 					return null;
 				});
 				const tab = await this.browser.openTab(url, {
-					activate: true,
+					disposition: "foreground",
 					incognito: args["incognito"] === true,
 					...(typeof args["container"] === "string"
 						? { named: args["container"] }

@@ -2,46 +2,59 @@
  * What holds a Workspace open, and the Workspaces nothing holds, closed
  * (`docs/window-and-pages.md`, "What holds a Workspace open").
  *
- * A Workspace stays open while one of these holds it:
+ * The rule (the person: 「人側のサイドバーに表示されているなら残し、もうされて
+ * ないなら閉じる」): once the last agent in a Workspace has gone, it stays if
+ * it is among the person's rows of the Sidebar, and is closed if it is not.
+ * Whether it is among them is the Sidebar's own fact
+ * (`sidebarWorkspaces(...).rows`: the person opened it, `pinned`, or an
+ * agent of theirs is in it), read here, never restated. So a Workspace
+ * stays open while one of these holds it:
  *
  * - it is Scratch, or the Orchestrator row's own Workspace: always;
- * - the person opened it (`pinned`): until the person closes it;
- * - the orchestrator holds it (`managed`): until its work is done, when
- *   the done sweep closes it or leaves it to the person
- *   (`main/orchestrator/autoClose.ts`);
+ * - it is among the person's rows: until the person closes it;
  * - an agent is in it.
+ *
+ * Being the orchestrator's (`managed`) does not hold it: drawn only under
+ * the Orchestrator row, it is closed like any other once its last agent has
+ * gone, an open task whose stopped member ran there included (its resume
+ * opens the folder again). One whose work is done is the done sweep's
+ * (`main/orchestrator/autoClose.ts`), which closes it its own way (its
+ * worktree removed) — the very last step differs, the rule does not; this
+ * sweep leaves those to it (`AppController.unheldCloser`).
  *
  * Nothing else holds one: its terminals, its Editor and the buffers it
  * keeps over a restart, its browser tabs (shown or kept), its page host
  * and the window's region instances for it, comments and pins decorate a
- * Workspace and go with it. A Workspace held by none of these exists only
- * for the agents that were in it — one DevHub opened for a session resumed
- * by `devhub --tell agent resume`, or one the done sweep took off the
- * orchestrator's side (`release`) for the person's agents in it — and it
- * is drawn nowhere once they have gone (`sidebarWorkspaces`). It is closed
- * once it has stayed so for `UNHELD_CLOSE_DELAY_MS` (read again then: an
- * agent being started in it keeps it), its folder kept, as a worktree
- * always is unless someone asks for it to be removed; running terminals
- * end with it. Unsaved Editor buffers are not discarded: that close is
- * refused, said, and not tried again while it stays unheld.
+ * Workspace and go with it. It is closed once it has stayed unheld for
+ * `UNHELD_CLOSE_DELAY_MS` (read again then: an agent being started in it
+ * keeps it), its folder kept, as a worktree always is unless someone asks
+ * for it to be removed; running terminals end with it. Unsaved Editor
+ * buffers are not discarded: that close is refused, said, and not tried
+ * again while it stays unheld.
  *
  * The rule is read off the projection each time it changes
  * (`AppController.projectionChanged`), never at one close path, so every
  * way the last agent goes (stopped by the person, by the orchestrator, by
- * a crash, closed from a report) reaches it.
+ * a crash, closed from a report) and every way a Workspace leaves the
+ * person's rows (the person's close of one the orchestrator holds too,
+ * which only unpins it) reaches it.
  */
 
+import { sidebarWorkspaces } from "../../ipc/appShell.js";
 import { describeFailure } from "../../model/describeFailure.js";
 
 export const UNHELD_CLOSE_DELAY_MS = 60_000;
 
-/** A Workspace as the rule reads it. */
+/** A Workspace as the rule reads it: what the Sidebar draws it by. */
 export interface HeldWorkspace {
 	readonly id: string;
 	readonly label: string;
 	readonly pinned?: boolean | undefined;
 	readonly managed?: boolean | undefined;
-	readonly agents: readonly unknown[];
+	readonly agents: readonly {
+		readonly managed?: boolean | undefined;
+		readonly direct?: boolean | undefined;
+	}[];
 }
 
 /** The Workspaces nothing holds open now, in the order given. */
@@ -50,13 +63,11 @@ export function unheldWorkspaces<W extends HeldWorkspace>(snapshot: {
 	readonly scratchWorkspaceId: string;
 	readonly orchestratorWorkspaceId?: string | undefined;
 }): readonly W[] {
+	const sides = sidebarWorkspaces(snapshot);
+	const held = new Set<W>([sides.scratch, ...sides.rows]);
+	if (sides.orchestrator !== undefined) held.add(sides.orchestrator);
 	return snapshot.workspaces.filter(
-		(workspace) =>
-			workspace.id !== snapshot.scratchWorkspaceId &&
-			workspace.id !== snapshot.orchestratorWorkspaceId &&
-			workspace.pinned !== true &&
-			workspace.managed !== true &&
-			workspace.agents.length === 0,
+		(workspace) => !held.has(workspace) && workspace.agents.length === 0,
 	);
 }
 
@@ -117,13 +128,13 @@ export class UnheldCloser {
 			}));
 		if (closed.problem === undefined)
 			this.ports.note(
-				`[workspace.unheld_closed] ${workspace.label}: エージェントがいなくなって ${String(this.delayMs / 1000)} 秒、どこからも保持されていないので閉じた`,
+				`[workspace.unheld_closed] ${workspace.label}: エージェントがいなくなって ${String(this.delayMs / 1000)} 秒、人のサイドバーにないので閉じた`,
 				false,
 			);
 		else {
 			this.#failed.add(id);
 			this.ports.note(
-				`[workspace.unheld_close_failed] ${workspace.label}: エージェントがいなくなったが閉じられなかった: ${closed.problem}`,
+				`[workspace.unheld_close_failed] ${workspace.label}: エージェントがいなくなり人のサイドバーにもないが閉じられなかった: ${closed.problem}`,
 				true,
 			);
 		}

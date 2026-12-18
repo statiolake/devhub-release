@@ -72,7 +72,7 @@ The rules of DevHub hold throughout:
 | WASM                                  | Not the extension runtime now. The API stays capability-based and message-passing only, so a WASM part kind can be added later without an API change. WASM modules inside a part, for pure computation, are allowed now ([WASM](#wasm-not-now-but-not-precluded))                                                                                                                                                                                                                                                                                                                                                     |
 | Its page                              | Data, not HTML: a tree of DevHub components that DevHub draws and keys, a pane of its own in its Workspace's layout tree. Third-party web content is a sandboxed **web frame** inside the page ([The page](#the-page))                                                                                                                                                                                                                                                                                                                                                                                                |
 | What DevHub provides                  | Only contribution points that must blend into the UI DevHub manages: a sidebar view, context menus, calls into DevHub's functions, the Editor's component embedded whole. What an extension draws in its own area (a chart) it draws in its own frame with its own library; DevHub ships no component for it ([The API](#the-api))                                                                                                                                                                                                                                                                                    |
-| When its UI is shown                  | When the person says: a page is opened by its command (`show_page:<owner/repo>`), as a pane right of the focused one, and closed as that pane is; a palette entry wherever the extension runs. A manifest says no `when` and names no file kinds ([What is shown is the person's](#what-is-shown-is-the-persons))                                                                                                                                                                                                                                                                                                     |
+| When its UI is shown                  | When the person says: a page is opened by its command (`show_page:<owner/repo>`), as a pane right of the focused one, and closed as that pane is, or by a press on its server's word in the status bar, in the card over it, when the server declares `statusPage`; a palette entry wherever the extension runs. A manifest says no `when` and names no file kinds ([What is shown is the person's](#what-is-shown-is-the-persons))                                                                                                                                                                                   |
 | Secrets                               | Named in settings, held by `SecretStore` (the `[claude] api_key_secret` pattern), and given to the part that asks over private channels. Never to a page, an argv or a log. Never to a remote part without a per-host grant. The one exception: a third-party server that writes its own credential file (Copilot's) keeps it ([Third-party credentials](#third-party-credentials))                                                                                                                                                                                                                                   |
 | Copilot                               | A `ui` extension: its server runs on this Mac, fed document text over the RPC, so the sign-in exists only on the Mac and no token goes to a remote machine ([Copilot](#copilot))                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
@@ -2567,7 +2567,10 @@ worker, net }`, its paths absolute or starting with `${root}` or
     document](#serving-per-document)); one that names no setting, or one
     that is not a boolean, is refused. Its `statusCommand` names one of
     the extension's `command.palette` ids, run by a click on the server's
-    word in the status bar; one that names no palette id is refused;
+    word in the status bar; one that names no palette id is refused. Its
+    `statusPage` (`true`) opens the extension's page in a card over that
+    word instead ([A click on a server's word](#copilot)); it needs a
+    `page` and excludes `statusCommand`, or it is refused;
   - a secret slot names a part that declares `secrets`, and `secrets` needs
     a slot; `settings` are `{ type: string|integer|number|boolean, scope:
 person|workspace, scopes?, default, description }`, `scope` required
@@ -3298,6 +3301,14 @@ forget <repo>`); `forget` lets go. `approved` (capabilities
     `hosts`, and "v1.3.0 available" (asked when the window opens, else
     daily) with **Update**.
 
+  The rows never wait on GitHub: the window first reads what is on this
+  Mac (`status("known")`: the lock, the manifests, an update answer
+  already had), then asks GitHub (`status("now")`), whose answer only adds
+  "v1.3.0 available" or the reason it could not ask. Until the first rows
+  come the screen is already this one: the same cards, each with its
+  switch and a state line saying "状態と権限を読み込み中…", filled in in
+  place, never a different first screen.
+
   **Install** fetches the tag with the person's `gh`, checks it against its
   release (immutable, `verify-asset`), locks and unpacks it, and answers
   what it asks for: the row shows that list with **Allow v…** and **Not
@@ -3848,8 +3859,10 @@ commands are palette entries (below).
 #### Task entries (`command.task`)
 
 A contribution point of DevHub's own UI: an extension adds actions to a
-task's action area — the Orchestrator's popover for a node
-(`shell/agents/OrchestratorScreen.tsx`, `TaskEntries`) — and to the
+task's action area — the Orchestrator's popover for a node, in the row
+of its quick replies at the popover's foot, beside the recommended answer
+(`shell/agents/OrchestratorScreen.tsx`, `taskEntryButtons`;
+`OrchestratorComposer.tsx`, `PopoverFoot`) — and to the
 palette, for the task in view. The Review extension's 差分を開く is one.
 It is a point that blends into UI DevHub manages: the entry is DevHub's
 button and key; what it opens is the extension's own page.
@@ -3901,6 +3914,39 @@ id, context }` → the broker's `runCommand`, which refuses a context for
   no page is refused, the refusal reaching the part). It is
   what a task entry needs to bring a page that was never opened on
   screen: `page.reveal` needs a page the part was already given.
+
+#### File tree entries (`command.fileTree`)
+
+A contribution point of DevHub's own UI, in the shape of `command.task`:
+an extension adds items to the file tree's right-click menu
+(`docs/editor.md`, "Files: what the tree does with them"). The item is
+DevHub's menu item; what it does is the extension's subcommand.
+
+- **The manifest.** `command.fileTree` beside `command.palette` and
+  `command.task`: `[{ id, title, when?: { pathIs: "file" | "folder" } }]`
+  (`ipc/extensionManifest.ts`, `FileTreeEntryManifest`). An id shares the
+  subcommands' one namespace with `palette`'s and `task`'s, so one in two
+  of them is refused. No capability gates it: the paths are given only
+  when the person chooses the item on a row.
+- **Offered.** The Editor page asks main for the enabled extensions'
+  entries each time the menu opens (`editorFileTreeEntries`,
+  `FileTreeCommandsWire`, in the configuration's order) and lists those
+  whose `when` holds for the row (`fileTreeEntryHolds`: below the rows the
+  root, a folder) after the tree's own items and a separator. One whose
+  `when` does not hold is not drawn (hidden, not greyed).
+- **Running.** The page sends the repository, the id, the tree's root and
+  the row's path (`runEditorFileTreeEntry`); main refuses a path not under
+  the root and an entry no enabled extension has, then runs it in the
+  page's Workspace: `command/run { workspace, extension, id, context }`
+  with `context` `{ fileTree: { root, paths } }`
+  (`FileTreeCommandContextWire`). The broker refuses a context for an id
+  that is not an entry of its kind (`command.task` for a task,
+  `command.fileTree` for paths). The part's `commands.register(id, run)`
+  gets `run([], context)`: `@devhub/api`'s `CommandContext` is
+  `TaskCommandContext | FileTreeCommandContext`, told apart by key
+  (`"fileTree" in context`). The paths are absolute on the Workspace's
+  machine; one row today (the tree has no selection of several). A
+  failure is a notice under the tree.
 
 #### UI services and UI state
 
@@ -5681,11 +5727,47 @@ status | undefined)` (`ServerStatus { text, tone?: "info" | "warning" |
   (`runBoundCommand`), its failure said; such a server is always an item
   of its own, never folded into `言語サーバー N`. It is a declaration, so
   the item runs it whether or not the part has said a status. One that names no palette id is refused at install.
-  `serving: false` withholds the server's features from the page
-  (`lsp/provides` with none) while it is running: signed out, the page
-  asks no ghost text rather than say `E: copilot: Not authenticated` at
-  each key. Tested by `client.test.ts` ("a part's word on its server"),
-  `broker.test.ts` and `hosts.test.ts`.
+- **Its page over its word** (`statusPage`): instead of a command, a
+  part's server may declare `"statusPage": true`, and a press on its word
+  opens the extension's page in the card the status bar hangs over the
+  item (Copilot's dashboard, read and acted on where it was asked for,
+  rather than as a pane). It is the same page as its pane: drawn by
+  DevHub from the part's tree on the Workspace's port, web frames
+  sandboxed as there, keyed as there; only its place differs. It is a
+  page of its own on the port (`status:<owner/repo>`, beside a pane of
+  the same page if one is open), opened as the card opens and closed as
+  it closes, so its part draws it afresh each time. Carried as
+  `statusCommand` is: main gives the host `LspServerConfigWire.statusPage`
+  (the repository), the host the page `LspServerInfo.statusPage`, the
+  page's server item `page`, and the Editor's language items make it a
+  card (`Chrome.tsx`, `StatusPageCard` in
+  `shell/pageHost/PageHostPages.tsx`). Such a server is an item of its
+  own, as one with a command is. An extension with no `page`, or one
+  that also declares `statusCommand`, is refused at install. Main makes
+  the Workspace's port (its page host) once a tree with an Editor is
+  shown, so the card has it whenever the bar shows the Editor's items.
+  - **The card** (`docs/design-language.md`, "Status bar", an item's
+    card): hung over the word, from the word's edge on its side of the
+    bar, a tail pointing at the word's middle. One size for every page,
+    since a page fills what it is given: `--float-width` (440) across and
+    `--float-page-height` (480) tall, less where the window has no room
+    for it. An extension declares no size: a size it could ask for would
+    be one more thing to bound, and a page laid out for a pane already
+    reads at any size.
+  - **Open and closed**: a press on the word opens it and the next closes
+    it; one card at a time, so another item's card replaces it. Escape
+    (taken before the page hears it), or a press anywhere outside it,
+    closes it, as does the keys going elsewhere (a press in a browser's
+    page or in another pane's web frame, which this document hears only
+    as the keys leaving). Opened, it takes the keys (the page takes them
+    as it does in a pane); closed by Escape or the word, it gives them
+    back where they were (the Editor), and closed by a press elsewhere it
+    leaves them where the press put them.
+    `serving: false` withholds the server's features from the page
+    (`lsp/provides` with none) while it is running: signed out, the page
+    asks no ghost text rather than say `E: copilot: Not authenticated` at
+    each key. Tested by `client.test.ts` ("a part's word on its server"),
+    `broker.test.ts` and `hosts.test.ts`.
 
 The part: `didChangeStatus` → `setStatus` (`Error` withholds), sign-in by
 `signIn` and `workspace/executeCommand` of its command (the code on the

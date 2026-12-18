@@ -8,7 +8,7 @@ import "../terminal.css";
 import "./control.css";
 import { useColorScheme } from "../../appearance";
 import { Failure, Waiting } from "../../components/shell/SurfaceState";
-import { mayTakeFocus } from "../../window/keyboard";
+import { homeShown } from "../../window/keyboard";
 import { AttachHold } from "./attachHold";
 import {
   GridPainter,
@@ -51,9 +51,9 @@ import { sgrMouse, TerminalKeys } from "./controlKeys";
 import {
   extendTo,
   gridRows,
+  onScreen,
   routeMouse,
   selectedText,
-  scrolledBy,
   selectionSpans,
   type Cell,
   type Gesture,
@@ -63,7 +63,6 @@ import {
 } from "./selection";
 import {
   scrollModeKey,
-  scrollModeScrolled,
   scrollModeSelection,
   startScrollMode,
   type ScrollMode,
@@ -98,6 +97,7 @@ import { markKeys } from "../../window/paneKeys";
 import { motionMs } from "../../motion";
 import type { TerminalSurfaceProps } from "../TerminalSurface";
 import { pointerShape } from "../../grid/pointer";
+import { keepView, takeView } from "../../window/keptViews";
 
 /**
  * A terminal surface (`docs/terminal-mode.md`): one view of one PTY in the
@@ -165,7 +165,6 @@ export function ControlTerminalSurface({
   client,
   hideTitle = false,
   hidden = false,
-  takesFocus = true,
 }: TerminalSurfaceProps) {
   const hostRef = useRef<HTMLDivElement>(null);
   const boundClient = useMemo(() => client ?? createTerminalClient(), [client]);
@@ -212,10 +211,9 @@ export function ControlTerminalSurface({
     colors(c: ReturnType<typeof colorsOf>): void;
     font(spec: FontSpec): void;
     focus(): void;
-    takeFocus(): void;
   } | null>(null);
-  const live = useRef({ hidden, appearance, colors, takesFocus });
-  live.current = { hidden, appearance, colors, takesFocus };
+  const live = useRef({ hidden, appearance, colors });
+  live.current = { hidden, appearance, colors };
 
   // Its cursor is filled while its pane has the keys, a hollow block
   // without them: the one answer every page's cursor reads (`paneKeys.ts`).
@@ -286,9 +284,26 @@ export function ControlTerminalSurface({
     let frameRequested = false;
     const acks = new FrameAcks();
     let noticeTimer: ReturnType<typeof setTimeout> | undefined;
-    /** DevHub's selection (`selection.ts`), and its text when made. */
+    /**
+     * DevHub's selection (`selection.ts`), in the engine's rows: a screen
+     * row plus `viewTop`, the screen's first (`VtFrame.top`). It stays on
+     * its text however the view moves, and is copied whole from the pty
+     * host (`copy`), what left the screen too.
+     */
     let selection: Selection | undefined;
+    /** What of the selection is on the screen, as it was last drawn. */
     let selected = "";
+    let viewTop = 0;
+    /** Rows of the history under the screen (`VtFrame.back`): 0 at the bottom. */
+    let viewBack = 0;
+    /**
+     * Where this surface's view was scrolled back to when its region last
+     * went (`keptViews.ts`): its first row among the engine's, put back once
+     * the new view's first frame says where it is.
+     */
+    let backTo = takeView<number>(`terminal:${surfaceKey}`);
+    /** A cell of the screen in the engine's rows. */
+    const inEngine = (at: Cell): Cell => ({ x: at.x, y: at.y + viewTop });
     /** The scrollback mode, while the terminal is in it. */
     let scrollMode: ScrollMode | undefined;
     /** The link under the pointer, underlined. */
@@ -528,11 +543,12 @@ export function ControlTerminalSurface({
       }, NOTICE_MS);
     };
 
-    // A terminal coming on screen takes the keys only where the window's
-    // rules let it: never from another region (`mayTakeFocus`).
-    const focusIfUnclaimed = () => {
-      if (live.current.hidden || !live.current.takesFocus) return;
-      if (mayTakeFocus(input)) input.focus();
+    // Its input drawn (mounted, or the surface shown): the window's
+    // keyboard lands in it if it is placed on its region and reaches
+    // nothing there yet (`homeShown`). Whether it takes the keys is the
+    // placement's, never the surface's.
+    const inputShown = () => {
+      if (!live.current.hidden) homeShown(input);
     };
 
     const onMessage = (attachSerial: number) => (value: unknown) => {
@@ -652,7 +668,7 @@ export function ControlTerminalSurface({
         });
         if (live.current.hidden) send({ kind: "visible", visible: false });
         for (const message of held.take()) send(message);
-        focusIfUnclaimed();
+        inputShown();
       } catch (failure: unknown) {
         if (disposed || mine !== serial) return;
         if (retriesAttach(failure, staleRetries)) {
@@ -691,6 +707,7 @@ export function ControlTerminalSurface({
                 scrollMode,
                 { key: event.key, ctrl: event.ctrlKey },
                 r,
+                viewTop,
               ),
         );
         return;
@@ -809,7 +826,7 @@ export function ControlTerminalSurface({
     };
     const textOf = (s: Selection): string => {
       const r = rows();
-      return r === undefined ? "" : selectedText(s, r);
+      return r === undefined ? "" : selectedText(onScreen(s, viewTop), r);
     };
     const drawMarks = () => {
       const r = rows();
@@ -817,7 +834,7 @@ export function ControlTerminalSurface({
         setMarks(view, {
           selection:
             selection !== undefined && r !== undefined
-              ? selectionSpans(selection, r)
+              ? selectionSpans(onScreen(selection, viewTop), r)
               : [],
           underline:
             hover !== undefined && r !== undefined
@@ -955,36 +972,41 @@ export function ControlTerminalSurface({
       drawMarks();
     };
     /**
-     * After a message: a selection moves with its text when the view
-     * scrolls (`scrolledBy`); one whose text the program rewrote, or whose
-     * terminal changed size, is gone (a prompt redrawn with the same text
-     * keeps it); the hovered link is looked up again.
+     * After a message: a selection stays on its text however the view
+     * moved, being in the engine's rows (`viewTop`); one whose text the
+     * program rewrote, or whose terminal changed size, is gone (a prompt
+     * redrawn with the same text keeps it); the hovered link is looked up
+     * again.
      */
     const marksAfter = (message: ControlToPage) => {
-      const moved =
-        message.kind === "pane" ? message.frame.scrolled : undefined;
+      const top = message.kind === "pane" ? message.frame.top : undefined;
+      const moved = top !== undefined && top !== viewTop;
+      if (top !== undefined) viewTop = top;
+      if (message.kind === "pane" && message.frame.back !== undefined)
+        viewBack = message.frame.back;
+      // The view scrolled back when its region went: put back on the same
+      // row of the history, the output since then under it.
+      if (top !== undefined && backTo !== undefined) {
+        const lines = backTo - top;
+        backTo = undefined;
+        if (lines !== 0) send({ kind: "wheel", lines });
+      }
       // In the scrollback mode the cursor stays on screen and the text
       // under it changes as the view moves: the mode draws itself anew.
       if (scrollMode !== undefined) {
-        const r = rows();
-        if (message.kind === "layout" || r === undefined) scrollModeStep({});
-        else if (moved !== undefined) {
-          scrollMode = scrollModeScrolled(scrollMode, moved, r);
-          showScrollMode();
-        }
+        if (message.kind === "layout" || rows() === undefined)
+          scrollModeStep({});
+        else if (moved) showScrollMode();
         return;
-      }
-      if (selection !== undefined && moved !== undefined) {
-        selection = scrolledBy(selection, moved, view.rows);
-        if (selection === undefined) selected = "";
-        drawMarks();
       }
       if (selection !== undefined && leftDrag?.route !== "devhub") {
         const gone =
           message.kind === "layout" ||
-          (message.kind === "pane" && textOf(selection) !== selected);
+          (message.kind === "pane" && !moved && textOf(selection) !== selected);
         if (gone) select(undefined);
       }
+      // Moved: other rows of it are on the screen now, drawn where they are.
+      if (selection !== undefined && moved) select(selection);
       if (
         hoverAt !== undefined &&
         (message.kind === "pane" || message.kind === "layout")
@@ -993,9 +1015,10 @@ export function ControlTerminalSurface({
     };
     /** Cmd+C (Ctrl+Shift+C on Linux): DevHub's selection. */
     const copySelection = () => {
-      if (selection === undefined) return;
-      const text = textOf(selection);
-      if (text !== "") void surfaceBridge().writeClipboard(text);
+      // Read in the pty host from every row the engine keeps, so the rows
+      // the view scrolled past are copied as well; the text comes back as
+      // `clipboard`.
+      if (selection !== undefined) send({ kind: "copy", selection });
     };
     // The scrollback mode (`scrollMode.ts`, `terminal_scroll_mode`): its
     // cursor and selection are DevHub's selection; leaving it shows the
@@ -1012,7 +1035,9 @@ export function ControlTerminalSurface({
               : "スクロールバック · ビジュアル",
       );
       select(
-        scrollMode === undefined ? undefined : scrollModeSelection(scrollMode),
+        scrollMode === undefined
+          ? undefined
+          : scrollModeSelection(scrollMode, viewTop),
       );
     };
     const scrollModeStep = (step: ScrollStep) => {
@@ -1066,7 +1091,11 @@ export function ControlTerminalSurface({
       if (!drag.moved) {
         drag.moved = true;
         if (drag.route === "devhub" && selection === undefined)
-          select({ anchor: clamped(from), head: clamped(from), unit: "cell" });
+          select({
+            anchor: inEngine(clamped(from)),
+            head: inEngine(clamped(from)),
+            unit: "cell",
+          });
       }
       if (drag.route === "program") {
         const modes = view.modes;
@@ -1079,7 +1108,8 @@ export function ControlTerminalSurface({
         }
         return;
       }
-      if (selection !== undefined) select({ ...selection, head: clamped(at) });
+      if (selection !== undefined)
+        select({ ...selection, head: inEngine(clamped(at)) });
     };
     const onLeftUp = (event: MouseEvent) => {
       const drag = leftDrag;
@@ -1136,13 +1166,13 @@ export function ControlTerminalSurface({
         send({ kind: "bytes", bytes: sgrMouse(0, at.x, at.y, false) });
       } else if (event.shiftKey && gesture === "down" && selection) {
         // Shift-click extends the selection there is.
-        select(extendTo(selection, at));
+        select(extendTo(selection, inEngine(at)));
       } else if (gesture === "down") {
         select(undefined);
       } else {
         select({
-          anchor: at,
-          head: at,
+          anchor: inEngine(at),
+          head: inEngine(at),
           unit: gesture === "double" ? "word" : "line",
         });
       }
@@ -1342,7 +1372,7 @@ export function ControlTerminalSurface({
         });
         paint();
         refit();
-        focusIfUnclaimed();
+        inputShown();
       },
       colors(c) {
         view.selection = c.selection;
@@ -1370,13 +1400,10 @@ export function ControlTerminalSurface({
       focus() {
         input.focus();
       },
-      takeFocus() {
-        if (mayTakeFocus(input)) input.focus();
-      },
     };
 
     void attach();
-    focusIfUnclaimed();
+    inputShown();
     // "Restart Terminals", from here or anywhere: a surface without a
     // view attaches again (one with a view was told its host ended).
     // With a key, only that surface: its machine connected after its attach
@@ -1388,6 +1415,12 @@ export function ControlTerminalSurface({
 
     return () => {
       disposed = true;
+      // Scrolled back: where, for the region made again (its Workspace's
+      // pages discarded, `main/shell/livePages.ts`).
+      keepView(
+        `terminal:${surfaceKey}`,
+        backTo ?? (viewBack > 0 ? viewTop : undefined),
+      );
       setStatusHint(`terminal:${surfaceKey}`, undefined);
       offRevived();
       offScrollMode();
@@ -1416,11 +1449,6 @@ export function ControlTerminalSurface({
   useLayoutEffect(() => {
     controllerRef.current?.visible(!hidden);
   }, [hidden]);
-
-  // Given the keyboard (a pane of a layout chosen): taken, as its region's.
-  useEffect(() => {
-    if (takesFocus && !hidden) controllerRef.current?.takeFocus();
-  }, [takesFocus, hidden]);
 
   useEffect(() => {
     controllerRef.current?.colors(colors);

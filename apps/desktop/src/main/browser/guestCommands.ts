@@ -3,8 +3,9 @@
  * own `webContents` instead: never sent to the debugger, by any road (the
  * CLI's verbs, a script, a raw CDP client: `DebuggerMux`).
  *
- * A tab's page is a `<webview>` guest in the window's document, and two
- * kinds of command sent to a guest's debugger act on the window's document
+ * A tab's page was a `<webview>` guest in the window's document when this
+ * was measured (it is a view over the window now, `tabViews.ts`; the rule
+ * is kept until measured otherwise), and two kinds of command sent to a guest's debugger act on the window's document
  * instead (measured, each page-domain method tried on a guest with DevHub's
  * document watched; every other kept to the guest):
  *

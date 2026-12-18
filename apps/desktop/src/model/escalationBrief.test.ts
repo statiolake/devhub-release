@@ -3,16 +3,16 @@ import {
   bareReferences,
   CONCERNS_HEAD,
   concernsBlock,
+  stepFactsLine,
   screeningConcerns,
   urlsIn,
 } from "./escalationBrief.js";
+import { pendingSteps, type WorkflowState } from "./projectWorkflow.js";
 
 const plain = {
-  kind: "question" as const,
   title: "本番の API キーを入れてほしい",
   body: "staging では通った。本番のキーがない。",
   links: [],
-  attachments: 0,
   ownPulls: [],
 };
 
@@ -77,32 +77,50 @@ describe("the pre-checks: suspicions put to the screener, never a refusal", () =
     expect(concernsBlock([])).toBe("");
   });
 
-  it("asks a step's approval for its evidence: an attachment, a code block or results answer it", () => {
-    const base = {
-      ...plain,
-      kind: "approval" as const,
-      title: "決済リトライの修正のレビューを公開してよいか",
-      body: "直した。",
-    };
-    expect(screeningConcerns(base)).toEqual([
-      expect.stringMatching(/^工程の承認ですが、証拠/u),
-    ]);
-    expect(screeningConcerns({ ...base, attachments: 1 })).toEqual([]);
-    expect(
-      screeningConcerns({
-        ...base,
-        body: "直した。\n\n```\nok 12 tests\n```",
-      }),
-    ).toEqual([]);
-    expect(
-      screeningConcerns({
-        ...base,
-        body: "直した。\n\n## 実行結果\n全部通った",
-      }),
-    ).toEqual([]);
-  });
-
   it("puts the lines under the owner's heading", () => {
     expect(concernsBlock(["a", "b"])).toBe(`${CONCERNS_HEAD}\n- a\n- b`);
+  });
+});
+
+// statiolake/project-items#349: a plain question on a task with steps not
+// proceeded is shown what they gate, to be sent back to ask with --step.
+describe("the steps not proceeded, put to whoever screens a plain question", () => {
+  const states: WorkflowState[] = [
+    { name: "work", work: "active", when: [], exit_approval: "review" },
+    { name: "publish", work: "active", when: [], approval: "deliverable" },
+    { name: "done", done: "auto", when: [] },
+  ];
+  const here = { kind: "matched" as const, state: states[0]! };
+
+  it("names each step and the move it gates, and nothing once each is proceeded", () => {
+    const pending = pendingSteps(states, here, () => false);
+    expect(pending).toEqual([
+      { step: "review", gates: "leave", state: "work" },
+      { step: "deliverable", gates: "enter", state: "publish" },
+    ]);
+    expect(stepFactsLine(4, { kind: "pending", pending })).toMatch(
+      /「review」\(今の状態「work」から出る\)、「deliverable」\(状態「publish」に入る\)[^]*escalation new --task 4 --step/u,
+    );
+    expect(pendingSteps(states, here, () => true)).toEqual([]);
+    expect(pendingSteps(states, { kind: "notRead" }, () => false)).toEqual([]);
+  });
+
+  // statiolake/project-items#375: told nothing, the screener asked for
+  // --step on a task with none, round in a circle.
+  it("says in every case whether --step may be asked for: never with no step pending", () => {
+    for (const facts of [
+      { kind: "none" as const },
+      { kind: "proceeded" as const },
+      { kind: "unknown" as const, steps: [] },
+    ])
+      expect(stepFactsLine(4, facts)).toContain(
+        "--step を付けて上げ直すよう求めてはいけない",
+      );
+    expect(stepFactsLine(4, { kind: "none" })).toContain(
+      "%4 は工程 (承認の段) のないタスクです",
+    );
+    expect(stepFactsLine(4, { kind: "unknown", steps: ["review"] })).toContain(
+      "「review」",
+    );
   });
 });

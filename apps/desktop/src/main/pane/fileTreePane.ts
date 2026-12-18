@@ -3,7 +3,9 @@
  * the left edge of the tab on screen, full height, with the keyboard;
  * away when that tab shows it. The tab may hold anything (terminals
  * alone): the tree is a window of the Workspace's Editor on its `files`
- * buffer, placed by the tree like any pane, its width its pane's.
+ * buffer, placed by the tree like any pane, its width its pane's: fixed
+ * (`layoutTree.ts` `PaneFixed`, by `edgeSplit`), so other panes coming
+ * and going leave it as it is.
  */
 
 import type { EditorWindowWire } from "../../ipc/contract.js";

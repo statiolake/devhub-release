@@ -45,6 +45,10 @@
  *   (`summaryLine`): the router is not told what its forks did. Its
  *   context grows only by the master's answers to escalations
  *   (`OrchestratorService.#tellAnswered`), so a quiet router costs nothing.
+ * - **Its last words are read for the master first** (`readWords`,
+ *   `leaderWords.ts`): words meant for the master — who reads none of a
+ *   fork's — have the fork told once to raise them as an escalation, and
+ *   it closes after its turn on that.
  * - **Anything that cannot be forked is carried by the router itself**, as
  *   a turn of the pool like a fork's (the setting off, a Codex
  *   orchestrator, no session yet, its file missing, a launch that failed,
@@ -93,6 +97,15 @@ import {
 import { SILENT_TURN_MS } from "../../model/memberState.js";
 import { turnWordsAfter } from "../../model/turns.js";
 import { accountAfter } from "../../model/devhubEscalation.js";
+import {
+	NOTE_NOT_TAKEN,
+	oneLine,
+	wordsNote,
+	wordsUnreadOf,
+	type UnreadWords,
+	type WordsUnread,
+	type WordsVerdict,
+} from "./leaderWords.js";
 
 /** The most forks running at once; the rest wait, in order. */
 export const FORK_CAP = 3;
@@ -506,6 +519,20 @@ export interface ForkPorts {
 	/** Close the fork's row (its turn is over and its summary taken). */
 	readonly close: (forkId: string) => void;
 	/**
+	 * Whether a leader turn's last words hold anything for the master
+	 * (`readWords`, `leaderWords.ts`): read before its fork is closed, and
+	 * when they do, the fork is told so once (`wordsNote`) and its turn goes
+	 * on. Rejected: it closes as it would have, and the words go to
+	 * `unread`. Absent: not read.
+	 */
+	readonly readWords?: (text: string) => Promise<WordsVerdict>;
+	/**
+	 * A fork's last words that could not be checked (the step failed, or
+	 * the note to it was not taken): raised as a trouble
+	 * (`unreadWordsReport`).
+	 */
+	readonly unread?: (unread: UnreadWords, taskId: number) => void;
+	/**
 	 * What the fork is doing now, in a few words — the tool it is running,
 	 * or the last line it wrote. Absent: not said.
 	 */
@@ -654,6 +681,8 @@ export interface ForkTurn {
 	readonly text: string | undefined;
 	/** What it did after its message so far (`accountAfter`; undefined: nothing). */
 	readonly did?: string;
+	/** The message its turn is on: its entry's id (undefined: none yet). */
+	readonly asked?: string;
 }
 
 /**
@@ -674,7 +703,12 @@ export function forkTurnOf(entries: readonly TranscriptEntry[]): ForkTurn {
 	if (asked < 0) return { over: false, text: undefined };
 	const { over, text } = turnWordsAfter(entries, asked);
 	const did = accountAfter(entries, asked);
-	return { over, text, ...(did === undefined ? {} : { did }) };
+	return {
+		over,
+		text,
+		asked: entries[asked]!.id,
+		...(did === undefined ? {} : { did }),
+	};
 }
 
 /**
@@ -738,7 +772,16 @@ interface Running extends Waiting {
 	idle?: { readonly since: number; readAt: number };
 	activity: string | undefined;
 	activityAt: number | undefined;
-	/** The follow-up it was sent, once: what it said first. */
+	/**
+	 * Its last words were read for the master (`readWords`): what it said
+	 * first, and — told they did not reach the master (`wordsNote`) — the
+	 * message that turn was on, and whether the note was not taken.
+	 */
+	words?: {
+		readonly first: string | undefined;
+		readonly noted?: string;
+		lost?: true;
+	};
 	/** Added to its delivery while it was starting: sent once it has. */
 	later?: string[];
 	/** Put back by a restart of the orchestrator (`requeueRunning`): its start, if it comes, is closed. */
@@ -1877,7 +1920,14 @@ export class ForkPool {
 		running.reading = true;
 		this.ports.finished(id).then(
 			(turn) => {
-				if (!turn.over && !force) {
+				// Told its words did not reach the master: its conversation
+				// still ends on the turn before the note until the note is in it.
+				const before =
+					running.words?.noted !== undefined &&
+					running.words.lost !== true &&
+					turn.asked !== undefined &&
+					turn.asked === running.words.noted;
+				if ((!turn.over || before) && !force) {
 					running.reading = false;
 					const now = this.#now();
 					running.idle ??= { since: now, readAt: now };
@@ -1890,27 +1940,8 @@ export class ForkPool {
 						);
 					return;
 				}
-				const text = turn.text;
-				this.ports.over?.(running.delivery.events, "done", {
-					agentId: id,
-					...(turn.over ? { said: text ?? "" } : {}),
-					// Its account is kept whether or not its turn ended (forced):
-					// its conversation closes here either way.
-					...(turn.did === undefined ? {} : { did: turn.did }),
-				});
-				this.#drop(running);
-				this.ports.close(id);
-				const line = summaryLine(running.subject, text);
-				this.ports.log?.(`[devhub] orchestrator fork ${id} done: ${line}`);
-				this.#remember({
-					...running,
-					endedAt: this.#now(),
-					outcome: { kind: "done", summary: line },
-				});
-				// The router is not told what its forks did: its context grows
-				// by the master's answers alone (`#tellAnswered`).
-				this.pump();
-				this.ports.changed?.();
+				if (!force && this.#readWords(running, turn)) return;
+				this.#close(running, turn);
 			},
 			(failure: unknown) => {
 				this.#fail(
@@ -1920,6 +1951,114 @@ export class ForkPool {
 				);
 			},
 		);
+	}
+
+	/**
+	 * A leader turn's last words, read for the master before its fork is
+	 * closed (`leaderWords.ts`): once per turn, a gate check's never. True
+	 * while the reading runs; its fork is then told, or closed.
+	 */
+	#readWords(running: Running, turn: ForkTurn): boolean {
+		const read = this.ports.readWords;
+		const text = turn.text?.trim() ?? "";
+		if (
+			read === undefined ||
+			running.words !== undefined ||
+			running.purpose !== undefined ||
+			text === ""
+		)
+			return false;
+		running.words = { first: turn.text };
+		const id = running.id!;
+		const closeNow = (): void => {
+			if (this.#running.includes(running)) this.#close(running, turn);
+		};
+		// About one task: its trouble names it.
+		const tasks = [...running.subjects].flatMap((one) => {
+			const task = /^task (\d+)$/u.exec(one);
+			return task === null ? [] : [Number(task[1])];
+		});
+		const unread = (failure: WordsUnread): void => {
+			this.ports.log?.(
+				`[devhub] orchestrator fork ${id} (${running.label}): its last words could not be checked for the master (${failure.message}): raised as a trouble`,
+			);
+			this.ports.unread?.(
+				{
+					failure,
+					who: `リーダーのフォーク ${running.key} (${running.label})`,
+					text,
+				},
+				tasks.length === 1 ? tasks[0]! : 0,
+			);
+		};
+		read(text).then(
+			(verdict) => {
+				if (!this.#running.includes(running) || this.#disposed) return;
+				if (verdict === "record") {
+					closeNow();
+					return;
+				}
+				running.words = {
+					first: turn.text,
+					...(turn.asked === undefined ? {} : { noted: turn.asked }),
+				};
+				running.worked = false;
+				running.reading = false;
+				delete running.idle;
+				this.ports.log?.(
+					`[devhub] orchestrator fork ${id} (${running.label}) ended its turn with words for the master, which the master does not read: told to raise them as an escalation (${oneLine(text)})`,
+				);
+				const kept = running.words;
+				void Promise.resolve(
+					this.ports.deliver(id, wordsNote(text), [], "event"),
+				).then((taken) => {
+					if (taken !== false) return;
+					kept.lost = true;
+					unread(NOTE_NOT_TAKEN);
+				});
+				this.ports.changed?.();
+			},
+			(failure: unknown) => {
+				if (!this.#disposed) unread(wordsUnreadOf(failure));
+				closeNow();
+			},
+		);
+		return true;
+	}
+
+	/** Its turn `turn` over (or forced): closed, and its summary kept. */
+	#close(running: Running, turn: ForkTurn): void {
+		const id = running.id!;
+		// Told its words did not reach the master: the first words and the
+		// reply to the note are both its turn's.
+		const first =
+			running.words?.noted === undefined || running.words.lost === true
+				? undefined
+				: running.words.first;
+		const text =
+			first === undefined
+				? turn.text
+				: [first, `(システムの指摘への返事) ${turn.text ?? ""}`].join("\n");
+		this.ports.over?.(running.delivery.events, "done", {
+			agentId: id,
+			...(turn.over ? { said: text ?? "" } : {}),
+			// Its account is kept whether or not its turn ended (forced):
+			// its conversation closes here either way.
+			...(turn.did === undefined ? {} : { did: turn.did }),
+		});
+		this.#drop(running);
+		this.ports.close(id);
+		const line = summaryLine(running.subject, text);
+		this.ports.log?.(`[devhub] orchestrator fork ${id} done: ${line}`);
+		this.#remember({
+			...running,
+			endedAt: this.#now(),
+			outcome: { kind: "done", summary: line },
+		});
+		// The router is not told what its forks did: its context grows
+		// by the master's answers alone (`#tellAnswered`).
+		this.pump();
+		this.ports.changed?.();
 	}
 
 	/**

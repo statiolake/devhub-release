@@ -171,17 +171,19 @@ describe("the command line's entries", () => {
     });
     const rows = complete(commandLineTable(listed), "", 0, () => []).items;
     const row = (insert: string) => rows.find((one) => one.insert === insert);
+    // An Editor completion's row: the name as inserted, the title dim at
+    // the right.
     expect(row("show_page:statiolake/review-relay")).toMatchObject({
-      label: "レビュー",
-      name: "show_page:statiolake/review-relay",
+      label: "show_page:statiolake/review-relay",
+      detail: "レビュー",
     });
     expect(row("ext:statiolake/review-relay:file")).toMatchObject({
-      label: "Review: Open Current File",
-      name: "ext:statiolake/review-relay:file",
+      label: "ext:statiolake/review-relay:file",
+      detail: "Review: Open Current File",
     });
-    // Untitled: its name is the label, said once.
+    // Untitled: the name alone.
     expect(row("user:bare")?.label).toBe("user:bare");
-    expect(row("user:bare")?.name).toBeUndefined();
+    expect(row("user:bare")?.detail).toBeUndefined();
   });
 
   it("names an extension's commands as a binding does, and its info and log", () => {
@@ -311,14 +313,13 @@ describe("a line read against the entries", () => {
     expect(lineWords("")).toEqual([]);
   });
 
-  it("completes a name from what is typed: its first key at the right, its help beside", () => {
+  it("completes a name from what is typed: its title at the right, its help (and keys) beside", () => {
     const found = complete(table, "tglsdbr", 7, () => []);
     expect(found.from).toBe(0);
     expect(found.items[0]?.insert).toBe("toggle_sidebar");
     const add = complete(table, "add_workspace", 13, () => []).items[0];
-    expect(add?.detail).toBe("⌘Q f");
-    expect(add?.label).toBe("ワークスペースを追加…");
-    expect(add?.name).toBe("add_workspace");
+    expect(add?.label).toBe("add_workspace");
+    expect(add?.detail).toBe("ワークスペースを追加…");
     // How it is typed (its signatures) as the details' code line; under
     // it what it does, where it belongs and its keys, from the
     // declaration: what `--help` says.
@@ -332,7 +333,7 @@ describe("a line read against the entries", () => {
     ).toBe("add_workspace");
   });
 
-  it("a command no key reaches has nothing at the right: where it belongs is in its details", () => {
+  it("an untitled command has nothing at the right: where it belongs is in its details", () => {
     // Where it belongs reads alike on row after row: no column of it.
     const greet = complete(table, "user:greet", 10, () => []).items[0];
     expect(greet?.detail).toBeUndefined();
@@ -377,10 +378,9 @@ describe("one table: DevHub's commands and the Editor's", () => {
       complete(table, "setlang", 7, () => []).items.find(
         (i) => i.insert === "setlanguage",
       );
-    // Its usage as the details' code line, what it does (its `defineEx`'s
-    // title) and where it belongs under it; nothing at the right, since
-    // no key reaches it.
-    expect(item(inEditor)?.detail).toBeUndefined();
+    // What it does (its `defineEx`'s title) at the right; its usage as the
+    // details' code line, what it does and where it belongs under it.
+    expect(item(inEditor)?.detail).toBe("設定を言語で変える");
     expect(item(inEditor)?.kind).toBe("method");
     expect(item(inEditor)?.signature).toBe(":setlanguage …");
     expect(item(inEditor)?.description).toBe(

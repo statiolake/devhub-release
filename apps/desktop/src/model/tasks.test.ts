@@ -70,6 +70,7 @@ describe("a task's loop fields", () => {
         why: "マスターの「完了」",
         leftovers: ["/w/x: ?? notes.md"],
         at: 106,
+        keepWorktrees: true,
       },
       // Retired: a start held for a slot, and the old reminder's record.
       queuedStart: { at: 1, verb: "agent-new", command: { verb: "agent-new" } },

@@ -27,7 +27,7 @@ import { WINDOW_TITLES } from "../ipc/windowTitles";
 import { shellBridge } from "./window/bridge";
 import { installKeyboard } from "./window/keyboard";
 import { installLinkRest } from "./statusBar/linkRest";
-import { tabOfHintSource } from "./pageHost/webviewLayer";
+import { tabOfHintSource } from "./pageHost/browserPlaces";
 import { installPointerWatch } from "./window/arrangement";
 import { ShellDocument } from "./window/ShellDocument";
 import { ignoreMonacoCancellations } from "../editor/monaco/load";
@@ -83,6 +83,10 @@ installZoomIndicator(document);
 // Main's placements arrive as the Model's (`documentModel.ts`): the
 // newest of a frame lands, with the arrangement it is for.
 installKeyboard({
+  onBrowserPageFocus: (listener) => shellBridge().onBrowserPageFocus(listener),
+  documentTookKeys: () => {
+    shellBridge().documentTookKeys();
+  },
   contentFocused: (focus) => {
     shellBridge().contentFocused(focus);
   },

@@ -9,7 +9,11 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { buildSchema, parse, validate } from "graphql";
 import { describe, expect, it } from "vitest";
-import { githubQuery, type GitHubAsk } from "./githubItems.js";
+import {
+	githubQuery,
+	reviewThreadsQuery,
+	type GitHubAsk,
+} from "./githubItems.js";
 
 const schema = buildSchema(
 	readFileSync(
@@ -24,22 +28,25 @@ const ASKS: Record<string, GitHubAsk> = {
 	"the registered Projects": { boards: [{ owner: "acme", number: 7 }] },
 	"linked items by URL": { linked: ["https://github.com/acme/app/issues/1"] },
 	"pull request details": { pulls: ["PR_1"] },
-	"pull request details with workflows": {
-		pulls: ["PR_1"],
-		workflowPulls: true,
-	},
 	"all at once": {
 		search: { after: null },
 		boards: [{ owner: "acme", number: 7 }],
 		linked: ["https://github.com/acme/app/pull/2"],
 		pulls: ["PR_1"],
-		workflowPulls: true,
 	},
 };
 
 describe("the fake GitHub's schema", () => {
 	it.each(Object.entries(ASKS))("answers every field of %s", (_name, ask) => {
 		const errors = validate(schema, parse(githubQuery(ask).query));
+		expect(errors.map((one) => one.message)).toEqual([]);
+	});
+
+	it("answers every field of the next page of a pull request's review threads", () => {
+		const errors = validate(
+			schema,
+			parse(reviewThreadsQuery("PR_1", "cursor").query),
+		);
 		expect(errors.map((one) => one.message)).toEqual([]);
 	});
 

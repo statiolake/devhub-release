@@ -384,6 +384,15 @@ export interface ServerDeclaration {
 	 * dashboard). Without one the word is not a button.
 	 */
 	readonly statusCommand?: string;
+	/**
+	 * `true`: a click on the server's word opens the extension's page
+	 * (`page`) in a card hung over the word, above the status bar, instead
+	 * of running a command: the same page as its pane, drawn on the same
+	 * port, at the card's one size (`docs/design-language.md`, "Status
+	 * bar"). One or the other of `statusCommand` and `statusPage`, never
+	 * both; an extension with no page cannot declare it.
+	 */
+	readonly statusPage?: true;
 }
 
 export interface PartManifest {
@@ -418,6 +427,55 @@ export interface CommandManifest {
 	 * with `palette`'s.
 	 */
 	readonly task: readonly TaskEntryManifest[];
+	/**
+	 * `command.fileTree`: entries of the file tree's right-click menu, run
+	 * with the paths it was opened on (`FileTreeCommandContextWire`). Their
+	 * ids share the one namespace too.
+	 */
+	readonly fileTree: readonly FileTreeEntryManifest[];
+}
+
+/** What the row a `command.fileTree` entry is offered on must be. */
+export const FILE_TREE_PATH_IS = ["file", "folder"] as const;
+export type FileTreePathIs = (typeof FILE_TREE_PATH_IS)[number];
+
+/** A `command.fileTree` entry: offered on a row its `when` holds for, hidden (not greyed) otherwise. */
+export interface FileTreeEntryManifest {
+	readonly id: string;
+	readonly title: string;
+	readonly when?: { readonly pathIs: FileTreePathIs };
+}
+
+/** One enabled extension's file tree entries, as the Editor page offers them. */
+export interface FileTreeCommandsWire {
+	readonly repository: string;
+	readonly entries: readonly FileTreeEntryManifest[];
+}
+
+/**
+ * What a `command.fileTree` entry's subcommand runs with
+ * (`@devhub/api`'s `FileTreeCommandContext`): the tree's root and the paths
+ * it was chosen on, absolute on the Workspace's machine.
+ */
+export interface FileTreeCommandContextWire {
+	readonly fileTree: {
+		readonly root: string;
+		readonly paths: readonly string[];
+	};
+}
+
+/** What an entry of DevHub's UI runs its subcommand with: a task's, or the file tree's. */
+export type CommandContextWire =
+	| TaskCommandContextWire
+	| FileTreeCommandContextWire;
+
+/** Whether a `command.fileTree` entry is offered on a row (a folder or not). */
+export function fileTreeEntryHolds(
+	entry: FileTreeEntryManifest,
+	folder: boolean,
+): boolean {
+	const is = entry.when?.pathIs;
+	return is === undefined || (is === "folder") === folder;
 }
 
 /**
@@ -1006,6 +1064,7 @@ function servers(
 			"personOnly",
 			"enabledBy",
 			"statusCommand",
+			"statusPage",
 		]);
 		if (!record) return;
 		const enabledBy =
@@ -1016,6 +1075,10 @@ function servers(
 			record.statusCommand === undefined
 				? undefined
 				: checker.string(record.statusCommand, join(at, "statusCommand"));
+		const statusPage =
+			record.statusPage === undefined
+				? false
+				: checker.boolean(record.statusPage, join(at, "statusPage"));
 		const pkg =
 			record.package === undefined
 				? undefined
@@ -1096,6 +1159,7 @@ function servers(
 				...(typeof section === "string" ? { initOptionsSection: section } : {}),
 				...(enabledBy === undefined ? {} : { enabledBy }),
 				...(statusCommand === undefined ? {} : { statusCommand }),
+				...(statusPage ? { statusPage: true as const } : {}),
 			});
 	});
 	return out;
@@ -1525,6 +1589,7 @@ export function validateManifest(value: unknown): ManifestResult {
 			"part",
 			"palette",
 			"task",
+			"fileTree",
 		]);
 		if (commandRecord) {
 			let ex: string | undefined;
@@ -1585,6 +1650,7 @@ export function validateManifest(value: unknown): ManifestResult {
 					});
 				}
 			}
+			const ids = new Set(palette.map((entry) => entry.id));
 			const task: TaskEntryManifest[] = [];
 			if (commandRecord.task !== undefined) {
 				if (!Array.isArray(commandRecord.task)) {
@@ -1593,7 +1659,6 @@ export function validateManifest(value: unknown): ManifestResult {
 						"{ id, title, key?, when? } のリストにしてください",
 					);
 				} else {
-					const ids = new Set(palette.map((entry) => entry.id));
 					const keys = new Set<string>();
 					commandRecord.task.forEach((item, index) => {
 						const at = `command.task[${index}]`;
@@ -1677,6 +1742,66 @@ export function validateManifest(value: unknown): ManifestResult {
 					});
 				}
 			}
+			const fileTree: FileTreeEntryManifest[] = [];
+			if (commandRecord.fileTree !== undefined) {
+				if (!Array.isArray(commandRecord.fileTree)) {
+					checker.refuse(
+						"command.fileTree",
+						"{ id, title, when? } のリストにしてください",
+					);
+				} else {
+					commandRecord.fileTree.forEach((item, index) => {
+						const at = `command.fileTree[${index}]`;
+						const entry = checker.object(item, at, ["id", "title", "when"]);
+						if (!entry) return;
+						const id = checker.string(
+							entry.id,
+							join(at, "id"),
+							ID,
+							"サブコマンドの id",
+						);
+						if (id !== undefined && ids.has(id)) {
+							checker.refuse(
+								join(at, "id"),
+								`${id} はこのマニフェストの command.palette、command.task か command.fileTree で既にサブコマンドになっています。1 つの id が実行するサブコマンドは 1 つです`,
+							);
+							return;
+						}
+						if (id !== undefined) ids.add(id);
+						const entryTitle = checker.string(entry.title, join(at, "title"));
+						let pathIs: FileTreePathIs | undefined;
+						if (entry.when !== undefined) {
+							const whenRecord = checker.object(entry.when, join(at, "when"), [
+								"pathIs",
+							]);
+							if (whenRecord) {
+								const is = whenRecord.pathIs;
+								if (
+									typeof is !== "string" ||
+									!(FILE_TREE_PATH_IS as readonly string[]).includes(is)
+								) {
+									checker.refuse(
+										join(at, "when.pathIs"),
+										sentence(FILE_TREE_PATH_IS.join(" か "), "にしてください"),
+									);
+								} else {
+									pathIs = is as FileTreePathIs;
+								}
+							}
+						}
+						if (
+							id !== undefined &&
+							entryTitle !== undefined &&
+							(entry.when === undefined || pathIs !== undefined)
+						)
+							fileTree.push({
+								id,
+								title: entryTitle,
+								...(pathIs === undefined ? {} : { when: { pathIs } }),
+							});
+					});
+				}
+			}
 			if (
 				typeof owner === "string" &&
 				has(owner as PartRole) &&
@@ -1687,6 +1812,7 @@ export function validateManifest(value: unknown): ManifestResult {
 					part: owner as PartRole,
 					palette,
 					task,
+					fileTree,
 				};
 			}
 		}
@@ -1799,6 +1925,22 @@ export function validateManifest(value: unknown): ManifestResult {
 				checker.refuse(
 					`parts.${role}.servers[${String(index)}].statusCommand`,
 					`${JSON.stringify(server.statusCommand)} を指定していますが、この拡張機能の command.palette の id ではありません`,
+				);
+		});
+	// A server's word opens the extension's page, or runs a command: one.
+	for (const role of PART_ROLES)
+		parts[role]?.servers.forEach((server, index) => {
+			if (server.statusPage !== true) return;
+			const at = `parts.${role}.servers[${String(index)}].statusPage`;
+			if (server.statusCommand !== undefined)
+				checker.refuse(
+					at,
+					"statusCommand と同時には指定できません。ステータスバーの語を押したときの動作はどちらか 1 つです",
+				);
+			if (page === undefined)
+				checker.refuse(
+					at,
+					"この拡張機能には page がありません。ステータスバーの上に開くページを page で宣言してください",
 				);
 		});
 
@@ -2081,5 +2223,6 @@ export function extensionCommandWire(extension: {
 		...(command.ex === undefined ? {} : { ex: command.ex }),
 		palette: command.palette,
 		task: command.task,
+		fileTree: command.fileTree,
 	};
 }

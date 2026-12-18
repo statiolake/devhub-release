@@ -282,6 +282,12 @@ class FakePanes implements PaneLayout {
 		this.acts.push(`zoom ${this.named(p)}`);
 		return Promise.resolve();
 	}
+	fixed = false;
+	fix(_w: string, p: string, to: "on" | "off" | "toggle") {
+		this.fixed = to === "toggle" ? !this.fixed : to === "on";
+		this.acts.push(`fix ${this.named(p)} ${to}`);
+		return Promise.resolve(this.fixed);
+	}
 	screen = "$ ";
 	private named(id: string): string {
 		const pane = this.panes?.find((one) => one.id === id);
@@ -690,6 +696,7 @@ describe("an Agent in the person's pane (#25)", () => {
 			["resize", "left", "--width", "+4"],
 			["zoom", "left"],
 			["equalize"],
+			["fix", "toggle", "left"],
 		]) {
 			const name = words[0] === "signal" ? "term" : "pane";
 			await expect(
@@ -697,7 +704,7 @@ describe("an Agent in the person's pane (#25)", () => {
 				words.join(" "),
 			).rejects.toThrow(/マスターは許しませんでした/);
 		}
-		expect(questions).toHaveLength(8);
+		expect(questions).toHaveLength(9);
 		expect(panes.acts).toEqual([]);
 	});
 
@@ -972,6 +979,8 @@ describe("what is refused, saying why", () => {
 		expect(questions[0]?.rows).toEqual([
 			{ label: "新しいターミナル", english: "New Terminal" },
 		]);
+		// The sessions' column is declared with the question, before they come.
+		expect(questions[0]?.sessionPreview).toBe(true);
 		read([
 			{
 				of: "agent",

@@ -343,7 +343,7 @@ export const STDIN_TEXT_FIELDS: {
 	focus: [],
 	link: [],
 	notify: ["text"],
-	"escalation-edit": ["body", "addition"],
+	"escalation-edit": ["body"],
 	"trouble-new": ["body"],
 	"trouble-list": [],
 	"trouble-show": [],
@@ -351,11 +351,14 @@ export const STDIN_TEXT_FIELDS: {
 	"trouble-resolve": ["reason"],
 	"trouble-pass": ["reason"],
 	"trouble-edit": ["body"],
+	"memory-show": [],
+	"memory-edit": ["text"],
+	"memory-forget": [],
 	"escalation-new": ["body"],
 	decoy: [],
 	"escalation-screen": ["reason", "text"],
 	"escalation-show": [],
-	"escalation-reraise": ["body", "addition"],
+	"escalation-reraise": ["body"],
 	"escalation-list": [],
 	"escalation-withdraw": ["note"],
 	"task-new": [],
@@ -410,12 +413,9 @@ function stdinFieldsOf(command: TellCommand): readonly string[] {
 	);
 }
 
-/** The flag a text field is given by, for a refusal that names what was typed. */
-function flagOf(command: TellCommand, field: string): string {
-	return (command.verb === "agent-send" || command.verb === "notify") &&
-		field === "text"
-		? "-"
-		: `--${field} -`;
+/** The flag a text field is given by (`TEXT_RULE`: each is `--<field>`), for a refusal that names what was typed. */
+function flagOf(field: string): string {
+	return `--${field} -`;
 }
 
 /**
@@ -428,10 +428,10 @@ function stdinTextProblem(
 ): string | undefined {
 	const fields = stdinFieldsOf(command);
 	if (fields.length > 1)
-		return `${fields.map((field) => flagOf(command, field)).join(" and ")}: only one text can be read from what is piped in; give the others on the command line.`;
+		return `${fields.map((field) => flagOf(field)).join(" and ")}: only one text can be read from what is piped in; give the others on the command line.`;
 	if (stdin === undefined || fields.length === 0) return undefined;
 	if (stdin.trim() === "")
-		return `${flagOf(command, fields[0]!)} reads the text from what is piped in, and nothing was piped in (an empty input): pipe the text, e.g. '... ${flagOf(command, fields[0]!)} < report.md'.`;
+		return `${flagOf(fields[0]!)} reads the text from what is piped in, and nothing was piped in (an empty input): pipe the text, e.g. '... ${flagOf(fields[0]!)} < report.md'.`;
 	return undefined;
 }
 

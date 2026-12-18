@@ -556,7 +556,7 @@ describe("the DevHub control socket", () => {
 		expect(
 			await ask(
 				socketPath,
-				tell(["agent", "send", "a", "-"], { stdin: "hi\n" }),
+				tell(["agent", "send", "a", "--text", "-"], { stdin: "hi\n" }),
 			),
 		).toMatchObject({ ok: true });
 		expect(calls).toEqual(["tell agent-send"]);
@@ -564,8 +564,8 @@ describe("the DevHub control socket", () => {
 
 	it("asks for the piped text on the connection that will carry it", async () => {
 		const { answers, closed } = await converse(socketPath, [
-			tell(["agent", "send", "a", "-"]),
-			tell(["agent", "send", "a", "-"], { stdin: "hi\n" }),
+			tell(["agent", "send", "a", "--text", "-"]),
+			tell(["agent", "send", "a", "--text", "-"], { stdin: "hi\n" }),
 		]);
 		expect(answers).toMatchObject([
 			{ ok: false, stdin: true },
@@ -589,7 +589,7 @@ describe("the DevHub control socket", () => {
 		const started = performance.now();
 		const answer = await ask(
 			socketPath,
-			tell(["agent", "send", "a", "-"], { stdin: text }),
+			tell(["agent", "send", "a", "--text", "-"], { stdin: text }),
 		);
 		expect(answer).toMatchObject({ ok: true });
 		expect(calls).toEqual(["tell agent-send"]);

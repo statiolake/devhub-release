@@ -6,6 +6,8 @@
  * back on the same stream, never through main.
  *
  * Nothing of tmux's is here: no key table, no copy mode, no status line.
+ * DevHub's selection is copied here (`copy`), from every row the engine
+ * keeps, so a selection that went past the screen is copied whole.
  * The wheel over a program that takes no mouse scrolls the engine's own
  * history (`VtPane.scroll`), which the snapshot carries; a key brings the
  * view back down to where the program writes.
@@ -23,6 +25,11 @@ import type {
 	PtySnapshot,
 	PtyStream,
 } from "../pty/ptyServer.js";
+import {
+	selectedText,
+	type Rows,
+	type Selection,
+} from "../../ipc/terminalSelection.js";
 import { hostKeyTrace } from "./keyTrace.js";
 import type { LibGhosttyVt, VtPane } from "./vt/libghosttyVt.js";
 
@@ -246,6 +253,9 @@ export class PtyView {
 				this.#clearAckStall();
 				this.#schedule();
 				return;
+			case "copy":
+				this.#copy(message.selection);
+				return;
 			case "colors":
 				this.#colors = message;
 				this.#engine?.setColors(message);
@@ -287,6 +297,19 @@ export class PtyView {
 	/** The stream it watched ended under it. */
 	streamEnded(reason: string): void {
 		this.#end(reason);
+	}
+
+	/**
+	 * DevHub's selection to the clipboard: its text read from every row the
+	 * engine keeps (`screenRows`), so the rows the view scrolled past are
+	 * copied as the rows on the screen are, by the page's own reading of a
+	 * selection (`selectedText`: a soft wrap joined, trailing blanks dropped).
+	 */
+	#copy(selection: Selection): void {
+		const engine = this.#engine;
+		if (engine === undefined || this.#ended) return;
+		const text = selectedText(selection, screenRows(engine));
+		if (text !== "") this.#o.post({ kind: "clipboard", text });
 	}
 
 	/** The view moved by `lines` (down positive), as far as the history goes. */
@@ -491,4 +514,19 @@ export function strokeOf(name: string): KeyStroke | undefined {
 					: undefined;
 	if (key === undefined) return undefined;
 	return { spelled: name, ctrl, alt, shift, key };
+}
+
+/** Every row the engine keeps, history first, as a selection reads rows: each row read once. */
+export function screenRows(engine: VtPane): Rows {
+	const read = new Map<number, ReturnType<VtPane["screenRow"]>>();
+	const row = (y: number) => {
+		if (!read.has(y)) read.set(y, engine.screenRow(y));
+		return read.get(y);
+	};
+	return {
+		width: engine.cols,
+		height: engine.screenRows,
+		cell: (x, y) => row(y)?.cells[x] ?? " ",
+		wrapped: (y) => row(y)?.wrapped ?? false,
+	};
 }

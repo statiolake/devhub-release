@@ -475,3 +475,23 @@ describe("pane broadcast", () => {
     );
   });
 });
+
+describe("pane fix", () => {
+  it("reads on, off and toggle, for the focused pane or the one named", () => {
+    expect(told("pane", "fix", "toggle")).toEqual({
+      kind: "fix",
+      pane: { kind: "focused" },
+      to: "toggle",
+    });
+    expect(told("pane", "fix", "on", "left")).toEqual({
+      kind: "fix",
+      pane: { kind: "position", where: "left" },
+      to: "on",
+    });
+  });
+
+  it("refuses another word, and none", () => {
+    expect(told("pane", "fix", "width")).toEqual(expect.any(String));
+    expect(told("pane", "fix")).toEqual(expect.any(String));
+  });
+});

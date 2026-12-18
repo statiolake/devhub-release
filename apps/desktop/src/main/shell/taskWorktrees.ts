@@ -26,6 +26,12 @@ export const LEFTOVER_LINES = 30;
 export interface WorktreeLeftovers {
 	/** Uncommitted or untracked files are in it: its removal must force. */
 	readonly dirty: boolean;
+	/** How many `git status` lines: files changed, added or untracked. */
+	readonly changed: number;
+	/** How many commits its branch is ahead of its upstream (0: none, or none tracked). */
+	readonly ahead: number;
+	/** The branch it is on; none when detached. */
+	readonly branch?: string;
 	/** What is left, a line per thing, the worktree's root first. */
 	readonly lines: readonly string[];
 }
@@ -52,7 +58,13 @@ export async function readLeftovers(
 		lines.push(
 			`${root}: push していないコミット ${String(ahead)} 件${branch === undefined ? "" : ` (ブランチ ${branch}。worktree を消してもブランチとコミットは残る)`}`,
 		);
-	return { dirty: dirty.length > 0, lines };
+	return {
+		dirty: dirty.length > 0,
+		changed: dirty.length,
+		ahead: ahead ?? 0,
+		...(branch === undefined ? {} : { branch }),
+		lines,
+	};
 }
 
 /**

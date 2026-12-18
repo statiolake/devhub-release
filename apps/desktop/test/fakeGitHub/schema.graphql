@@ -178,7 +178,7 @@ type PullRequest implements Node & UniformResourceLocatable {
   headRefName: String
   author: User
   headRepository: Repository
-  reviewThreads(first: Int): ReviewThreadConn
+  reviewThreads(first: Int, after: String): ReviewThreadConn
   commits(last: Int): CommitConn
 }
 type SearchConn {

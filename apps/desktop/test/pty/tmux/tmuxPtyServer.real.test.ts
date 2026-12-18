@@ -316,6 +316,9 @@ function streamOn(where: Place, anomalies: string[] = []) {
     },
   );
   children.push(child);
+  // As DevHub's own (`ptyHost/entry.ts`): a write after the client has gone
+  // (its server killed) is the end, said by `exit`, not a failure.
+  child.stdin.on("error", () => undefined);
   let ended: string | undefined;
   const stream = new TmuxMachineStream({
     process: {

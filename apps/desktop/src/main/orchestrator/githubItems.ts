@@ -114,10 +114,7 @@ import {
 	type ItemFacts,
 	type PullFacts,
 } from "./invariant.js";
-import type {
-	ProjectWorkflows,
-	WorkflowPlacementChange,
-} from "../../model/projectWorkflow.js";
+import type { WorkflowPlacementChange } from "../../model/projectWorkflow.js";
 
 // --- what is read --------------------------------------------------------------
 
@@ -235,8 +232,17 @@ export interface PullDetails {
 	/** `owner/name` of the repository its head is in: a fork's, or its own. */
 	readonly headRepo?: string;
 	readonly headBranch?: string;
-	readonly author?: string;
-	readonly commentMarkers?: readonly string[];
+	/** Its author's login; null: none (a deleted account), never the viewer. */
+	readonly author: string | null;
+	/** The markers of its unresolved threads read so far (`threadsAfter`). */
+	readonly commentMarkers: readonly string[];
+	/**
+	 * Where its review threads go on past the page read (more than
+	 * `ITEMS_PER_PAGE`): the threads' facts (`unresolved`, `lastAuthors`,
+	 * `commentMarkers`) are not whole. Details so are a miss (`#detailsOf`),
+	 * and a read on demand pages through the rest (`readNow`).
+	 */
+	readonly threadsAfter?: string;
 }
 
 export interface RateLimit {
@@ -387,15 +393,33 @@ const ITEM_FIELDS = `__typename
       closingIssuesReferences(first:10){ pageInfo{ hasNextPage } nodes{ url } }
       ${CONNECTED} ${BOARDS} }`;
 
-function pullDetails(workflow: boolean): string {
-	const comments = workflow ? "comments(first:1){ nodes{ body } }" : "";
-	// Where it goes (its base branch) and where it comes from (a fork's
-	// repository) are said wherever it is named: read for every pull request.
-	return `id state isDraft reviewDecision additions deletions
-    baseRefName headRepository{ nameWithOwner }
-    ${workflow ? "headRefName author{ login }" : ""}
-    reviewThreads(first:100){ pageInfo{ hasNextPage } nodes{ isResolved ${comments} latest: comments(last:1){ nodes{ author{ login } } } } }
+/** A page of a pull request's review threads: what each one tells. */
+const REVIEW_THREADS = `pageInfo{ hasNextPage endCursor } nodes{ isResolved comments(first:1){ nodes{ body } } latest: comments(last:1){ nodes{ author{ login } } } }`;
+
+/**
+ * A pull request's details, whole: one shape whoever reads them (a pass,
+ * a read on demand) and whether workflows are configured or not, so a
+ * fact a reader uses is never missing from details that were read
+ * (statiolake/project-items#171).
+ */
+const PULL_DETAILS = `id state isDraft reviewDecision additions deletions
+    baseRefName headRepository{ nameWithOwner } headRefName author{ login }
+    reviewThreads(first:${String(ITEMS_PER_PAGE)}){ ${REVIEW_THREADS} }
     commits(last:1){ nodes{ commit{ oid statusCheckRollup{ state } } } }`;
+
+/** The next page of pull request `id`'s review threads, after `after`. */
+export function reviewThreadsQuery(
+	id: string,
+	after: string,
+): { readonly query: string; readonly variables: Record<string, unknown> } {
+	return {
+		query: `query($pulls:[ID!]!,$after:String){
+  viewer{ login }
+  rateLimit{ cost remaining limit resetAt }
+  pulls: nodes(ids:$pulls){ ... on PullRequest{ id reviewThreads(first:${String(ITEMS_PER_PAGE)}, after:$after){ ${REVIEW_THREADS} } } }
+}`,
+		variables: { pulls: [id], after },
+	};
 }
 
 /** What one request asks: any of the search's page, and the extras. */
@@ -411,7 +435,6 @@ export interface GitHubAsk {
 	readonly linked?: readonly string[];
 	/** Pull request node ids, for their details. */
 	readonly pulls?: readonly string[];
-	readonly workflowPulls?: boolean;
 	/** GitHub refused `blockedBy` once: the Issues are read without it. */
 	readonly noBlockedBy?: true;
 }
@@ -456,7 +479,7 @@ export function githubQuery(ask: GitHubAsk): {
 		declarations.push("$pulls:[ID!]!");
 		variables["pulls"] = ask.pulls;
 		selections.push(
-			`pulls: nodes(ids:$pulls){ ... on PullRequest{ ${pullDetails(ask.workflowPulls === true)} } }`,
+			`pulls: nodes(ids:$pulls){ ... on PullRequest{ ${PULL_DETAILS} } }`,
 		);
 	}
 	const query = `query${declarations.length === 0 ? "" : `(${declarations.join(",")})`}{
@@ -699,19 +722,7 @@ export function parseDetails(node: Json): PullDetails | undefined {
 	if (id === undefined) return undefined;
 	const commit = record(nodes(node["commits"])[0]?.["commit"]);
 	const rollup = record(commit?.["statusCheckRollup"]);
-	const threads = record(node["reviewThreads"]);
-	const unresolved = nodes(threads).filter(
-		(one) => one["isResolved"] === false,
-	);
-	const bodies = unresolved.map((one) =>
-		str(nodes(one["comments"])[0]?.["body"]),
-	);
-	// Who wrote each unresolved thread's last comment (none: unknown, a
-	// deleted account): whether it awaits us is told with the viewer.
-	const lastAuthors = unresolved.map(
-		(one) =>
-			str(record(nodes(one["latest"])[0]?.["author"])?.["login"]) ?? null,
-	);
+	const threads = threadsOf(node["reviewThreads"]);
 	const base = str(node["baseRefName"]);
 	const headRepo = str(record(node["headRepository"])?.["nameWithOwner"]);
 	const headBranch = str(node["headRefName"]);
@@ -721,8 +732,11 @@ export function parseDetails(node: Json): PullDetails | undefined {
 		state: itemState(node["state"]),
 		draft: node["isDraft"] === true,
 		reviewDecision: str(node["reviewDecision"]) ?? null,
-		unresolved: unresolved.length,
-		lastAuthors,
+		unresolved: threads.unresolved,
+		lastAuthors: threads.lastAuthors,
+		commentMarkers: threads.commentMarkers,
+		...(threads.after === undefined ? {} : { threadsAfter: threads.after }),
+		author: author ?? null,
 		checks: str(rollup?.["state"])?.toUpperCase() ?? null,
 		...(str(commit?.["oid"]) === undefined
 			? {}
@@ -736,23 +750,79 @@ export function parseDetails(node: Json): PullDetails | undefined {
 		...(base === undefined ? {} : { base }),
 		...(headRepo === undefined ? {} : { headRepo }),
 		...(headBranch === undefined ? {} : { headBranch }),
-		...(author === undefined ? {} : { author }),
-		...(base === undefined ||
-		record(threads?.["pageInfo"])?.["hasNextPage"] !== false ||
-		bodies.some((one) => one === undefined)
-			? {}
-			: {
-					commentMarkers: [
-						...new Set(
-							bodies.flatMap((body) =>
-								[
-									...(body ?? "").matchAll(/^\s*((?:\[[\w-]+\]\s*)+)/gmu),
-								].flatMap((line) => line[1]?.match(/\[[\w-]+\]/gu) ?? []),
-							),
-						),
-					],
-				}),
 	};
+}
+
+/** What a page of review threads tells (`REVIEW_THREADS`). */
+interface ThreadsPage {
+	readonly unresolved: number;
+	/** Who wrote each unresolved thread's last comment (null: a deleted account). */
+	readonly lastAuthors: readonly (string | null)[];
+	/** The bracketed markers at the start of lines of the unresolved threads' first comments. */
+	readonly commentMarkers: readonly string[];
+	/** Where the threads go on (a next page); absent: the last page. */
+	readonly after?: string;
+}
+
+function threadsOf(value: unknown): ThreadsPage {
+	const unresolved = nodes(value).filter((one) => one["isResolved"] === false);
+	const pageInfo = record(record(value)?.["pageInfo"]);
+	const after =
+		pageInfo?.["hasNextPage"] === true ? str(pageInfo["endCursor"]) : undefined;
+	return {
+		unresolved: unresolved.length,
+		lastAuthors: unresolved.map(
+			(one) =>
+				str(record(nodes(one["latest"])[0]?.["author"])?.["login"]) ?? null,
+		),
+		// A thread is opened by its first comment; one GitHub answers with no
+		// body has no markers.
+		commentMarkers: markersOf(
+			unresolved.map((one) => str(nodes(one["comments"])[0]?.["body"]) ?? ""),
+		),
+		...(after === undefined ? {} : { after }),
+	};
+}
+
+function markersOf(bodies: readonly string[]): readonly string[] {
+	return [
+		...new Set(
+			bodies.flatMap((body) =>
+				[...body.matchAll(/^\s*((?:\[[\w-]+\]\s*)+)/gmu)].flatMap(
+					(line) => line[1]?.match(/\[[\w-]+\]/gu) ?? [],
+				),
+			),
+		),
+	];
+}
+
+/** Details with the next page of their review threads laid on. */
+export function withThreadsPage(
+	details: PullDetails,
+	page: ThreadsPage,
+): PullDetails {
+	const { threadsAfter: _read, ...rest } = details;
+	return {
+		...rest,
+		unresolved: details.unresolved + page.unresolved,
+		lastAuthors: [...details.lastAuthors, ...page.lastAuthors],
+		commentMarkers: [
+			...new Set([...details.commentMarkers, ...page.commentMarkers]),
+		],
+		...(page.after === undefined ? {} : { threadsAfter: page.after }),
+	};
+}
+
+/** The page of review threads a `reviewThreadsQuery` answer holds. */
+export function parseThreadsPage(
+	answer: { readonly data?: unknown },
+	id: string,
+): ThreadsPage | undefined {
+	const list = record(answer.data)?.["pulls"];
+	const node = Array.isArray(list) ? record(list[0]) : undefined;
+	if (node === undefined || str(node["id"]) !== id) return undefined;
+	if (record(node["reviewThreads"]) === undefined) return undefined;
+	return threadsOf(node["reviewThreads"]);
 }
 
 /** What a missing `read:project` scope is fixed with. */
@@ -1032,7 +1102,6 @@ export interface GitHubSourcePorts {
 	readonly settings: () => {
 		readonly projects: readonly string[];
 		readonly interval: string;
-		readonly workflows?: ProjectWorkflows;
 	};
 	/** The item URLs managed agents are linked to (meta `issue=`). */
 	readonly linked?: () => readonly string[];
@@ -1538,6 +1607,8 @@ export class GitHubItemSource {
 	 */
 	#detailsOf(pull: ItemPull): PullDetails | undefined {
 		const details = this.#pulls.get(pull.id);
+		// Threads past the page read are not whole: a miss, paged through.
+		if (details?.threadsAfter !== undefined) return undefined;
 		if (details === undefined || details.state === pull.state) return details;
 		const itemAt =
 			pull.item.url === undefined
@@ -1592,12 +1663,14 @@ export class GitHubItemSource {
 			...(details?.headBranch === undefined
 				? {}
 				: { headBranch: details.headBranch }),
-			...(details?.author === undefined
+			// Details read are whole: a deleted author is not the viewer.
+			...(details === undefined
 				? {}
-				: { authoredByMe: same(details.author, viewer) }),
-			...(details?.commentMarkers === undefined
-				? {}
-				: { commentMarkers: details.commentMarkers }),
+				: {
+						authoredByMe:
+							details.author !== null && same(details.author, viewer),
+						commentMarkers: details.commentMarkers,
+					}),
 		};
 	}
 
@@ -2215,11 +2288,7 @@ export class GitHubItemSource {
 		const pull = pullOf(item);
 		if (pull !== undefined) {
 			const detailAnswer = await this.ports.post(
-				githubQuery({
-					pulls: [pull.id],
-					workflowPulls:
-						Object.keys(this.ports.settings().workflows ?? {}).length > 0,
-				}),
+				githubQuery({ pulls: [pull.id] }),
 				credentials.token,
 			);
 			const details = parseReading(detailAnswer, {
@@ -2232,12 +2301,30 @@ export class GitHubItemSource {
 				throw new Error(
 					"The GitHub viewer changed while reading pull request details.",
 				);
-			const detail = details.pulls.get(pull.id);
+			let detail = details.pulls.get(pull.id);
 			if (detail === undefined || details.problems.length > 0)
 				throw new Error(
 					details.problems.join("; ") ||
 						"GitHub did not return the current pull request details.",
 				);
+			// More review threads than a page: read on to the last, so the
+			// details are whole (`threadsAfter`).
+			while (detail.threadsAfter !== undefined) {
+				const answer = await this.ports.post(
+					reviewThreadsQuery(pull.id, detail.threadsAfter),
+					credentials.token,
+				);
+				const page = parseThreadsPage(answer, pull.id);
+				if (page === undefined)
+					throw new Error(
+						(answer.errors ?? [])
+							.map((one) => one.message ?? "")
+							.filter((one) => one !== "")
+							.join("; ") ||
+							"GitHub did not return the next page of the pull request's review threads.",
+					);
+				detail = withThreadsPage(detail, page);
+			}
 			this.#pulls.set(pull.id, detail);
 		}
 		const readAt = this.#now();
@@ -2343,15 +2430,11 @@ export class GitHubItemSource {
 	}
 
 	/**
-	 * The registered Projects and whether workflows are read: a pass asked
-	 * with others is not the latest word (a Project just registered is only a
-	 * baseline to REST).
+	 * The registered Projects: a pass asked with others is not the latest
+	 * word (a Project just registered is only a baseline to REST).
 	 */
 	#askedNow(): string {
-		return JSON.stringify([
-			this.#boardRefs(),
-			Object.keys(this.ports.settings().workflows ?? {}).length > 0,
-		]);
+		return JSON.stringify(this.#boardRefs());
 	}
 
 	/**
@@ -2412,14 +2495,7 @@ export class GitHubItemSource {
 				githubQuery(
 					this.#withoutBlockedBy({
 						linked: urls,
-						...(pulls.length === 0
-							? {}
-							: {
-									pulls,
-									workflowPulls:
-										Object.keys(this.ports.settings().workflows ?? {}).length >
-										0,
-								}),
+						...(pulls.length === 0 ? {} : { pulls }),
 					}),
 				),
 				credentials.token,
@@ -2472,8 +2548,6 @@ export class GitHubItemSource {
 			boards: registered.map((ref) => parseProjectRef(ref)!),
 			linked: this.#linkedToRead(),
 			pulls: this.#pullsToRead(),
-			workflowPulls:
-				Object.keys(this.ports.settings().workflows ?? {}).length > 0,
 		};
 		return this.#extrasDue || registered.length === 0
 			? extras

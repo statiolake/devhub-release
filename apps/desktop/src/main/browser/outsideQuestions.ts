@@ -5,18 +5,23 @@
  *
  * The app opens only from the answer, so the question and the act are one
  * path. What this keeps is why a question would be about something already
- * settled (#201, #229):
+ * settled (#201, #229, #370):
  *
  * - **Waiting**: the URL is being asked now, in some Workspace's pane. Asked
  *   again from anywhere — a second click, the page as well as the link, the
  *   same link routed to another Workspace — it is that question, shown
  *   where it waits, never a second one left asking after the first's yes.
+ *   A tab's page has one question at a time: while one of its links waits,
+ *   every other it tries by itself (a launcher page retrying on a timer,
+ *   each time with a new link; a Slack tab opened again at start) is that
+ *   question too, not one more after it.
  * - **Answered**: the person said yes or no, and has done nothing in a page
  *   since. A page asking again by itself (a launcher page retrying on a
- *   timer or by another road) is asking about what is already open, or
- *   already declined: not asked, and not opened. Anything the person does in
- *   a page ends this, so their next click is asked as the first was; so is a
- *   link they click in DevHub, at once.
+ *   timer or by another road, with the same link or another) is asking
+ *   about what is already open, or already declined: not asked, and not
+ *   opened. Anything the person does in a page ends this, so their next
+ *   click is asked as the first was; so is a link they click in DevHub, at
+ *   once.
  */
 
 /** Who is asking: the person's click in DevHub, or a page by navigating. */
@@ -30,31 +35,57 @@ export type OutsideVerdict =
 	/** Answered, and the page asks by itself: nothing to ask. */
 	| { readonly kind: "answered"; readonly opened: boolean };
 
+/** What a question is known by: its link, and the tab whose page asked. */
+export interface OutsideSubject {
+	readonly url: string;
+	/** The tab whose page asked (`by` the page), unique across Workspaces. */
+	readonly tab?: string;
+}
+
+function keysOf(subject: OutsideSubject): string[] {
+	return subject.tab === undefined
+		? [`url ${subject.url}`]
+		: [`url ${subject.url}`, `tab ${subject.tab}`];
+}
+
 export class OutsideQuestions {
 	private readonly waiting = new Map<string, string>();
 	private readonly answers = new Map<string, boolean>();
 
-	/** What asking for `url` in `workspaceId` is; an `ask` is waiting from now. */
-	ask(url: string, workspaceId: string, by: OutsideAsker): OutsideVerdict {
-		const where = this.waiting.get(url);
-		if (where !== undefined) return { kind: "waiting", workspaceId: where };
-		const opened = this.answers.get(url);
-		if (by === "page" && opened !== undefined)
-			return { kind: "answered", opened };
-		this.answers.delete(url);
-		this.waiting.set(url, workspaceId);
+	/** What asking about `subject` in `workspaceId` is; an `ask` is waiting from now. */
+	ask(
+		subject: OutsideSubject,
+		workspaceId: string,
+		by: OutsideAsker,
+	): OutsideVerdict {
+		const keys = keysOf(subject);
+		for (const key of keys) {
+			const where = this.waiting.get(key);
+			if (where !== undefined) return { kind: "waiting", workspaceId: where };
+		}
+		if (by === "page")
+			for (const key of keys) {
+				const opened = this.answers.get(key);
+				if (opened !== undefined) return { kind: "answered", opened };
+			}
+		for (const key of keys) {
+			this.answers.delete(key);
+			this.waiting.set(key, workspaceId);
+		}
 		return { kind: "ask" };
 	}
 
-	/** The person answered the question for `url`. */
-	answer(url: string, allow: boolean): void {
-		this.waiting.delete(url);
-		this.answers.set(url, allow);
+	/** The person answered the question about `subject`. */
+	answer(subject: OutsideSubject, allow: boolean): void {
+		for (const key of keysOf(subject)) {
+			this.waiting.delete(key);
+			this.answers.set(key, allow);
+		}
 	}
 
-	/** The question for `url` could not be shown: it was never asked. */
-	withdraw(url: string): void {
-		this.waiting.delete(url);
+	/** The question about `subject` could not be shown: it was never asked. */
+	withdraw(subject: OutsideSubject): void {
+		for (const key of keysOf(subject)) this.waiting.delete(key);
 	}
 
 	/** The person pressed or typed in a page: what follows is theirs. */

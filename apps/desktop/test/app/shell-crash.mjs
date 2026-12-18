@@ -206,14 +206,13 @@ async function documentProcess() {
   };
 }
 
-/** Whether a webview guest shows the kept page, loaded. */
+/** Whether a tab's view shows the kept page, loaded. */
 async function pageLoaded() {
   const targets = await (
     await fetch(`http://127.0.0.1:${String(port)}/json/list`)
   ).json();
   return targets.some(
-    (t) =>
-      t.type === "webview" && t.url === PAGE_URL && t.title === "Kept page",
+    (t) => t.type === "page" && t.url === PAGE_URL && t.title === "Kept page",
   );
 }
 

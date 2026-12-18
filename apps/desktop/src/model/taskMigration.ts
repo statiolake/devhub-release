@@ -38,6 +38,7 @@ import {
   latestAgentOf,
   RETIRED_STOP_CONDITIONS,
   RETIRED_STOP_NOTE,
+  screenedKind,
   isDraft,
   isPending,
   withdrawEscalation,
@@ -83,6 +84,7 @@ import {
 } from "./plan.js";
 import { withOneIssuePerTask } from "./oneIssuePerTask.js";
 import { applyPrecedence } from "./forMaster.js";
+import { onTheBoard } from "./escalationRules.js";
 
 /**
  * A task as version 1 kept it: a stored status, and a 待機 one's wait —
@@ -1208,7 +1210,7 @@ function devhubRaised(
 
 /** The note an escalation from before the kinds is withdrawn with (`migrateTasksV5`). */
 export const KINDS_CHANGED_NOTE =
-  "エスカレーションの種類が変わったので取り下げ: 種類を選んで上げ直す (escalation reraise N --kind proceed|blocked_by_mechanism|devhub_bug)";
+  "エスカレーションの種類が変わったので取り下げ: まだ要るなら escalation new --task <タスク> --title '<題>' --body - で新しく上げ直す (工程の承認なら --step <工程> を付ける。DevHub の不具合なら trouble new)";
 
 /** The title a DevHub request was raised with before the kinds. */
 const OLD_REQUEST_PREFIX = "DevHub への要望:";
@@ -1987,10 +1989,13 @@ export function readTasksFile(
   // (`RETIRED_STOP_CONDITIONS`): withdrawn, said; the pass raises the stop
   // as a trouble if it still reads.
   const stops = retireStopEscalations(read.file, now);
+  // A step's approval held for screening, stored before it went straight
+  // to the master (`screenedKind`): on the board, as one raised now is.
+  const unscreened = unscreenApprovals(stops.file, now);
   const converted = {
     ...read,
-    file: stops.file,
-    said: [...read.said, ...stops.said],
+    file: unscreened.file,
+    said: [...read.said, ...stops.said, ...unscreened.said],
   };
   // A task holding two things standing (an escalation and a trouble,
   // or two escalations: stored before the owner's ruling,
@@ -2013,7 +2018,9 @@ export function readTasksFile(
   // read is copied aside first, as a version conversion's is.
   const aside =
     converted.aside ??
-    (leftovers.said.length > 0 || precedence.said.length > 0
+    (leftovers.said.length > 0 ||
+    unscreened.said.length > 0 ||
+    precedence.said.length > 0
       ? `${path}.v${String(leftovers.value["version"])}.migrated`
       : undefined);
   return { file, ...(aside === undefined ? {} : { aside }), said };
@@ -2041,6 +2048,40 @@ function retireStopEscalations(
       `!${String(one.id)}「${one.title}」 on %${String(one.taskId)} (a member's stop, ${one.condition.kind}) was withdrawn: a member's stop is a trouble now, raised again by the pass while the stop still reads.`,
     );
     return withdrawEscalation(one, RETIRED_STOP_NOTE, now);
+  });
+  return said.length === 0
+    ? { file, said }
+    : { file: { ...file, escalations }, said };
+}
+
+/**
+ * `file` with each escalation held for screening whose kind is never
+ * screened now (`screenedKind`: a step's approval, statiolake/project-items#349)
+ * put on the board as one raised now is (`onTheBoard`): its screening and
+ * the screener's verdict dropped, its kind's buttons, its premise taken
+ * now — the task's substance; no pull request head, which only GitHub
+ * gives, so a head that moves does not make 「すすめてよい」 stale. Each said.
+ */
+function unscreenApprovals(
+  file: TasksFile,
+  now: number,
+): { readonly file: TasksFile; readonly said: readonly string[] } {
+  const said: string[] = [];
+  const escalations = file.escalations.map((one) => {
+    if (one.screening === undefined || screenedKind(one.kind)) return one;
+    said.push(
+      `!${String(one.id)}「${one.title}」 on %${String(one.taskId)} (a step's approval held for screening) was put on the board: a step's approval goes straight to the master now; its premise is the task's as read now, without its pull request's head.`,
+    );
+    const {
+      screening: _screening,
+      screener: _screener,
+      premise: _premise,
+      ...rest
+    } = one;
+    void _screening;
+    void _screener;
+    void _premise;
+    return onTheBoard(file, rest, now);
   });
   return said.length === 0
     ? { file, said }

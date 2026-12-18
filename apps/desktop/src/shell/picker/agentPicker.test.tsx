@@ -201,7 +201,10 @@ describe("earlier sessions in the Workspace's folder", () => {
     expect(row(/^以前のセッション/u)).toHaveTextContent("読み込み中…");
     // The preview's room is there before any session is: the sheet does
     // not widen when the listings answer (#320).
-    const aside = () => document.querySelector(".picker-body.has-aside");
+    const aside = () =>
+      document.querySelector(
+        ".picker.has-preview > .picker-body > .picker-aside",
+      );
     expect(aside()).not.toBeNull();
 
     const now = Date.now();

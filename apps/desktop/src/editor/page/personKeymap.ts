@@ -11,9 +11,11 @@
 import type { EditorKeybindingsWire } from "../../ipc/contract";
 import { parseKeys } from "../core/keys";
 import type { Keymap } from "../core/parser";
+import type { Key } from "../core/types";
 import type { PersonBinding, Registry, TakenKeys } from "../core/registry";
 
 let person: readonly PersonBinding[] = [];
+let files: readonly FilesBinding[] = [];
 let taken: readonly TakenKeys[] = [];
 let generation = 0;
 const listeners = new Set<() => void>();
@@ -22,8 +24,21 @@ const listeners = new Set<() => void>();
 export function setPersonBindings(wire: EditorKeybindingsWire): void {
   person = wire.bindings.map((b) => ({ ...b, keys: parseKeys(b.keys) }));
   taken = wire.taken.map((t) => ({ ...t, keys: parseKeys(t.keys) }));
+  files = wire.files.map((f) => ({ ...f, keys: parseKeys(f.keys) }));
   generation++;
   for (const listener of listeners) listener();
+}
+
+/** One binding of the file tree's table (`files`): keys to a `files:<id>` command. */
+export interface FilesBinding {
+  readonly keys: readonly Key[];
+  readonly command: string;
+  readonly source: string;
+}
+
+/** The file tree's table as main sent it: DevHub's defaults after the person's word (`fileTree/tree.ts` looks keys up in it). */
+export function filesBindings(): readonly FilesBinding[] {
+  return files;
 }
 
 /** Hear each change of the bindings (an Editor says what its registry leaves out). */

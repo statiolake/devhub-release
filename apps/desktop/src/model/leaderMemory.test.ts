@@ -2,13 +2,16 @@ import { describe, expect, it } from "vitest";
 import {
   LESSON_CHARS,
   MEMORY_LINES,
+  lessonFailureFrom,
   lessonFrom,
   lessonPrompt,
   lessonReplyOf,
   lessonSkip,
   lessonsAsText,
   lessonsFromText,
+  memoryChanges,
   memoryCheck,
+  memoryGiving,
   memoryDigest,
   memoryGivenFrom,
   memoryNotice,
@@ -101,9 +104,19 @@ describe("the question and its reply", () => {
     );
     expect(prompt).toContain("■ マスターの答え: 「来週の月曜に」");
     expect(prompt).toContain("1. CI が赤いままマージしない");
-    expect(prompt).toContain(
-      `${String(MEMORY_LINES)} 行あるときは ADD を使わず`,
+    expect(prompt).toContain("ADD: <教訓>");
+    expect(prompt).not.toContain("満杯");
+  });
+
+  it("offers only NONE and REPLACE when the list is full, and asks for a line no longer needed", () => {
+    const full = Array.from({ length: MEMORY_LINES }, (_, at) =>
+      lesson(`教訓 ${String(at)}`),
     );
+    const prompt = lessonPrompt(asked(), [], full);
+    expect(prompt).toContain(`今の記憶は ${String(MEMORY_LINES)} 行で満杯です`);
+    expect(prompt).toContain("もう要らない行");
+    expect(prompt).toContain("REPLACE <番号>: <教訓>");
+    expect(prompt).not.toContain("ADD: <教訓>");
   });
 
   it("reads exactly one line of NONE, ADD: or REPLACE n:, else says why", () => {
@@ -123,6 +136,18 @@ describe("the question and its reply", () => {
     expect(lessonReplyOf("ADD:   ", 0).kind).toBe("unreadable");
     const long = lessonReplyOf(`ADD: ${"あ".repeat(400)}`, 0);
     expect(long.kind === "add" && [...long.text].length).toBe(LESSON_CHARS);
+  });
+
+  it("does not read an ADD to a full list: only NONE or REPLACE then", () => {
+    const added = lessonReplyOf("ADD: 本番は聞く", MEMORY_LINES);
+    expect(added.kind).toBe("unreadable");
+    expect(added.kind === "unreadable" && added.why).toMatch(/満杯/u);
+    expect(lessonReplyOf("NONE", MEMORY_LINES)).toEqual({ kind: "none" });
+    expect(lessonReplyOf("REPLACE 4: まとめた", MEMORY_LINES)).toEqual({
+      kind: "replace",
+      line: 4,
+      text: "まとめた",
+    });
   });
 });
 
@@ -190,30 +215,64 @@ describe("what the main leader is given, and when", () => {
       /^■ リーダーの記憶 .*\n.*\n- a$/u,
     );
     expect(memoryText([])).toContain("(いまは何もありません)");
-    const notice = memoryNotice([lesson("a")], "compaction");
+    const notice = memoryNotice(memoryText([lesson("a")]), "compaction");
     expect(notice).toMatch(/^システム: 会話が要約されたので/u);
     expect(notice).toContain("返事も作業も要りません");
     expect(notice).toContain("- a");
   });
 
   it("is due in a new context, after a compaction and after a change; not again in the same", () => {
-    const d = memoryDigest([lesson("a")]);
+    const d = [lesson("a")];
     const first = memoryCheck(undefined, "o", "s1:0", d);
     expect(first).toEqual({
       due: "context",
-      next: { agentId: "o", session: "s1", compactions: 0, digest: d },
+      next: { agentId: "o", session: "s1", compactions: 0, lines: ["a"] },
     });
     expect(memoryCheck(first.next, "o", "s1:0", d).due).toBeUndefined();
     expect(memoryCheck(first.next, "o", "s1:1", d).due).toBe("compaction");
     expect(memoryCheck(first.next, "o", "s2:0", d).due).toBe("context");
     expect(memoryCheck(first.next, "p", "s1:0", d).due).toBe("context");
-    expect(memoryCheck(first.next, "o", "s1:0", "other").due).toBe("changed");
+    expect(
+      memoryCheck(first.next, "o", "s1:0", [lesson("a"), lesson("b")]),
+    ).toMatchObject({ due: "changed", held: ["a"] });
     // Given before the session was known: learnt, not due.
     const early = memoryCheck(undefined, "o", "-:0", d).next;
     expect(memoryCheck(early, "o", "s1:0", d)).toEqual({
       due: undefined,
-      next: { agentId: "o", session: "s1", compactions: 0, digest: d },
+      next: { agentId: "o", session: "s1", compactions: 0, lines: ["a"] },
     });
+  });
+
+  // statiolake/project-items#351: a context that holds the copy given
+  // before is told only what changed; one that lacks it, the whole list.
+  it("is only what changed where the context holds the earlier copy, the whole list where it does not", () => {
+    expect(memoryChanges(["a", "b", "c"], ["a", "b", "c", "d"])).toEqual([
+      { kind: "add", text: "d" },
+    ]);
+    expect(memoryChanges(["a", "b", "c"], ["a", "B", "c"])).toEqual([
+      { kind: "replace", was: "b", text: "B" },
+    ]);
+    expect(memoryChanges(["a", "b", "c"], ["a", "c"])).toEqual([
+      { kind: "remove", text: "b" },
+    ]);
+    const lessons = ["a", "B", "c", "d"].map(lesson);
+    const changed = memoryGiving(lessons, {
+      due: "changed",
+      held: ["a", "b", "c"],
+    });
+    expect(changed).toMatch(/^■ リーダーの記憶の変更 .*4 行/u);
+    expect(changed).toContain("- 書き換え: 「b」→「B」");
+    expect(changed).toContain("- 追加: d");
+    expect(changed).not.toContain("- a");
+    // After a compaction, in a new context, or when the change is the
+    // whole list: the whole list.
+    expect(memoryGiving(lessons, { due: "compaction" })).toBe(
+      memoryText(lessons),
+    );
+    expect(memoryGiving(lessons, { due: "context" })).toBe(memoryText(lessons));
+    expect(memoryGiving([lesson("x")], { due: "changed", held: ["a"] })).toBe(
+      memoryText([lesson("x")]),
+    );
   });
 
   it("reads back what it stored, and not the first version's records", () => {
@@ -233,9 +292,15 @@ describe("what the main leader is given, and when", () => {
       }),
     ).toBeUndefined();
     expect(
+      memoryGivenFrom({ agentId: "o", compactions: 0, lines: ["x"] }),
+    ).toEqual({ agentId: "o", compactions: 0, lines: ["x"] });
+    // A record with no lines (an earlier version's digest): given whole again.
+    expect(
       memoryGivenFrom({ agentId: "o", compactions: 0, digest: "x" }),
-    ).toEqual({ agentId: "o", compactions: 0, digest: "x" });
-    // The first version's record had no digest: given again.
-    expect(memoryGivenFrom({ agentId: "o", compactions: 0 })).toBeUndefined();
+    ).toBeUndefined();
+    expect(
+      lessonFailureFrom({ at: 5, reason: "教訓が空でした", from: 2 }),
+    ).toEqual({ at: 5, reason: "教訓が空でした", from: 2 });
+    expect(lessonFailureFrom({ at: 5, reason: "", from: 2 })).toBeUndefined();
   });
 });

@@ -86,7 +86,10 @@ import { ImageView } from "./EntryParts";
 import { SkillBackdrop } from "./skillTokens";
 import { StopIcon } from "./icons";
 import { MessageBox } from "./MessageBox";
-import { canSendNow as takesHeldMessage } from "./QueuedMessages";
+import {
+  type SendInFlight,
+  canSendNow as takesHeldMessage,
+} from "./QueuedMessages";
 import { SettingPickers, type SettingPickerHandle } from "./SettingPickers";
 import { mayTakeFocus } from "../window/keyboard";
 
@@ -389,6 +392,7 @@ export const Composer = memo(function Composer({
   edits,
   draftFlush,
   composerSend,
+  sending,
   onSend,
 }: {
   readonly state: Transcript["state"];
@@ -422,6 +426,11 @@ export const Composer = memo(function Composer({
    * end of direct talk sends them before the held instructions go.
    */
   readonly composerSend?: RefObject<ComposerSend>;
+  /**
+   * The send from here main has not answered (`SendInFlight`), shared with
+   * the held messages' Send now: ⌘Return meanwhile is the same send.
+   */
+  readonly sending: SendInFlight;
   /**
    * A message is being sent from here: the transcript goes back to its end
    * to follow the reply (`followScroll.ts`), wherever it was scrolled to.
@@ -513,9 +522,12 @@ export const Composer = memo(function Composer({
   );
   /**
    * Send what is composed, as Send does: undefined when there is nothing to
-   * send (empty, a command typed out whole, or input refused).
+   * send (empty, a command typed out whole, or input refused); the send
+   * already on its way while one is.
    */
   const sendComposed = (): Promise<void> | undefined => {
+    const already = sending.current();
+    if (already !== undefined) return already;
     const line = text;
     const images = attachments;
     if (
@@ -525,7 +537,7 @@ export const Composer = memo(function Composer({
     )
       return undefined;
     onSend?.();
-    return send(line, images).then(() => {
+    return sending.track(send(line, images)).then(() => {
       // Only what was sent is cleared: anything typed or attached since stays.
       // Main is told at once, so a restart right after cannot bring it back.
       draft.flushNext();
@@ -540,6 +552,7 @@ export const Composer = memo(function Composer({
     if (composerSend !== undefined) composerSend.current = sendComposed;
   });
   const submit = () => {
+    if (sending.current() !== undefined) return;
     if (answered !== undefined) {
       choose(answered);
       return;
@@ -557,7 +570,7 @@ export const Composer = memo(function Composer({
         : undefined;
     if (held !== undefined) {
       onSend?.();
-      void sendPendingNow(held.id).catch(reportFailure);
+      void sending.track(sendPendingNow(held.id)).catch(reportFailure);
     }
   };
 

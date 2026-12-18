@@ -64,7 +64,7 @@ import {
   type ApiMemberName,
   type Capability,
   type PartManifest,
-  type TaskCommandContextWire,
+  type CommandContextWire,
   type PartPlace,
   type PartRole,
 } from "../../ipc/extensionManifest.js";
@@ -1620,7 +1620,7 @@ export class Broker {
     workspace: string,
     repository: string,
     words: readonly string[],
-    context?: TaskCommandContextWire,
+    context?: CommandContextWire,
   ): Promise<null> {
     const { extension, role } = await this.#commandPart(workspace, repository);
     const [id, ...args] = words;
@@ -1641,15 +1641,22 @@ export class Broker {
         `${name} has no subcommand ${id}${known.length === 0 ? "" : ` (${known.sort().join(", ")})`}`,
       );
     }
-    if (
-      context !== undefined &&
-      !extension.manifest.command?.task.some((entry) => entry.id === id)
-    ) {
-      throw refused(
-        `${name} ${id} is not a command.task entry: it takes no task`,
-      );
+    // A context is a task entry's task, or a file tree entry's paths: only
+    // for an entry of that kind.
+    if (context !== undefined) {
+      const [kind, entries] =
+        "task" in context
+          ? (["command.task", extension.manifest.command?.task] as const)
+          : ([
+              "command.fileTree",
+              extension.manifest.command?.fileTree,
+            ] as const);
+      if (!(entries ?? []).some((entry) => entry.id === id))
+        throw refused(
+          `${name} ${id} is not a ${kind} entry: it takes no ${"task" in context ? "task" : "paths"}`,
+        );
     }
-    // `run(args, context)`: the words after the id, and a task entry's task.
+    // `run(args, context)`: the words after the id, and an entry's context.
     await this.ask(
       "commands.register",
       "commands.run",

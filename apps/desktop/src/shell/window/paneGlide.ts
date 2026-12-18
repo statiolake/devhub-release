@@ -18,8 +18,8 @@
  *
  * A page's content is laid out at its final size from the first frame and
  * is never scaled: a terminal's cells are not animated, the clip and the
- * whole page travel. A browser pane's page is a guest laid by its slot's
- * measured place (`pageHost/webviewLayer.ts`), so its region is placed at
+ * whole page travel. A browser pane's page is a view laid at its slot's
+ * measured place (`pageHost/browserPlaces.ts`), so its region is placed at
  * once and only its card's edge and handle travel.
  *
  * A drag, a held key, a window resize, another tab and Reduce Motion are

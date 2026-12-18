@@ -65,6 +65,7 @@ export function AgentActions({ agentId, onDismiss }: AgentActionsProps) {
 
   return (
     <Picker
+      preview="none"
       title="エージェントに送る"
       question={
         agent

@@ -18,10 +18,12 @@ function rule(file: string, selector: string): string {
   return found[0];
 }
 
+/*
+ * The popups drawn in a frame: clipped by their region to it, over what
+ * the region draws. A float of the window's is in the float layer, and its
+ * tier only there (`floats.test.ts`).
+ */
 const POPUPS: readonly (readonly [string, string, string])[] = [
-  // An item's own card over the bar (GitHub's, among them): the bar hangs
-  // it; what the card holds (`.orchestrator-github-card`) is not positioned.
-  ["src/shell/statusBar/statusBar.css", ".status-bar-card", "popover"],
   [
     "src/shell/agents/orchestrator.css",
     ".orchestrator-graph-popover",
@@ -38,17 +40,12 @@ const POPUPS: readonly (readonly [string, string, string])[] = [
     ".conversation-setting-menu",
     "menu",
   ],
-  [
-    "src/shell/conversation/conversation.css",
-    ".conversation-lightbox",
-    "sheet",
-  ],
 ];
 
 describe("a popup over the regions drawn over its own", () => {
   it.each(POPUPS)("%s %s is positioned at its tier", (file, selector, tier) => {
     const body = rule(file, selector);
-    expect(body).toMatch(/position:\s*(absolute|fixed);/u);
+    expect(body).toMatch(/position:\s*absolute;/u);
     expect(body).toContain(`z-index: var(--z-${tier});`);
   });
 
@@ -75,15 +72,8 @@ describe("what is over a browser's page", () => {
     const tokens = readFileSync("src/shell/styles/tokens.css", "utf8");
     const tier = (name: string) =>
       Number(new RegExp(`--z-${name}: (-?\\d+);`, "u").exec(tokens)?.[1]);
-    // A kept page under the ground, the ground under a shown page (z auto).
-    expect(tier("page-kept")).toBeLessThan(tier("behind"));
+    // The ground under a page's still (z auto).
     expect(tier("behind")).toBeLessThan(0);
-    expect(
-      rule(
-        "src/shell/window/document.css",
-        "#webviews > .browser-page[data-hidden]",
-      ),
-    ).toContain("z-index: var(--z-page-kept);");
   });
 
   it("is never a tree's ground: the tree, a browser's pane and the Editor's region paint nothing under their places and take no pointer there, and what they draw takes it back", () => {
@@ -110,13 +100,11 @@ describe("what is over a browser's page", () => {
     expect(
       rule("src/shell/pageHost/pageHost.css", ".browser-pane"),
     ).not.toContain("background");
-    // The Editor's page over the tree: the pointer through, but to what it draws.
+    // The Editor's page over the tree: the pointer through. What it draws
+    // over the places is in the float layer (`floats.ts`).
     expect(rule("src/editor/page/editor.css", ".devhub-editor-root")).toContain(
       "pointer-events: none;",
     );
-    expect(
-      rule("src/editor/page/editor.css", ".devhub-editor-root > * > *"),
-    ).toContain("pointer-events: auto;");
   });
 
   it("is never the window's drag band on macOS: a shown region's empty cover says no-drag", () => {

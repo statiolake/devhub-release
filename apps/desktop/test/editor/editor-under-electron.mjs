@@ -88,6 +88,9 @@ const { DEVHUB_THEMES } = await import(
 const { shellPaletteOfTheme } = await import(
   new URL("main-out/model/themes/theme.js", OUT).href
 );
+const { editorKeybindingsWire } = await import(
+  new URL("main-out/model/keybindings.js", OUT).href
+);
 const { answerTheTree } = await import(
   new URL("tree.mjs", import.meta.url).href
 );
@@ -603,9 +606,10 @@ function answerTheEditorPage() {
   editorSettingsHeld = editorSettings;
   // A flush (quitting, or the page about to be discarded) says where each
   // window was: kept for the page made again, as `EditorHost` keeps them.
-  ipcMain.on(CHANNELS.editorFlushed, (_event, views, settings) => {
+  ipcMain.on(CHANNELS.editorFlushed, (_event, views, settings, fileTree) => {
     flushedViews = views;
     flushedSettings = settings;
+    flushedTree = fileTree;
     for (const done of flushWaiters.splice(0)) done();
   });
   // Hot exit's backups, one per buffer, as `main/editorHost/hotExit.ts`
@@ -731,11 +735,59 @@ function answerTheEditorPage() {
     renameSync(from, to);
     return { kind: "done" };
   });
-  ipcMain.handle(CHANNELS.copyEditorPath, (_event, from, to) => {
-    if (existsSync(to)) return { kind: "failed", reason: "exists" };
-    cpSync(from, to, { recursive: true });
-    return { kind: "done" };
+  // The tree's operations (`EditorTreeOpWire`), over plain `fs` as the
+  // rest: a name taken is refused rather than made free, and the trash is
+  // a removal (no Trash on the test's machine).
+  ipcMain.handle(CHANNELS.editorTreeOp, (_event, op) => {
+    const done = [];
+    const failed = [];
+    const each = (path, act) => {
+      try {
+        act();
+      } catch (error) {
+        failed.push({ path, reason: String(error.message) });
+      }
+    };
+    if (op.kind === "create")
+      each(op.path, () => {
+        if (existsSync(op.path)) throw new Error("exists");
+        if (op.directory) mkdirSync(op.path, { recursive: true });
+        else {
+          mkdirSync(dirname(op.path), { recursive: true });
+          writeFileSync(op.path, "");
+        }
+        done.push({ path: op.path });
+      });
+    else if (op.kind === "rename")
+      each(op.from, () => {
+        if (existsSync(op.to)) throw new Error("exists");
+        renameSync(op.from, op.to);
+        done.push({ from: op.from, path: op.to });
+      });
+    else if (op.kind === "transfer")
+      for (const from of op.paths)
+        each(from, () => {
+          const to = join(op.folder, from.slice(dirname(from).length + 1));
+          if (existsSync(to)) throw new Error("exists");
+          if (op.way === "copy") cpSync(from, to, { recursive: true });
+          else renameSync(from, to);
+          done.push({ from, path: to });
+        });
+    else if (op.kind === "trash")
+      for (const path of op.paths)
+        each(path, () => {
+          rmSync(path, { recursive: true });
+          done.push({ path });
+        });
+    return { done, failed };
   });
+  ipcMain.handle(CHANNELS.revealEditorPath, () => ({
+    kind: "failed",
+    reason: "the test has no Finder",
+  }));
+  // No extension adds to the tree's menu here.
+  ipcMain.handle(CHANNELS.editorFileTreeEntries, () => []);
+  ipcMain.handle(CHANNELS.runEditorFileTreeEntry, () => null);
   ipcMain.handle(CHANNELS.deleteEditorPath, (_event, path) => {
     rmSync(path, { recursive: true, force: true });
     return { kind: "done" };
@@ -911,14 +963,18 @@ let restarting = false;
 let flushedViews;
 /** The buffers' and windows' own setting values, as the page last flushed them. */
 let flushedSettings;
+/** The file tree as the page last flushed it (`FileTree.kept`). */
+let flushedTree;
 /** The Editor's settings layers main holds, and how they are published to the page. */
 let editorSettingsHeld;
 let editorSettingsTo;
 /**
  * The person's bindings in the Editor's modes, as main sends them
- * (`EditorKeybindingsWire`): none, until a test binds some (`bindKeys`).
+ * (`EditorKeybindingsWire`): none, until a test binds some (`bindKeys`);
+ * the file tree's table, DevHub's defaults.
  */
-let personBindings = { bindings: [], taken: [] };
+const FILES_TABLE = editorKeybindingsWire([], { bindings: [] }).files;
+let personBindings = { bindings: [], taken: [], files: FILES_TABLE };
 /** Each `--persist` the page asked: `[key, value, language]`. */
 const persistedSettings = [];
 /** The bound commands the page asked main to run (`runBoundCommand`). */
@@ -927,11 +983,14 @@ const flushWaiters = [];
 const takeViews = () => {
   const views = flushedViews;
   const settings = flushedSettings;
+  const fileTree = flushedTree;
   flushedViews = undefined;
   flushedSettings = undefined;
+  flushedTree = undefined;
   return {
     ...(views === undefined ? {} : { views }),
     ...(settings === undefined ? {} : { settings }),
+    ...(fileTree === undefined ? {} : { fileTree }),
   };
 };
 
@@ -1012,6 +1071,7 @@ async function main() {
         ...one,
       })),
       taken: [],
+      files: FILES_TABLE,
     };
     win.webContents.send(CHANNELS.editorKeybindingsChanged, personBindings);
     // The page hears it in order with what is asked of it next.
@@ -3234,7 +3294,7 @@ async function main() {
     }
   });
 
-  await test("the file tree: shown by the workspace (<D-q>b), its keys, opening a file, pane focus left and right, create, rename, delete", async () => {
+  await test("the file tree: shown by the workspace (<D-q>b), its keys, opening a file, pane focus left and right, create, rename, trash", async () => {
     const root = mkdtempSync(join(scratch, "tree-"));
     mkdirSync(join(root, "src"));
     writeFileSync(join(root, "src", "a.ts"), "export const a = 1;\n");
@@ -3312,7 +3372,7 @@ async function main() {
     await until("b.ts made", async () =>
       (await tree()).rows.includes("    b.ts"),
     );
-    assert.equal(treeAsked.at(-1).title, "src/ に新しいファイルまたはフォルダ");
+    assert.equal(treeAsked.at(-1).title, "src/ に新しいファイル");
     assert.equal(existsSync(join(root, "src", "lib", "b.ts")), true);
     assert.equal((await tree()).cursor, join(root, "src", "lib", "b.ts"));
     assert.equal((await tree()).focused, true);
@@ -3334,15 +3394,18 @@ async function main() {
     const paths = (await probe("bufferPaths()")).map((one) => one.path);
     assert.ok(paths.includes(join(root, "src", "main.ts")));
     assert.ok(!paths.includes(join(root, "src", "a.ts")));
-    // d asks, Cancel first; Delete deletes.
+    // d asks, Cancel first; ゴミ箱に入れる trashes.
     await type("G");
     assert.equal((await tree()).cursor, join(root, "README.md"));
-    treeAnswers.push(0);
+    treeAnswers.push(1);
     await key("d");
     await sleep(200);
-    assert.equal(treeAsked.at(-1).rows[0].label, "キャンセル");
+    assert.deepEqual(
+      treeAsked.at(-1).rows.map((row) => row.label),
+      ["ゴミ箱に入れる", "キャンセル"],
+    );
     assert.equal(existsSync(join(root, "README.md")), true);
-    treeAnswers.push(1);
+    treeAnswers.push(0);
     await key("d");
     await until(
       "README.md gone",
@@ -5976,11 +6039,9 @@ async function main() {
     const menu = () =>
       page(`(() => {
         const rows = [...document.querySelectorAll(".suggest-widget.visible .monaco-list-row")];
-        // A command's row reads its title, then its name (the label's
-        // detail): the name, as typed.
-        const label = (r) =>
-          r?.querySelector(".signature-label")?.textContent ||
-          (r?.querySelector(".label-name")?.textContent ?? null);
+        // A command's row reads its name, as inserted (its title is the
+        // dim detail at the right).
+        const label = (r) => r?.querySelector(".label-name")?.textContent ?? null;
         return {
           labels: rows.map(label),
           focused: label(rows.find((r) => r.classList.contains("focused"))),
@@ -6146,15 +6207,14 @@ async function main() {
         "the line closed",
         async () => (await probe("cmdline()")).awaited === null,
       );
-      // Commands by name: the right column is a key, or nothing; never
+      // Commands by name: the right column is the title, or nothing; never
       // where they belong, which every row of the Editor's would say
       // alike. Beside the menu, the usage as code, then what it does.
       await type(":tab");
       await key("Tab");
       await until("the tab commands listed", () =>
         page(`[...document.querySelectorAll(".suggest-widget.visible .monaco-list-row")]
-          .some((row) => (row.querySelector(".signature-label")?.textContent ||
-            row.querySelector(".label-name")?.textContent) === "tabnext")`),
+          .some((row) => row.querySelector(".label-name")?.textContent === "tabnext")`),
       );
       const rights = await page(`[...document.querySelectorAll(
         ".suggest-widget.visible .monaco-list-row .details-label")]

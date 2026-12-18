@@ -75,6 +75,8 @@ const enum RawRowData {
 
 /** `GhosttyPointTag`. */
 const PointViewport = 1;
+/** `GhosttyPointTag`: every row the screen keeps, history first. */
+const PointScreen = 2;
 
 const enum RowCellsData {
 	Raw = 1,
@@ -86,6 +88,7 @@ const enum RowCellsData {
 }
 
 const enum CellData {
+	Codepoint = 1,
 	Wide = 3,
 	HasHyperlink = 7,
 }
@@ -283,6 +286,9 @@ const REQUIRED_EXPORTS = [
 	"ghostty_row_get",
 	"ghostty_terminal_grid_ref",
 	"ghostty_grid_ref_hyperlink_uri",
+	"ghostty_grid_ref_cell",
+	"ghostty_grid_ref_row",
+	"ghostty_grid_ref_graphemes",
 ] as const;
 
 function readVersion(ex: Exports): string {
@@ -607,6 +613,7 @@ export class VtPane {
 			dirty: rows,
 			cursor: this.#readCursor(),
 			styles,
+			...this.viewport,
 			...(links.length === 0 ? {} : { links }),
 		};
 	}
@@ -634,6 +641,86 @@ export class VtPane {
 		const cells = this.#readRow(y).cells;
 		this.#frameLinks = links;
 		return cells;
+	}
+
+	/**
+	 * Row `y` among every row the screen keeps, history first (where
+	 * `viewport.top` counts from), wherever the viewport is and without
+	 * moving it: its cells as `read` gives them (`""` the right half of a
+	 * wide character) and whether it goes on in the next row. Undefined past
+	 * the rows kept. What a selection that left the screen is copied from
+	 * (`PtyView`, `copy`).
+	 */
+	screenRow(y: number): { cells: string[]; wrapped: boolean } | undefined {
+		if (this.#disposed || y < 0 || !Number.isInteger(y)) return undefined;
+		const lib = this.#lib;
+		const { ex, s } = lib;
+		const cols = this.#cols;
+		const cells = new Array<string>(cols).fill(" ");
+		let wrapped = false;
+		for (let x = 0; x < cols; x++) {
+			const { dv, u8 } = lib.views();
+			u8.fill(0, s + S.point, s + S.point + 24);
+			dv.setUint32(s + S.point, PointScreen, true);
+			dv.setUint16(s + S.point + 8, x, true);
+			dv.setUint32(s + S.point + 12, y, true);
+			if (
+				ex.ghostty_terminal_grid_ref(this.#term, s + S.point, s + S.ref) !==
+				SUCCESS
+			)
+				return x === 0 ? undefined : { cells, wrapped };
+			if (
+				x === 0 &&
+				ex.ghostty_grid_ref_row(s + S.ref, s + S.raw) === SUCCESS
+			) {
+				const row = lib.views().dv.getBigUint64(s + S.raw, true);
+				lib.views().u8[s + S.flag] = 0;
+				ex.ghostty_row_get(row, RawRowData.Wrap, s + S.flag);
+				wrapped = lib.views().u8[s + S.flag] !== 0;
+			}
+			if (ex.ghostty_grid_ref_cell(s + S.ref, s + S.raw) !== SUCCESS) continue;
+			const raw = lib.views().dv.getBigUint64(s + S.raw, true);
+			ex.ghostty_cell_get(raw, CellData.Wide, s + S.u32b);
+			const wide = lib.views().dv.getUint32(s + S.u32b, true);
+			if (wide === Wide.SpacerTail) cells[x] = "";
+			else if (wide !== Wide.SpacerHead) cells[x] = this.#refText(raw);
+		}
+		return { cells, wrapped };
+	}
+
+	/** The text of the cell at the grid reference in `S.ref`, as `#readText` reads a cell. */
+	#refText(raw: bigint): string {
+		const lib = this.#lib;
+		const { ex, s } = lib;
+		lib.views().dv.setUint32(s + S.u32, 0, true);
+		ex.ghostty_cell_get(raw, CellData.Codepoint, s + S.u32);
+		const base = lib.views().dv.getUint32(s + S.u32, true);
+		lib.views().dv.setUint32(s + S.written, 0, true);
+		const ok =
+			ex.ghostty_grid_ref_graphemes(
+				s + S.ref,
+				s + S.graphemes,
+				GRAPHEME_CAP,
+				s + S.written,
+			) === SUCCESS;
+		const length = ok
+			? Math.min(lib.views().dv.getUint32(s + S.written, true), GRAPHEME_CAP)
+			: 0;
+		const points: number[] = [];
+		for (let i = 0; i < length; i++)
+			points.push(lib.views().dv.getUint32(s + S.graphemes + i * 4, true));
+		// The cluster with its base first; a base alone when it has none.
+		if (points.length > 0 && points[0] !== base && base !== 0)
+			points.unshift(base);
+		if (points.length === 0 && base !== 0) points.push(base);
+		return points.length === 0 ? " " : String.fromCodePoint(...points);
+	}
+
+	/** Rows the screen keeps, history and the screen's own (`screenRow`'s range). */
+	get screenRows(): number {
+		const { ex, s } = this.#lib;
+		ex.ghostty_terminal_get(this.#term, TerminalData.Scrollbar, s + S.point);
+		return Number(this.#lib.views().dv.getBigUint64(s + S.point, true));
 	}
 
 	dispose(): void {

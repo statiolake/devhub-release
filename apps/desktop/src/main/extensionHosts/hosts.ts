@@ -69,7 +69,7 @@ import type {
 	PartInit,
 	RegisteredCommandWire,
 } from "../../ipc/extensionBroker.js";
-import type { TaskCommandContextWire } from "../../ipc/extensionManifest.js";
+import type { CommandContextWire } from "../../ipc/extensionManifest.js";
 import { failureText } from "../../model/wire.js";
 import {
 	machineName,
@@ -811,7 +811,7 @@ export class ExtensionHosts {
 		workspace: string,
 		extension: string,
 		id: string,
-		context?: TaskCommandContextWire,
+		context?: CommandContextWire,
 		args: readonly string[] = [],
 	): Promise<void> {
 		const control = this.#ui?.control;

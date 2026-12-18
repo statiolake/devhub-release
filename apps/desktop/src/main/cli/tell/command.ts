@@ -49,6 +49,7 @@ import { decoyAnswer } from "../../../model/decoys.js";
 import {
 	TROUBLE_IS,
 	ESCALATION_IS,
+	REWRITE_WHOLE,
 	askHow,
 	helpEntry,
 	type DecoyName,
@@ -575,14 +576,13 @@ export type TellCommand =
 			readonly id: number;
 			/** `--agent`: the task's agent to contact. */
 			readonly agent?: string;
-			/** `--title`, `--body`, `--add`: the raiser's draft amended (`WordsChanges`). */
+			/** `--title`, `--body`: the raiser's draft amended (`WordsChanges`). */
 			readonly title?: string;
 			readonly body?: string;
-			readonly addition?: string;
 	  }
 	| {
 			/**
-			 * `trouble new "TITLE" --body - (--task T | --no-task) [--blocking]`
+			 * `trouble new --title T --body - (--task T | --no-task) [--blocking]`
 			 * (`docs/orchestrator.md`, "困りごと"): DevHub is wrong — no
 			 * draft, no screening. Separate unless `--blocking`. Every
 			 * argument given: nothing is filled from the caller's context.
@@ -619,6 +619,21 @@ export type TellCommand =
 			readonly verb: "trouble-resolve" | "trouble-pass";
 			readonly id: number;
 			readonly reason: string;
+	  }
+	| {
+			/** `memory show`: the leader's memory, a numbered line each (`model/leaderMemory.ts`). */
+			readonly verb: "memory-show";
+	  }
+	| {
+			/** `memory edit N --text T`: line N of the leader's memory rewritten. */
+			readonly verb: "memory-edit";
+			readonly line: number;
+			readonly text: string;
+	  }
+	| {
+			/** `memory forget N`: line N of the leader's memory gone. */
+			readonly verb: "memory-forget";
+			readonly line: number;
 	  }
 	| {
 			/** `trouble edit N [--title T] [--body -]`: an open report's words revised, by anyone. */
@@ -687,10 +702,9 @@ export type TellCommand =
 			/** A withdrawn escalation raised again (`escalation reraise`). */
 			readonly verb: "escalation-reraise";
 			readonly id: number;
-			/** `--title`, `--body`, `--add`: what it changes (`WordsChanges`); the rest is carried. */
-			readonly body?: string;
-			readonly title?: string;
-			readonly addition?: string;
+			/** `--title`, `--body`: both written whole again (`ReraiseChanges`); the rest is carried. */
+			readonly body: string;
+			readonly title: string;
 	  }
 	| {
 			readonly verb: "escalation-list";
@@ -942,6 +956,18 @@ const PANE_USAGE = [
 	),
 ].join("\n");
 
+/**
+ * How every verb takes text (statiolake/project-items#350), said once —
+ * in `--help` and in each refusal of text given another way: always as a
+ * named flag's value, never as positional words; a flag of a text that
+ * may be long (`STDIN_TEXT_FIELDS`) reads it from stdin with `-`. The
+ * words an agent is told are `--text` wherever they go (`agent send`,
+ * `agent answer`, `escalation screen … answer`, `notify`, `orchestrator
+ * emit`).
+ */
+export const TEXT_RULE =
+	"文はどのコマンドでもフラグの値で渡す (位置引数では渡さない)。相手に伝える言葉は --text、題は --title、本文は --body、始めのメッセージは --prompt、理由は --reason、記録は --note。空白を含むならクォートし、長い文は - で標準入力から読む (1 コマンドに 1 つ)";
+
 const TROUBLE_LIST_HELP = `開いている困りごとを 1 行ずつ (${TROUBLE_IS}。マスターへの問いは escalation list)`;
 const ESCALATION_LIST_HELP = `未処理のエスカレーション (${ESCALATION_IS}。困りごとは trouble list)`;
 
@@ -952,7 +978,8 @@ usage: devhub --tell [--json] [--as <name>] <subcommand> [arguments]
 ${helpEntry("  --json", "答えをテキストではなく JSON で出す (スクリプトとエージェント向け)")}
 ${helpEntry("  --as <name>", 'DevHub が起動していない呼び出し元 (Claude Desktop、スクリプト) の名前。agent wait --any で何を読んだかと、「devhub CLI で <name> が回答」の回答者はこの名前で記録する。付けなければそうした呼び出し元はすべて 1 つの "external"。DevHub の中では断る (呼び出し元はそのエージェント)')}
 ${helpEntry("  --help, -h", "この説明 (-- より前ならどこに置いてもよい)")}
-${helpEntry("  --", "これより後の語はすべて文として読む (- で始まるメッセージなど)。これより前で、どのコマンドも取らないオプションは文として読まずに断る")}
+${helpEntry("  --<flag> <文>|-", TEXT_RULE)}
+${helpEntry("  --", "これより後の語はすべて位置引数として読む (- で始まる語など)。これより前で、どのコマンドも取らないオプションは位置引数として読まずに断る")}
 
 ${helpEntry("  skill", "この DevHub の devhub コマンドの /devhub スキル (SKILL.md)。DevHub が起動していないエージェント (Claude Desktop、ほかのツール) はこれで CLI を学べる")}
 ${helpEntry("  skill --orchestrator", "DevHub がリーダーにだけ渡す /devhub-orchestrator スキル (SKILL.md): チームのスキル (領域の知識だけ) の書き方 (DevHub が起動していないリーダー向け)")}
@@ -1010,7 +1037,7 @@ ${helpEntry(
 	"GUI エージェントの記録をテキストで。--since に渡す cursor を出す。長い項目は 2,000 文字で切り (ツールの出力は省く)、そう言って長さと全体を読む --entry を添える。--full は何も切らない (--json: 全文。それ以外は truncated と length)",
 )}
 ${helpEntry("  agent read <a> --entry <id>", "1 つの項目の全体。cursor は動かさない (agent wait --any の未読は変わらない)")}
-${helpEntry("  agent send <a> <text>|-", "エージェントに話す。忙しい間はコンポーザーと同じに並べる")}
+${helpEntry("  agent send <a> --text <t>|-", "エージェントに話す。忙しい間はコンポーザーと同じに並べる")}
 ${helpEntry("  agent interrupt <a>", "エージェントのいまの番を止める")}
 ${helpEntry("  agent requests <a>", "エージェントが待っている質問と許可の確認を、id と番号つきの選択肢で")}
 ${helpEntry(
@@ -1114,7 +1141,7 @@ ${helpEntry("  focus <agent|workspace|orchestrator>", "DevHub でそれを選ぶ
 ${helpEntry("  debug keys", "最近入力したキーと、それぞれの行き先 (ページ、pty ホスト、ターミナルの返答、main) — キーがターミナルに届かなくなったら実行する。キーは名前で記録し、文は残さない")}
 ${helpEntry("  perf", "最近の遅いクリックとキー、入力から次の描画までと、時間の行き先 (待ち、ハンドラ、描画、長いフレーム、main への依頼、main の遅れ) — DevHub が遅いと感じたらすぐ実行する")}
 ${helpEntry("  debug cpu-profile [seconds]", "main の CPU を seconds 秒 (10。1-120) 記録し、.cpuprofile のパス (ログのフォルダ。マシンの外には出ない) を出す — DevHub が遅い間に実行して送る")}
-${helpEntry("  notify <text>", "DevHub に通知を出す")}
+${helpEntry("  notify --text <t>|-", "DevHub に通知を出す")}
 ${helpEntry(
 	`  link agent <a> | workspace <w> | file <path>[:line[:col]] | task <t>
        | escalation <id> | orchestrator | session <session>`,
@@ -1137,7 +1164,7 @@ Orchestrator 行のワークスペース)。フォルダは devhub が動くマ�
 次の行を選ぶ)。ウィンドウなら聞くところは、コマンドが答えを引数で受け取る。
 
 orchestrator (Orchestrator 行: タスク、エスカレーション、イベント)
-${helpEntry("  board", "ボードをデータで: 開いているタスクを状態ごとに (回答待ち、処理中、待機。完了したものはすぐ外れる)、計画のゲートと実行の待ち行列、モード、fork、いま成り立つ状態 (--json の needsAction: 対象とその条項)。編集する計画は task plan --json")}
+${helpEntry("  board", "ボードをデータで: 開いているタスクを状態ごとに (回答待ち、処理中、待機。完了したものはすぐ外れる)、計画のゲートと実行の待ち行列、モード、fork、いま成り立つ状態 (--json の needsAction: 対象とその条項)。編集する計画は --json task plan")}
 ${helpEntry("  status <task|item|agent>", "1 つの対象の状態の全体を 1 回で: タスク (%12) — 状態、リンク (DevHub が読んだとおり: 状態、PR、レビュー、チェック)、エージェントとそれぞれの状態、質問。項目 (URL か owner/repo#N) — 状態、自分に割り当てられ対象に入っているか、レーン、pull request、リンクしているタスク。エージェント (id、先頭、名前) — そのタスクと満たさない条項")}
 ${helpEntry(
 	`  task new --title <t> [--issue <url>]
@@ -1161,7 +1188,7 @@ ${helpEntry(
 	"辺: <t> を各ノードの後に (after)、または各ノードを <t> の後に (before)。循環は断る",
 )}
 ${helpEntry("  task deps set <t>=[<t2>,...]...", "並べたタスクの依存を 1 つの変更で置き換える。ゲートはそのまま")}
-${helpEntry("  task priority set <t> <t2> ...", "開いているすべてのタスクを優先度の高い順に。全体の順を 1 つの変更で更新する。誰も付いていない動かせるタスクはこの順で待ち、同時に動くのは max_running まで (5。saving と off は 2)。マスターの答え待ちのタスクは枠を使わない。空き枠を越えたタスクへの agent new / issue assign / agent resume --task は断らず、開始を取っておき、枠が空いてそのタスクの番になったら DevHub が指定どおり行う。そこからタスクは処理中 (枠が空いているときと同じ)。タスクごとに 1 つで、新しい開始が置き換える")}
+${helpEntry("  task priority set <t> <t2> ...", "開いているすべてのタスクを優先度の高い順に。全体の順を 1 つの変更で更新する。誰も付いていない動かせるタスクはこの順で待ち、同時に動くのは max_running まで (5。saving と off は 2)。マスターの答え待ちのタスクは枠を使わない。空き枠を越えたタスクへの agent new / issue assign / agent resume %<t> は断らず、開始を取っておき、枠が空いてそのタスクの番になったら DevHub が指定どおり行う。そこからタスクは処理中 (枠が空いているときと同じ)。タスクごとに 1 つで、新しい開始が置き換える")}
 ${helpEntry(
 	"  task plan",
 	`計画をテキストで: 実行枠 n/m · 枠待ちの起動 k · 配信待ち j と実行の待ち行列、DAG の木ごとに各タスクの状態 (処理中、${DIRECT_TALK_STATE}、確認中、回答待ち、待機)、ゲート (◇) と満たす者、期限とその危うさ、止まっているゲート (--all: 完了も)。--json (サブコマンドの前): タスクの rev、place (状態)、deadline、risk、queue、agents、開いている質問。run (running、queued、pending、idle)。ゲートと checks`,
@@ -1200,10 +1227,10 @@ ${helpEntry(
 	`  escalation new --task <t> --title <t> --body <text>|- [--option <o>]...
                  [--step <s>] [--event <kind> [--pr <url>]] [--attach <file>[=<caption>]]...
                  [--link <url>[=<label>]]...`,
-	`自分のタスクについてマスターに聞く: ${askHow()}。どちらもなければ、答えが何でも何も記録しない。答えはすべてリーダーに届く。マスターがそのまま読めるように書く: 何をなぜしたか、証拠 (--attach、PR の URL)、何が要るか、答えのあと何をするか。自分の番が終わるまではタスクの下書き (その間は escalation edit で直せる) で、終わるとスクリーナーが読み、リーダーかマスターが答える。タスクにほかの下書きがあっても断らない: 下書きは 1 つずつ出る。終えた作業は task done で報告する。--to-master はおとり`,
+	`自分のタスクについてマスターに聞く: ${askHow()}。どちらもなければ、答えが何でも何も記録しない。答えはリーダーに届く (task done への「完了」だけの答えは、DevHub がタスクを閉じるだけで届かない)。マスターがそのまま読めるように書く: 何をなぜしたか、証拠 (--attach、PR の URL)、何が要るか、答えのあと何をするか。自分の番が終わるまではタスクの下書き (その間は escalation edit で直せる) で、終わるとスクリーナーが読み、リーダーかマスターが答える。タスクにほかの下書きがあっても断らない: 下書きは 1 つずつ出る。終えた作業は task done で報告する。--to-master はおとり`,
 )}
 ${helpEntry(
-	"  trouble new <title> --body <text>|- (--task <t> | --no-task) [--blocking]",
+	"  trouble new --title <t> --body <text>|- (--task <t> | --no-task) [--blocking]",
 	"行き詰まった、動かない、断られた、通知や断りが不適当で何もできない (例: CI がとても長く、待ちが誤りと判定された) ときの困りごと。すぐ上がり、下書きもスクリーナーもない。上げたら作業を続ける。既定では別タスクになり、自分のタスクを名指す。--body: 何が起きたか、何を期待したか、証拠。--task: どのタスクで起きたか (メンバーなら自分のタスク)。--no-task: どのタスクにもよらない。何も補わないので、どちらかを付ける。--blocking (--task と): 直るまで進めない — タスクはマスターを待つ",
 )}
 ${helpEntry("  trouble list [--task <t>]", TROUBLE_LIST_HELP)}
@@ -1227,11 +1254,11 @@ ${helpEntry(
 ${helpEntry(
 	`  escalation new --task <t> --title <t> --body - [--step <s>]
                  [--agent <a>]`,
-	"代理回答したもの・差し戻されたものが実はマスターのもの (外への影響、マスターにしかないもの) だったときの、リーダー自身のマスターへの道: 本文にメンバーの報告と、なぜマスターのものかを書く。番が終わるまではタスクの下書きで、終わるとボードに出る。--agent: 報告元で答えの届くタスクのエージェント (エージェントのいるタスクでは必須)",
+	"代理回答したもの・差し戻されたものが実はマスターのもの (外への影響、マスターにしかないもの) だったときの、リーダー自身のマスターへの道: 本文にメンバーの報告と、なぜマスターのものかを書く。番が終わるまではタスクの下書きで、終わるとボードに出る。--agent: 報告元で答えの届くタスクのエージェント (エージェントのいるタスクでは必須)。エージェントの外 (マスターのターミナル、DevHub が起動していないプログラム) から上げたものも同じ道: スクリーナーを通らずボードに出て、答えはリーダーに届く。--agent は省ける",
 )}
 ${helpEntry(
-	"  escalation reraise <id> [--add <text>|-] [--body <text>|-] [--title <t>]",
-	"取り下げたエスカレーション (マスターの一括再確認、メンバーが動いた、差し戻し) を上げ直す: 持っていたものはすべて残る (種類、工程かイベント、題、本文、ボタン、推奨、リンク、添付、窓口)。--add は本文の後に足し、--body と --title はその欄を丸ごと置き換える (--body は変えたところではなく新しい全文)。タスクの下書きになり、番が終わると新しいものとして出る",
+	"  escalation reraise <id> --title <t> --body <text>|-",
+	`取り下げたエスカレーション (マスターの一括再確認、メンバーが動いた、差し戻し) を新しく上げ直す: ${REWRITE_WHOLE} (--body は新しい全文)。種類、工程かイベント、ボタン、推奨、リンク、添付、窓口は引き継がれる。タスクの下書きになり、番が終わると新しいものとして出る`,
 )}
 ${helpEntry("  escalation show <id> [--body]", "問い (--body: Markdown だけ)")}
 ${helpEntry(
@@ -1240,15 +1267,21 @@ ${helpEntry(
 	`${ESCALATION_LIST_HELP}: すべての種類の未処理のものを状態つきで (screening: スクリーナーかリーダーの代理判断の番を待っていて、まだどのボードにもない)。--state で絞る (draft: 上げたが、上げた者の番が終わるまで出ない)。--kind: ${ESCALATION_KINDS.join(", ")}。--cause: その種類の配信で上がったもの (gate.check、timer.review_plan、router、unknown …)。それぞれ起票のきっかけを出す`,
 )}
 ${helpEntry(
-	"  escalation edit <id> [--title <t>] [--body <text>|-] [--add <text>|-] [--agent <a>]",
-	"--title、--body、--add: 自分の下書きを reraise と同じに直す (上げた者だけ、出る前だけ)。--agent: 連絡する別のタスクのエージェント (答えはそのエージェントに届く)",
+	"  escalation edit <id> [--title <t>] [--body <text>|-] [--agent <a>]",
+	"--title、--body: 自分の下書きの題・本文をまるごと置き換える (上げた者だけ、出る前だけ)。--agent: 連絡する別のタスクのエージェント (答えはそのエージェントに届く)",
 )}
 ${helpEntry(
 	`  escalation screen <id> answer --text <words> --reason "<why>"
   escalation screen <id> release --reason "<why>"`,
-	"スクリーナーがリーダーに回したメンバーのエスカレーションへの、リーダーの代理判断の番。書いてあることから判断する (記録は見ない): 原則は過去のマスターの判断に従って代理回答する (answer。--text がメンバーに届く)。回答してはいけない部類だけ、理由をつけて書いたとおりボードに出す (release。承認なら DevHub が PR の head を記録する)。問う中身はメンバーのもの。release --incomplete はおとり: 情報が足りないと感じても手元のもので代理回答する",
+	"スクリーナーがリーダーに回したメンバーのエスカレーションへの、リーダーの代理判断の番。書いてあることから判断する (記録は見ない): 原則は過去のマスターの判断に従って代理回答する (answer。--text がメンバーに届く)。回答してはいけない部類だけ、理由をつけて書いたとおりボードに出す (release)。問う中身はメンバーのもの。release --incomplete はおとり: 情報が足りないと感じても手元のもので代理回答する",
 )}
 ${helpEntry("  escalation withdraw <id> [--note <why>]", "問いがもう成り立たない: 取り下げる")}
+${helpEntry("  memory show", "リーダーの記憶 (マスターの答えがリーダーの判断と食い違った件から学んだこと。DevHub が保存し、会話が始まったとき・要約のあと・変わったあとにメインリーダーに渡す) を、番号つきで 1 行ずつ")}
+${helpEntry(
+	`  memory edit <n> --text <line>|-
+  memory forget <n>`,
+	"リーダーの記憶の n 行目 (memory show の番号) を書き直す / 消す。リーダーとマスターのもの (メンバーからは断る)。マスターが Orchestrator の画面で直すのと同じ記憶で、変わったところはメインリーダーに渡る。答えは書き直した・消した行を言う。行を足すのは DevHub (マスターの答えのあとの quick_text)",
+)}
 ${helpEntry(
 	"  orchestrator start --root <path> [--prompt <text>|-]",
 	"<path> をワークスペースとして開き、そこでフォーカスせずにリーダーを始め、init イベント (か --prompt) を送る。いつも Claude Code の GUI エージェントとして [orchestrator] の model、effort、env で動く。--profile は断る。動いている間は断る",
@@ -1359,6 +1392,8 @@ export const RETIRED_FLAGS: Readonly<Record<string, () => string>> = {
 		"--memo はなくなりました (タスクにメモはありません)。メンバーにはプロンプトで伝えてください。",
 	"--clear-memo": () =>
 		"--clear-memo はなくなりました (タスクにメモはありません)。",
+	"--add": () =>
+		`--add はなくなりました。エスカレーションの文面には書き足しません: ${REWRITE_WHOLE}。`,
 	"--gui": () => presentationChosen("--gui"),
 	"--tui": () => presentationChosen("--tui"),
 };
@@ -1433,7 +1468,16 @@ function one(flags: Flags, name: string): string | undefined {
 	return all[0];
 }
 
-function positionals(flags: Flags, names: readonly string[]): string[] {
+/**
+ * The positionals `names` asks for. A word beyond them is refused; for a
+ * verb that takes text (`form`, its whole form), as text given in a
+ * positional place: `TEXT_RULE`, with the form.
+ */
+function positionals(
+	flags: Flags,
+	names: readonly string[],
+	form?: string,
+): string[] {
 	if (flags.positional.length < names.length)
 		throw new Refusal(
 			`${names.slice(flags.positional.length).join(" ")} を付けてください。`,
@@ -1442,7 +1486,11 @@ function positionals(flags: Flags, names: readonly string[]): string[] {
 		const extra = flags.positional[names.length]!;
 		const split = splitDateTime(flags.follows?.get(names.length), extra);
 		if (split !== undefined) throw new Refusal(split);
-		throw new Refusal(`${JSON.stringify(extra)} は余分です。外してください。`);
+		throw new Refusal(
+			form === undefined
+				? `${JSON.stringify(extra)} は余分です。外してください。`
+				: `${JSON.stringify(extra)} は余分です。${TEXT_RULE}: ${form}`,
+		);
 	}
 	return [...flags.positional];
 }
@@ -2077,6 +2125,8 @@ function parseVerb(args: readonly string[]): TellCommand {
 			return parseEscalation(sub, rest);
 		case "trouble":
 			return parseTrouble(sub, rest);
+		case "memory":
+			return parseMemory(sub, rest);
 		case "bug":
 			throw new Refusal(
 				`bug はなくなり、trouble (困りごと) になりました。動詞は同じです (${TROUBLE_VERBS})。${TROUBLE_NEW_FORM} で上げ、開いているものは trouble list で見てください。`,
@@ -2092,9 +2142,16 @@ function parseVerb(args: readonly string[]): TellCommand {
 		case "memo":
 			throw new Refusal("memo はなくなりました (タスクにメモはありません)。");
 		case "notify": {
-			const words = readFlags(args.slice(1), NO_FLAGS).positional;
-			if (words.length === 0) throw new Refusal("<text> を付けてください。");
-			return { verb: "notify", text: words.join(" ") };
+			const form = "devhub --tell notify --text <t>|-";
+			const flags = readFlags(args.slice(1), {
+				values: ["--text"],
+				switches: [],
+			});
+			positionals(flags, [], form);
+			const text = one(flags, "--text");
+			if (text === undefined)
+				throw new Refusal(`--text を付けてください: ${form}`);
+			return { verb: "notify", text };
 		}
 		default:
 			throw new Refusal(
@@ -2401,10 +2458,57 @@ function refuseRetiredRaise(flags: Flags): void {
 
 /** The whole form of `trouble new`, as every refusal of it says it. */
 export const TROUBLE_NEW_FORM =
-	'devhub --tell trouble new "<題>" --body - (--task <t> | --no-task) [--blocking]';
+	'devhub --tell trouble new --title "<題>" --body - (--task <t> | --no-task) [--blocking]';
 
 /** The verbs of `trouble`, as every record noun has them: `new`, `list`, `show`, and its own. */
 const TROUBLE_VERBS = "new|list|show|edit|separate|resolve|pass";
+
+/** The verbs of `memory`, as its refusals name them. */
+const MEMORY_VERBS = "show|edit|forget";
+
+/** A line of the leader's memory, as `memory edit|forget` take it. */
+function memoryLine(verb: string, line: string | undefined): number {
+	const n = Number(line);
+	if (!Number.isInteger(n) || n < 1)
+		throw new Refusal(
+			`memory ${verb} には記憶の行の番号を渡してください (${JSON.stringify(line)} ではなく。番号は memory show で見られます)。`,
+		);
+	return n;
+}
+
+/**
+ * `memory show|edit|forget`: the leader's memory (`model/leaderMemory.ts`),
+ * read, a line rewritten, a line forgotten — the same list the person edits
+ * on the Orchestrator screen.
+ */
+function parseMemory(
+	sub: string | undefined,
+	rest: readonly string[],
+): TellCommand {
+	if (sub === "show") {
+		positionals(readFlags(rest, { values: [], switches: [] }), []);
+		return { verb: "memory-show" };
+	}
+	if (sub === "edit") {
+		const flags = readFlags(rest, { values: ["--text"], switches: [] });
+		const [line] = positionals(flags, ["<n>"]);
+		const n = memoryLine("edit", line);
+		const text = one(flags, "--text");
+		if (text === undefined || text.trim() === "")
+			throw new Refusal(
+				`memory edit には --text "<書き直した 1 行>" が要ります: memory edit ${String(n)} --text "…" (消すなら memory forget ${String(n)})。`,
+			);
+		return { verb: "memory-edit", line: n, text };
+	}
+	if (sub === "forget") {
+		const flags = readFlags(rest, { values: [], switches: [] });
+		const [line] = positionals(flags, ["<n>"]);
+		return { verb: "memory-forget", line: memoryLine("forget", line) };
+	}
+	throw new Refusal(
+		`memory のあとには動詞 (${MEMORY_VERBS}) を付けてください${sub === undefined ? "" : ` (${JSON.stringify(sub)} ではなく)`}。読むのは memory show です。`,
+	);
+}
 
 /** A trouble's number, as `trouble show|edit|separate` take it. */
 function troubleId(verb: string, id: string | undefined): number {
@@ -2478,16 +2582,16 @@ function parseTrouble(
 		throw new Refusal(
 			`trouble のあとには動詞 (${TROUBLE_VERBS}) を付けてください${sub === undefined ? "" : ` (${JSON.stringify(sub)} ではなく)`}。上げるなら ${TROUBLE_NEW_FORM}、開いているものは trouble list で見られます。${TROUBLE_IS}。${ESCALATION_IS} (escalation new、escalation list)。`,
 		);
-	// The title is a word like any other (`readFlags`): an option's shape is
-	// never one.
 	const flags = readFlags(rest, {
-		values: ["--body", "--task"],
+		values: ["--title", "--body", "--task"],
 		switches: ["--blocking", "--no-task"],
 	});
-	const [title] = flags.positional;
+	positionals(flags, [], TROUBLE_NEW_FORM);
+	const title = one(flags, "--title");
 	if (title === undefined || title.trim() === "")
-		throw new Refusal(`trouble new には題が要ります: ${TROUBLE_NEW_FORM}`);
-	positionals(flags, ["<title>"]);
+		throw new Refusal(
+			`trouble new には --title が要ります: ${TROUBLE_NEW_FORM}`,
+		);
 	const body = one(flags, "--body");
 	if (body === undefined)
 		throw new Refusal(
@@ -2550,7 +2654,7 @@ function parseEscalation(
 			if (title === undefined) throw new Refusal("--title を付けてください。");
 			if (task === undefined)
 				throw new Refusal(
-					"--task を付けてください: エスカレーションはタスクについての問いです (メンバーなら自分のタスク)。DevHub が誤っているならエスカレーションではなく devhub --tell trouble new <title> で困りごとにしてください。",
+					"--task を付けてください: エスカレーションはタスクについての問いです (メンバーなら自分のタスク)。DevHub が誤っているならエスカレーションではなく devhub --tell trouble new --title <title> で困りごとにしてください。",
 				);
 			const event = one(flags, "--event");
 			const pr = one(flags, "--pr");
@@ -2602,27 +2706,21 @@ function parseEscalation(
 		}
 		case "edit": {
 			const flags = readFlags(rest, {
-				values: ["--agent", "--title", "--body", "--add"],
+				values: ["--agent", "--title", "--body"],
 				switches: [],
 			});
 			const [id] = positionals(flags, ["<id>"]);
 			const agent = one(flags, "--agent");
 			const title = one(flags, "--title");
 			const body = one(flags, "--body");
-			const addition = one(flags, "--add");
-			if (
-				agent === undefined &&
-				title === undefined &&
-				body === undefined &&
-				addition === undefined
-			)
+			if (agent === undefined && title === undefined && body === undefined)
 				throw new Refusal(
-					"escalation edit には --title <t>、--body <text>|- (出る前の自分の下書きだけ。--body は新しい本文の全体)、--add <text>|- (本文の後に足す)、--agent <id> (問いの元で答えの届くタスクのエージェント) のどれかを付けてください。出たあとは文面を変えられないので、別の問いは閉じてから上げ直してください (escalation reraise)。",
+					"escalation edit には --title <t>、--body <text>|- (出る前の自分の下書きだけ。--body は新しい本文の全体)、--agent <id> (問いの元で答えの届くタスクのエージェント) のどれかを付けてください。出たあとは文面を変えられないので、別の問いは閉じてから上げ直してください (escalation reraise)。",
 				);
 			return {
 				verb: "escalation-edit",
 				id: escalationId(id),
-				...defined({ agent, title, body, addition }),
+				...defined({ agent, title, body }),
 			};
 		}
 		case "show": {
@@ -2636,22 +2734,26 @@ function parseEscalation(
 		}
 		case "revise":
 			throw new Refusal(
-				"escalation revise はなくなりました。差し戻された・取り下げたエスカレーションは escalation reraise ID [--add -] [--body -] [--title T] で上げ直してください (持っていたものはすべて残り、--add は本文の後に足します)。",
+				`escalation revise はなくなりました。差し戻された・取り下げたエスカレーションは escalation reraise ID --title T --body - で新しく上げ直してください: ${REWRITE_WHOLE}。`,
 			);
 		case "reraise": {
 			const flags = readFlags(rest, {
-				values: ["--body", "--title", "--add"],
+				values: ["--body", "--title"],
 				switches: [],
 			});
-			const [id] = positionals(flags, ["<id>"]);
+			const [given] = positionals(flags, ["<id>"]);
+			const id = escalationId(given);
+			const title = one(flags, "--title");
+			const body = one(flags, "--body");
+			if (title === undefined || body === undefined)
+				throw new Refusal(
+					`escalation reraise には --title <t> と --body <text>|- の両方を付けてください: ${REWRITE_WHOLE} (前の文面は escalation show ${String(id)} で読めます)。`,
+				);
 			return {
 				verb: "escalation-reraise",
-				id: escalationId(id),
-				...defined({
-					body: one(flags, "--body"),
-					title: one(flags, "--title"),
-					addition: one(flags, "--add"),
-				}),
+				id,
+				title,
+				body,
 			};
 		}
 		case "list": {
@@ -3566,13 +3668,13 @@ function parseAgent(
 			};
 		}
 		case "send": {
-			// The words are the message; one shaped as an option goes after
-			// `--` (`../words.ts`).
-			const [agent, ...words] = readFlags(rest, NO_FLAGS).positional;
-			if (agent === undefined) throw new Refusal("<agent> を付けてください。");
-			if (words.length === 0)
-				throw new Refusal("<text> を付けてください (標準入力なら -)。");
-			return { verb: "agent-send", agent, text: words.join(" ") };
+			const form = "devhub --tell agent send <a> --text <t>|-";
+			const flags = readFlags(rest, { values: ["--text"], switches: [] });
+			const [agent] = positionals(flags, ["<agent>"], form);
+			const text = one(flags, "--text");
+			if (text === undefined)
+				throw new Refusal(`--text を付けてください: ${form}`);
+			return { verb: "agent-send", agent: agent!, text };
 		}
 		case "interrupt":
 		case "requests":

@@ -6,9 +6,8 @@
 //   shell's `will-frame-navigate`, `main/shell/externalLinks.ts`, and its
 //   policy's `frame-src`, `index.html`). The web page's server is never
 //   asked.
-// - A `<webview>` exists only in the document itself: in a frame of it (the
-//   diagrams frame) the element is not one (Electron's own rule, pinned
-//   here against an upgrade).
+// - No `<webview>` exists in the document or any frame of it: a browser
+//   tab's page is a view main lays over the window (`main/browser/tabViews.ts`).
 // - The default session grants a page nothing it asks for by itself
 //   (`main/shell/defaultPermissions.ts`).
 //
@@ -142,19 +141,19 @@ try {
         "no frame shows the web page",
       );
 
-      // S2: a frame of the document has no <webview>.
+      // S2: neither a frame of the document nor the document has a <webview>.
       const frame = await cdp(diagrams.webSocketDebuggerUrl);
       const kind = await frame.evaluate(
         `typeof document.createElement("webview").getWebContentsId`,
       );
       frame.close();
       assert.equal(kind, "undefined", "no webview in a frame of the document");
-      // ...while the document has one (the check means something).
       assert.equal(
         await doc.evaluate(
           `typeof document.createElement("webview").getWebContentsId`,
         ),
-        "function",
+        "undefined",
+        "no webview in the document",
       );
     },
   );

@@ -28,6 +28,7 @@ import {
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
+import { floatLayer } from "../window/floats";
 import { CloseIcon } from "./icons";
 import { lightboxOpened } from "./lightboxLayer";
 
@@ -116,7 +117,7 @@ export function Lightbox({
         </button>
       </div>
     </div>,
-    document.body,
+    floatLayer(document),
   );
 }
 

@@ -11,6 +11,7 @@
 import { describe, expect, it } from "vitest";
 import {
   EMPTY_TRANSCRIPT,
+  declineQuestions,
   isMaintenanceTurn,
   TranscriptInvariantError,
   applyEvent,
@@ -2067,6 +2068,52 @@ describe("a provider saying the agent is not signed in", () => {
     ).toBeUndefined();
     expect(
       signInStop({ state: { phase: "ready", turn: "none" } }),
+    ).toBeUndefined();
+  });
+});
+
+// statiolake/project-items#373: an orchestrated member's question declined.
+describe("declining a question request with words", () => {
+  const question = {
+    id: "方式",
+    header: "方式",
+    text: "どちらで?",
+    options: [{ label: "一括", description: "", preview: undefined }],
+    multiSelect: false,
+    allowsOther: false,
+  };
+  const request = (choices: PendingRequest["choices"]): PendingRequest => ({
+    id: requestId("q1"),
+    entry: undefined,
+    subject: { kind: "question", questions: [question] },
+    choices,
+  });
+
+  it("is its CLI's decline carrying the words where it offers one, else the words as each answer", () => {
+    expect(
+      declineQuestions(
+        request([{ id: "deny", label: "拒否", tone: "deny", takesText: true }]),
+        "上げてください",
+      ),
+    ).toEqual({ kind: "choice", choiceId: "deny", text: "上げてください" });
+    expect(declineQuestions(request([]), "上げてください")).toEqual({
+      kind: "answers",
+      values: { 方式: "上げてください" },
+    });
+    expect(
+      declineQuestions(
+        {
+          ...request([]),
+          subject: {
+            kind: "tool",
+            tool: "Bash",
+            title: "ls",
+            input: {},
+            reason: undefined,
+          },
+        },
+        "x",
+      ),
     ).toBeUndefined();
   });
 });

@@ -105,6 +105,7 @@ export function FolderAgentPicker({
       step={step}
       hint={hint}
       sessionsIn={place}
+      preview="sessions"
       onOpenEditor={onOpenEditor}
       onResumedElsewhere={onResumedElsewhere}
       onChoose={onChoose}

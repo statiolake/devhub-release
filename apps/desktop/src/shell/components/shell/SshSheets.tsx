@@ -176,6 +176,7 @@ export function SshDestinationSheet({
   const { hosts, read, refusal } = useSshHosts();
   return (
     <Picker
+      preview="none"
       title="SSH で接続"
       question={undefined}
       placeholder="user@host"
@@ -242,6 +243,7 @@ export function SshFolderSheet({
 }: SshFolderSheetProps) {
   return (
     <Picker
+      preview="none"
       title={`${host} で開く`}
       question={`絶対パス（${host} 上のパス）`}
       step={step}

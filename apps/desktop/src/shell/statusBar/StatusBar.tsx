@@ -6,14 +6,18 @@
  */
 
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
+  type CSSProperties,
   type KeyboardEvent,
 } from "react";
+import { createPortal } from "react-dom";
 import type { LayoutRect } from "../../model/windowLayout";
+import { useFloatSlot } from "../window/floats";
 import { Count, Lingers, motionMs } from "../motion";
 import { hintParts } from "./linkHint";
 import {
@@ -60,6 +64,43 @@ export function fitted(
   return { left, right };
 }
 
+/** Where a card hangs (`StatusBar`): see `placeOf`. */
+interface CardPlace {
+  readonly id: string;
+  readonly edge: "left" | "right";
+  /** From the bar's `edge` to the item's edge on that side. */
+  readonly at: number;
+  /** From the card's `edge` to its item's middle: where its tail points. */
+  readonly tail: number;
+}
+
+/** What takes the keys first in a card. */
+const FOCUSABLE =
+  'a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex="-1"])';
+
+/**
+ * A card hangs from its item's edge on the side of the bar the item is on
+ * (an item right of the bar's middle: the card's right edge on the item's
+ * right edge, growing leftwards; left of it: the other way), so it never
+ * runs off the bar, and its tail points at the item's middle.
+ */
+export function placeOf(
+  id: string,
+  bar: HTMLElement,
+  item: HTMLElement,
+): CardPlace {
+  const outer = bar.getBoundingClientRect();
+  const own = item.getBoundingClientRect();
+  const middle = own.left + own.width / 2;
+  const right = middle > outer.left + outer.width / 2;
+  return {
+    id,
+    edge: right ? "right" : "left",
+    at: Math.max(0, right ? outer.right - own.right : own.left - outer.left),
+    tail: own.width / 2,
+  };
+}
+
 export function StatusBar({
   rect,
   page,
@@ -75,6 +116,13 @@ export function StatusBar({
   const hint = useSyncExternalStore(watchStatus, statusHint);
   const all = ordered(items);
   const element = useRef<HTMLDivElement>(null);
+  // The bar's box, which its card hangs from: the card is a float of the
+  // window's, drawn in the float layer over this box (`window/floats.ts`).
+  const [bar, setBar] = useState<HTMLDivElement | null>(null);
+  const barRef = useCallback((own: HTMLDivElement | null) => {
+    element.current = own;
+    setBar(own);
+  }, []);
   const [dropped, setDropped] = useState(0);
   const total = all.left.length + all.right.length;
   const measured = `${String(rect.width)}:${items.map((one) => `${one.id}=${one.text ?? ""}${String(one.count ?? "")}${one.choices?.options.map((option) => option.label).join("/") ?? ""}`).join("|")}`;
@@ -109,9 +157,29 @@ export function StatusBar({
         : { page: old.page ?? "", shown: old.shown },
     );
   } else drawn.current = { page, shown };
-  // The one card open: its item's id, and where its item ends.
-  const [card, setCard] = useState<{ id: string; right: number }>();
+  // The one card open: its item's id, the edge of the bar it hangs from
+  // (its item's side of the bar's middle), how far in its item's edge is,
+  // and where its tail points, from that same edge: the item's middle.
+  const [card, setCard] = useState<CardPlace>();
   const open = items.find((one) => one.id === card?.id && one.card);
+  const cardElement = useRef<HTMLDivElement>(null);
+  // Where the keys were when the card opened: where they go back.
+  const before = useRef<HTMLElement | undefined>(undefined);
+  /**
+   * The card closed. By the keys or its item (`giveBack`), the keys go
+   * back where they were before it opened (or to the pane); by a press or
+   * the keys going elsewhere, they stay where the person put them.
+   */
+  const close = (giveBack: boolean) => {
+    setCard(undefined);
+    if (!giveBack) return;
+    const was = before.current;
+    before.current = undefined;
+    if (was?.isConnected === true) was.focus();
+    else back();
+  };
+  const closeRef = useRef(close);
+  closeRef.current = close;
   const pressed = (item: StatusItem, target: HTMLElement) => {
     if (item.card === undefined) {
       item.press?.();
@@ -119,34 +187,76 @@ export function StatusBar({
     }
     const own = element.current;
     if (card?.id === item.id || own === null) {
-      setCard(undefined);
+      close(true);
       return;
     }
-    setCard({
-      id: item.id,
-      right: Math.max(
-        0,
-        own.getBoundingClientRect().right -
-          target.getBoundingClientRect().right,
-      ),
-    });
+    const active = document.activeElement;
+    if (
+      active instanceof HTMLElement &&
+      active !== document.body &&
+      cardElement.current?.contains(active) !== true
+    )
+      before.current = active;
+    setCard(placeOf(item.id, own, target));
   };
-  const carded = open !== undefined;
+  const openId = open?.id;
+  // The keys go into the card as it opens: to its first control, or to the
+  // card itself; a page in it takes them as it is drawn.
+  const slot = useFloatSlot(openId === undefined ? null : bar);
   useEffect(() => {
-    if (!carded) return undefined;
+    if (openId === undefined) return;
+    const own = cardElement.current;
+    if (own === null || own.contains(document.activeElement)) return;
+    (own.querySelector<HTMLElement>(FOCUSABLE) ?? own).focus();
+  }, [openId, slot]);
+  // Its item gone (the page changed, the item left): the card goes too.
+  const gone = card !== undefined && openId === undefined;
+  useEffect(() => {
+    if (!gone) return;
+    setCard(undefined);
+    const active = document.activeElement;
+    before.current = undefined;
+    if (active === null || active === document.body) back();
+  }, [gone, back]);
+  useEffect(() => {
+    if (openId === undefined) return undefined;
+    const inCard = (target: EventTarget | null) =>
+      target instanceof Node && cardElement.current?.contains(target) === true;
+    // A press anywhere but the card and its own item (which closes it by
+    // its press) closes it.
     const away = (event: PointerEvent) => {
-      if (!(event.target instanceof Node)) return;
-      if (element.current?.contains(event.target) !== true) setCard(undefined);
+      if (inCard(event.target)) return;
+      if (
+        event.target instanceof Element &&
+        element.current?.contains(event.target) === true &&
+        event.target.closest<HTMLElement>("[data-item]")?.dataset["item"] ===
+          openId
+      )
+        return;
+      closeRef.current(false);
+    };
+    // The keys going anywhere outside the bar and its card close it: a
+    // press that no pointer event of this document hears (in a browser's
+    // page, in a web frame of another pane) still moves them.
+    const left = (event: FocusEvent) => {
+      if (
+        event.target instanceof Node &&
+        element.current?.contains(event.target) !== true &&
+        !inCard(event.target)
+      )
+        closeRef.current(false);
     };
     document.addEventListener("pointerdown", away, true);
+    document.addEventListener("focusin", left, true);
     return () => {
       document.removeEventListener("pointerdown", away, true);
+      document.removeEventListener("focusin", left, true);
     };
-  }, [carded]);
+  }, [openId]);
   const keys = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.key === "Escape") {
       event.preventDefault();
-      if (open !== undefined) setCard(undefined);
+      if (open !== undefined) close(true);
       else back();
       return;
     }
@@ -168,7 +278,7 @@ export function StatusBar({
   };
   return (
     <div
-      ref={element}
+      ref={barRef}
       className="status-bar"
       role="toolbar"
       aria-label="ステータスバー"
@@ -191,16 +301,35 @@ export function StatusBar({
           event.preventDefault();
       }}
     >
-      {open === undefined || card === undefined ? null : (
-        <div
-          className="status-bar-card"
-          role="dialog"
-          aria-label={open.tooltip}
-          style={{ right: `${String(card.right)}px` }}
-        >
-          {open.card}
-        </div>
-      )}
+      {open === undefined || card === undefined || slot === null
+        ? null
+        : createPortal(
+            <div
+              ref={cardElement}
+              className="status-bar-card"
+              role="dialog"
+              aria-label={open.tooltip}
+              tabIndex={-1}
+              data-edge={card.edge}
+              style={
+                {
+                  [card.edge]: `${String(card.at)}px`,
+                  "--status-card-tail": `${String(card.tail)}px`,
+                } as CSSProperties
+              }
+              // Escape is the card's before anything in it hears it, a page's
+              // keys included: it closes the card, and the keys go back.
+              onKeyDownCapture={(event) => {
+                if (event.key !== "Escape") return;
+                event.preventDefault();
+                event.stopPropagation();
+                close(true);
+              }}
+            >
+              {open.card}
+            </div>,
+            slot,
+          )}
       {was === undefined ? null : (
         <div
           className="status-bar-items"

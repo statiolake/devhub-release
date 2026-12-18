@@ -13,9 +13,9 @@ function command(argv: string[], cwd = "/work", stdin?: string) {
 }
 
 describe("devhub --tell's words, as the app reads them", () => {
-	it("parses them as typed, --json and free text that looks like an option included (after --)", () => {
+	it("parses them as typed, --json and text that looks like an option included (a flag's value)", () => {
 		expect(
-			command(["--json", "agent", "send", "a1", "--", "--force=yes"]),
+			command(["--json", "agent", "send", "a1", "--text", "--force=yes"]),
 		).toEqual({
 			kind: "tell",
 			json: true,
@@ -102,12 +102,18 @@ describe("devhub --tell's words, as the app reads them", () => {
 
 	it("asks for what is piped in when a '-' is text, and only then", () => {
 		expect(
-			tellFromWords(["agent", "send", "a", "-"], "/", "/h", undefined),
+			tellFromWords(
+				["agent", "send", "a", "--text", "-"],
+				"/",
+				"/h",
+				undefined,
+			),
 		).toEqual({ kind: "needs-stdin" });
 		expect(
-			command(["agent", "send", "a", "-"], "/", "long\nmessage\n").command,
+			command(["agent", "send", "a", "--text", "-"], "/", "long\nmessage\n")
+				.command,
 		).toEqual({ verb: "agent-send", agent: "a", text: "long\nmessage" });
-		expect(command(["agent", "send", "a", "hi"]).command).toEqual({
+		expect(command(["agent", "send", "a", "--text", "hi"]).command).toEqual({
 			verb: "agent-send",
 			agent: "a",
 			text: "hi",
@@ -268,10 +274,13 @@ describe("agent resume text from stdin", () => {
 describe("every text a '-' can stand for reads what is piped in (#185)", () => {
 	// One case per verb and text flag: the words, and where the text lands.
 	const cases: readonly (readonly [readonly string[], string])[] = [
-		[["trouble", "new", "Wrong pane", "--body", "-", "--no-task"], "body"],
+		[
+			["trouble", "new", "--title", "Wrong pane", "--body", "-", "--no-task"],
+			"body",
+		],
 		[["trouble", "separate", "3", "--reason", "-"], "reason"],
 		[["escalation", "edit", "4", "--body", "-"], "body"],
-		[["escalation", "reraise", "4", "--body", "-"], "body"],
+		[["escalation", "reraise", "4", "--title", "t", "--body", "-"], "body"],
 		[["escalation", "withdraw", "4", "--note", "-"], "note"],
 		[["escalation", "screen", "4", "release", "--reason", "-"], "reason"],
 		[
@@ -284,8 +293,8 @@ describe("every text a '-' can stand for reads what is piped in (#185)", () => {
 		[["task", "gate", "edit", "5", "--note", "-"], "note"],
 		[["agent", "forward", "a", "r1", "--note", "-"], "note"],
 		[["agent", "answer", "a", "r1", "--text", "-"], "text"],
-		[["agent", "send", "a", "-"], "text"],
-		[["notify", "-"], "text"],
+		[["agent", "send", "a", "--text", "-"], "text"],
+		[["notify", "--text", "-"], "text"],
 		[["orchestrator", "emit", "--type", "custom.x", "--text", "-"], "text"],
 	];
 	for (const [argv, field] of cases) {
@@ -303,7 +312,7 @@ describe("every text a '-' can stand for reads what is piped in (#185)", () => {
 	it("refuses an empty pipe loudly rather than sending an empty text", () => {
 		for (const stdin of ["", "\n", "  \n\t"]) {
 			const told = tellFromWords(
-				["trouble", "new", "Wrong pane", "--body", "-", "--no-task"],
+				["trouble", "new", "--title", "Wrong pane", "--body", "-", "--no-task"],
 				"/w",
 				"/h",
 				stdin,

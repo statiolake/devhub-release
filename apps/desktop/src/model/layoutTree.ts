@@ -14,6 +14,11 @@
  * is flattened into its parent): so a layout has one spelling, and `pane
  * list` reads the same tree a page draws.
  *
+ * A pane may keep its size whatever becomes of the panes around it, as
+ * Vim's 'winfixwidth' and 'winfixheight' (`PaneFixed`, `pane fix`): along
+ * the split it is in, it takes its own size and its siblings share the
+ * rest by their weights (`splitShares`, the one rule both placements read).
+ *
  * Where the panes are in cells (`layOut`) is worked out from the weights
  * over the area the page last measured for the Workspace's terminal (its
  * `LayoutArea`), so `pane list`, `pane resize 40` and `pane go left` answer
@@ -152,6 +157,8 @@ export type LayoutNode =
        * split's target, neither divided nor stacked on (`splitPlace`).
        */
       readonly side?: true;
+      /** Its size, kept whatever becomes of the panes around it (`PaneFixed`). */
+      readonly fixed?: PaneFixed;
     }
   | {
       readonly kind: "split";
@@ -163,6 +170,31 @@ export type LayoutNode =
        */
       readonly bound?: true;
     };
+
+/**
+ * A pane's fixed size (`pane fix`, Vim's 'winfixwidth' and
+ * 'winfixheight'), in CSS pixels: its width while it is in a row split,
+ * its height in a column split. It is kept whatever becomes of the other
+ * panes — made, closed, resized, the tab evened, the window resized — and
+ * changes only when the pane itself is resized: `pane resize` aimed at it,
+ * or a border of it dragged (`divide`). A split's other children share
+ * what it leaves (`splitShares`). Only a pane has one: a split inside a
+ * split is never fixed, whatever its panes are.
+ */
+export interface PaneFixed {
+  readonly width?: number;
+  readonly height?: number;
+}
+
+/** The fixed size of `node` along a split of `axis`, in pixels, if it has one. */
+function fixedAlong(
+  node: LayoutNode,
+  axis: "row" | "column",
+): number | undefined {
+  return node.kind === "pane"
+    ? node.fixed?.[axis === "row" ? "width" : "height"]
+    : undefined;
+}
 
 export interface LayoutChild {
   readonly node: LayoutNode;
@@ -213,6 +245,12 @@ export interface LayoutArea {
    * cells of the page's font. Absent until a page has measured: none.
    */
   readonly least?: { readonly cols: number };
+  /**
+   * A cell's size in CSS pixels, in the page's font: what a fixed size
+   * (`PaneFixed`, pixels) is in cells. Absent until a page has measured:
+   * `DEFAULT_CELL`.
+   */
+  readonly cell?: { readonly width: number; readonly height: number };
 }
 
 /**
@@ -225,6 +263,20 @@ export const PANE_LEAST_WIDTH = 240;
 
 /** Until a page has measured one: what a terminal's area is taken to be. */
 export const DEFAULT_AREA: LayoutArea = { cols: 160, rows: 48 };
+
+/** Until a page has measured one: what a cell is taken to be, in pixels. */
+export const DEFAULT_CELL = { width: 8, height: 16 } as const;
+
+/** A cell's pixels along a split of `axis`. */
+function cellAlong(area: LayoutArea, axis: "row" | "column"): number {
+  const cell = area.cell ?? DEFAULT_CELL;
+  return axis === "row" ? cell.width : cell.height;
+}
+
+/** The least a pane not fixed keeps along a split of `axis`, in cells (`splitShares`). */
+function leastAlong(area: LayoutArea, axis: "row" | "column"): number {
+  return axis === "row" ? (area.least?.cols ?? 1) : 1;
+}
 
 /** Where a pane is, in cells of its tab, as if nothing were zoomed. */
 export interface PaneCells {
@@ -804,12 +856,14 @@ function before(direction: LayoutDirection): boolean {
  * `cells` of `area` across, marked `side` (`splitPlace`); a pane asked
  * for in a locked tab lands as `split`'s does (`landing`).
  *
- * It comes as any new pane does and goes leaving the tab exactly as it
- * was: it is given a weight beside the tab's own and no other weight is
- * touched, so its room is taken from the tab's panes in proportion, and
- * `remove` gives every one of them its own share back. (Made beside a
- * pane and then moved to the edge, it took its room from that pane alone
- * and gave it back to all: each show and hide shrank that pane.)
+ * It comes fixed at that size across the edge (`PaneFixed`): the tab's
+ * panes give it its room in proportion, and get it back the same way when
+ * it goes, so showing and hiding it leaves the tab exactly as it was; and
+ * nothing done to the other panes changes its size. (Made beside a pane
+ * and then moved to the edge, it took its room from that pane alone and
+ * gave it back to all: each show and hide shrank that pane.) Its weight,
+ * `cells` of `extent` beside the tab's own, is what it shares by once it
+ * is no longer fixed.
  */
 export function edgeSplit(
   layout: WorkspaceLayout,
@@ -823,10 +877,16 @@ export function edgeSplit(
   if (at === undefined) return newTab(layout, page, options.focus);
   const index = mustTab(layout, at);
   const tab = layout.tabs[index]!;
-  const added: PaneNode = { ...newLeaf(layout, page), side: true };
   const axis = axisOf(side);
   const extent = axis === "row" ? area.cols : area.rows;
   const cells = Math.min(Math.max(1, options.cells), Math.max(1, extent - 1));
+  const added: PaneNode = {
+    ...newLeaf(layout, page),
+    side: true,
+    fixed: {
+      [axis === "row" ? "width" : "height"]: cells * cellAlong(area, axis),
+    },
+  };
   const root = tab.root;
   const others: readonly LayoutChild[] =
     root.kind === "split" && root.axis === axis && root.bound !== true
@@ -1147,14 +1207,16 @@ export function equalize(layout: WorkspaceLayout): WorkspaceLayout {
 
 /**
  * A border dragged: the split at `path` in tab `tab` (its children's
- * indices from the tab's root) shared out as `weights`, one per child —
- * the shares the page drew while the pointer moved.
+ * indices from the tab's root) shared out as `sizes`, one per child, in
+ * the pixels the page drew while the pointer moved. A child fixed along
+ * the split (`PaneFixed`) keeps its size from now on; the others share by
+ * them as weights.
  */
 export function divide(
   layout: WorkspaceLayout,
   tab: number,
   path: readonly number[],
-  weights: readonly number[],
+  sizes: readonly number[],
 ): WorkspaceLayout {
   const at = layout.tabs[tab];
   if (at === undefined) refuse(`タブ ${String(tab + 1)} はありません。`);
@@ -1163,16 +1225,20 @@ export function divide(
       refuse("境界をドラッグしている間にレイアウトが変わりました。");
     if (rest.length === 0) {
       if (
-        weights.length !== node.children.length ||
-        !weights.every((w) => Number.isFinite(w) && w > 0)
+        sizes.length !== node.children.length ||
+        !sizes.every((w) => Number.isFinite(w) && w > 0)
       )
         refuse("境界をドラッグしている間にレイアウトが変わりました。");
       return {
         ...node,
-        children: node.children.map((child, i) => ({
-          node: child.node,
-          weight: weights[i]!,
-        })),
+        children: node.children.map((child, i) =>
+          fixedAlong(child.node, node.axis) === undefined
+            ? { node: child.node, weight: sizes[i]! }
+            : {
+                ...child,
+                node: withFixed(child.node, node.axis, sizes[i]!),
+              },
+        ),
       };
     }
     const [first, ...more] = rest;
@@ -1195,8 +1261,55 @@ export function layOut(
   area: LayoutArea,
 ): readonly PaneCells[] {
   return layout.tabs.flatMap((tab, index) =>
-    paneNode(tab.root, index, 0, 0, area.cols, area.rows),
+    paneNode(tab.root, index, 0, 0, area.cols, area.rows, area),
   );
+}
+
+/**
+ * How a split's `length` is shared among its children, as fractions
+ * summing to 1: the one rule both placements read (`layOut` in cells,
+ * `layOutPixels` in pixels), and `pane resize`. `cell` is the pixels of
+ * one unit of `length` along the split (1 for pixels), `least` the least
+ * a child that is not fixed keeps, in those units.
+ *
+ * A child fixed along the split (`PaneFixed`) takes its size; the others
+ * share the rest by their weights. The edges, one rule: when the others
+ * would be left under `least` each, the fixed children give way, in
+ * proportion to their sizes, until they are not (the sizes are kept, and
+ * come back with the room); a split whose children are all fixed, or none,
+ * or that is shorter than `least` for each child not fixed, is shared by
+ * the weights alone.
+ */
+export function splitShares(
+  node: Extract<LayoutNode, { readonly kind: "split" }>,
+  length: number,
+  cell: number,
+  least: number,
+): number[] {
+  const children = node.children;
+  const byWeight = () => {
+    const whole = sum(children);
+    return children.map((child) => child.weight / whole);
+  };
+  const fixed = children.map((child) => {
+    const pixels = fixedAlong(child.node, node.axis);
+    return pixels === undefined ? undefined : pixels / cell;
+  });
+  const free = children.filter((_, i) => fixed[i] === undefined);
+  if (length <= 0 || free.length === 0 || free.length === children.length)
+    return byWeight();
+  const room = length - least * free.length;
+  if (room <= 0) return byWeight();
+  const asked = fixed.reduce<number>((total, one) => total + (one ?? 0), 0);
+  const give = asked > room ? room / asked : 1;
+  const rest = length - asked * give;
+  const freeWhole = sum(free);
+  return children.map((child, i) => {
+    const own = fixed[i];
+    return own === undefined
+      ? ((child.weight / freeWhole) * rest) / length
+      : (own * give) / length;
+  });
 }
 
 /** Integer extents for weights over `total` cells, each at least one. */
@@ -1216,6 +1329,23 @@ export function extents(weights: readonly number[], total: number): number[] {
   return out;
 }
 
+/** The cells of each of a split's children along it, out of `length` (`splitShares`). */
+function splitCells(
+  node: Extract<LayoutNode, { readonly kind: "split" }>,
+  length: number,
+  area: LayoutArea,
+): number[] {
+  return extents(
+    splitShares(
+      node,
+      length,
+      cellAlong(area, node.axis),
+      leastAlong(area, node.axis),
+    ),
+    length,
+  );
+}
+
 function paneNode(
   node: LayoutNode,
   tab: number,
@@ -1223,20 +1353,18 @@ function paneNode(
   top: number,
   width: number,
   height: number,
+  area: LayoutArea,
 ): PaneCells[] {
   if (node.kind === "pane")
     return [{ id: node.id, tab, left, top, width, height }];
   const row = node.axis === "row";
-  const sizes = extents(
-    node.children.map((child) => child.weight),
-    row ? width : height,
-  );
+  const sizes = splitCells(node, row ? width : height, area);
   let offset = 0;
   return node.children.flatMap((child, i) => {
     const size = sizes[i]!;
     const placed = row
-      ? paneNode(child.node, tab, left + offset, top, size, height)
-      : paneNode(child.node, tab, left, top + offset, width, size);
+      ? paneNode(child.node, tab, left + offset, top, size, height, area)
+      : paneNode(child.node, tab, left, top + offset, width, size, area);
     offset += size;
     return placed;
   });
@@ -1557,7 +1685,7 @@ export function resize(
   ] as const) {
     if (cells === undefined) continue;
     const total = axis === "row" ? area.cols : area.rows;
-    const sized = sizeIn(root, id, axis, cells, total);
+    const sized = sizeIn(root, id, axis, cells, total, area);
     if (sized === undefined)
       refuse(
         `このペーンには、${axis === "row" ? "幅" : "高さ"}をやり取りする${axis === "row" ? "左右" : "上下"}の隣のペーンがありません。`,
@@ -1568,8 +1696,11 @@ export function resize(
 }
 
 /**
- * `node` with `id`'s nearest `axis` split ancestor weighted so the child
- * holding `id` is `cells` of the split's `extent`. Undefined: no such split.
+ * `node` with `id`'s nearest `axis` split ancestor sized so the child
+ * holding `id` is `cells` of the split's `extent`: a child fixed along it
+ * (`PaneFixed`) takes that as its size from now on; any other is weighted
+ * against the children that are not fixed, which give or take the
+ * difference (the fixed ones keep theirs). Undefined: no such split.
  */
 function sizeIn(
   node: LayoutNode,
@@ -1577,12 +1708,10 @@ function sizeIn(
   axis: "row" | "column",
   cells: number,
   extent: number,
+  area: LayoutArea,
 ): LayoutNode | undefined {
   if (node.kind === "pane") return undefined;
-  const sizes = extents(
-    node.children.map((child) => child.weight),
-    extent,
-  );
+  const sizes = splitCells(node, extent, area);
   const at = node.children.findIndex((child) =>
     paneIdsOf(child.node).includes(id),
   );
@@ -1590,7 +1719,7 @@ function sizeIn(
   const child = node.children[at]!;
   // Deeper first: the nearest split of that axis is the one sized.
   const own = node.axis === axis ? sizes[at]! : extent;
-  const inner = sizeIn(child.node, id, axis, cells, own);
+  const inner = sizeIn(child.node, id, axis, cells, own, area);
   if (inner !== undefined)
     return {
       ...node,
@@ -1601,15 +1730,127 @@ function sizeIn(
   if (node.axis !== axis) return undefined;
   const others = node.children.length - 1;
   const target = Math.min(extent - others, Math.max(1, cells));
-  const whole = sum(node.children);
-  const restWeight = whole - child.weight;
-  const weight = (target / extent) * whole;
-  const scale = (whole - weight) / restWeight;
+  if (fixedAlong(child.node, axis) !== undefined)
+    return {
+      ...node,
+      children: node.children.map((one, i) =>
+        i === at
+          ? {
+              ...one,
+              node: withFixed(one.node, axis, target * cellAlong(area, axis)),
+            }
+          : one,
+      ),
+    };
+  const free = node.children
+    .map((_, i) => i)
+    .filter((i) => fixedAlong(node.children[i]!.node, axis) === undefined);
+  if (free.length === 1)
+    refuse(
+      `このペーンと${axis === "row" ? "幅" : "高さ"}をやり取りする${axis === "row" ? "左右" : "上下"}の隣のペーンは、どれもサイズが固定されています (pane fix)。`,
+    );
+  const room = free.reduce((total, i) => total + sizes[i]!, 0);
+  const wanted = Math.min(room - (free.length - 1), target);
+  const whole = free.reduce((total, i) => total + node.children[i]!.weight, 0);
+  const weight = (wanted / room) * whole;
+  const scale = (whole - weight) / (whole - child.weight);
   return {
     ...node,
     children: node.children.map((one, i) =>
-      i === at ? { ...one, weight } : { ...one, weight: one.weight * scale },
+      i === at
+        ? { ...one, weight }
+        : free.includes(i)
+          ? { ...one, weight: one.weight * scale }
+          : one,
     ),
+  };
+}
+
+/** `node` (a pane) with its fixed size along `axis` set to `pixels`. */
+function withFixed(
+  node: LayoutNode,
+  axis: "row" | "column",
+  pixels: number,
+): LayoutNode {
+  if (node.kind !== "pane") return node;
+  return {
+    ...node,
+    fixed: { ...node.fixed, [axis === "row" ? "width" : "height"]: pixels },
+  };
+}
+
+/** `pane fix`'s word: fix, free, or the other of what it is. */
+export type FixWord = "on" | "off" | "toggle";
+
+/**
+ * Fix pane `id`'s size, or free it (`PaneFixed`), and nothing moves:
+ * fixed, it keeps its width and height as they are now (`area`'s cells in
+ * its cell's pixels); freed, its split's children are weighted by the
+ * sizes they have now, so it shares by the size it had.
+ */
+export function fixSize(
+  layout: WorkspaceLayout,
+  id: string,
+  to: FixWord,
+  area: LayoutArea,
+): WorkspaceLayout {
+  const index = mustTab(layout, id);
+  const node = nodeOf(layout, id);
+  const on = to === "toggle" ? node.fixed === undefined : to === "on";
+  if (on === (node.fixed !== undefined)) return layout;
+  const tab = layout.tabs[index]!;
+  if (on) {
+    const cells = layOut(layout, area).find((one) => one.id === id)!;
+    const fixed: PaneFixed = {
+      width: cells.width * cellAlong(area, "row"),
+      height: cells.height * cellAlong(area, "column"),
+    };
+    return replaced(layout, id, { ...node, fixed });
+  }
+  const { fixed: _fixed, ...free } = node;
+  const freed = (
+    here: LayoutNode,
+    width: number,
+    height: number,
+  ): LayoutNode => {
+    if (here.kind === "pane") return here.id === id ? free : here;
+    const row = here.axis === "row";
+    const sizes = splitCells(here, row ? width : height, area);
+    const holds = here.children.some(
+      (child) => child.node.kind === "pane" && child.node.id === id,
+    );
+    return {
+      ...here,
+      children: here.children.map((child, i) => ({
+        node: freed(
+          child.node,
+          row ? sizes[i]! : width,
+          row ? height : sizes[i]!,
+        ),
+        weight: holds ? sizes[i]! : child.weight,
+      })),
+    };
+  };
+  return withTab(layout, index, {
+    ...tab,
+    root: freed(tab.root, area.cols, area.rows),
+  });
+}
+
+/** A stored fixed size: its width and height when each is a size; none when neither is. */
+function readFixed(value: unknown): PaneFixed | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const v = value as Record<string, unknown>;
+  const size = (one: unknown) =>
+    typeof one === "number" && Number.isFinite(one) && one > 0
+      ? one
+      : undefined;
+  const width = size(v["width"]);
+  const height = size(v["height"]);
+  if (width === undefined && height === undefined) return undefined;
+  return {
+    ...(width === undefined ? {} : { width }),
+    ...(height === undefined ? {} : { height }),
   };
 }
 
@@ -1718,6 +1959,10 @@ function readNode(value: unknown, seen: Set<string>): LayoutNode | undefined {
       ...(given === undefined ? {} : { given }),
       ...(under.length === 0 ? {} : { under }),
       ...(v["side"] === true ? { side: true as const } : {}),
+      ...(() => {
+        const fixed = readFixed(v["fixed"]);
+        return fixed === undefined ? {} : { fixed };
+      })(),
     };
   }
   if (v["kind"] !== "split" || (v["axis"] !== "row" && v["axis"] !== "column"))
@@ -1939,6 +2184,8 @@ export interface PixelSeam {
   readonly split: PixelRect;
   /** The split's children's shares, summing to 1. */
   readonly shares: readonly number[];
+  /** The pixels the shares are of: the split's length less its seams. */
+  readonly room: number;
   /** The two panes it lies between are bound: drawn with the link mark. */
   readonly bound?: true;
 }
@@ -1974,17 +2221,16 @@ export function layOutPixels(
       return;
     }
     const row = node.axis === "row";
-    const whole = sum(node.children);
     const dragged =
       dividing !== undefined &&
       dividing.path === path.join(".") &&
       dividing.shares.length === node.children.length
         ? dividing.shares
         : undefined;
-    const shares =
-      dragged ?? node.children.map((child) => child.weight / whole);
     const length = row ? box.width : box.height;
     const room = Math.max(0, length - seam * (node.children.length - 1));
+    const shares =
+      dragged ?? splitShares(node, room, 1, row ? PANE_LEAST_WIDTH : 0);
     const sizes = pixelExtents(shares, room);
     let offset = 0;
     node.children.forEach((child, index) => {
@@ -2005,6 +2251,7 @@ export function layOutPixels(
           line,
           split: box,
           shares,
+          room,
           ...(node.bound === true ? { bound: true as const } : {}),
         });
         offset += seam;

@@ -1614,6 +1614,43 @@ describe("Cmd+Q Y: a link to what is selected", () => {
 	});
 });
 
+describe("deleting the task open over the board", () => {
+	it("acts on the task's page or its node's popover, nothing elsewhere", () => {
+		const orchestrator = snapshotOf({ context: { kind: "orchestrator" } });
+		expect(run("delete_task", orchestrator)).toBeUndefined();
+		expect(
+			run("delete_task", {
+				...orchestrator,
+				orchestratorView: {
+					view: { kind: "task", id: 12 },
+					seq: 1,
+				} as never,
+			}),
+		).toEqual({ kind: "delete-task", taskId: 12, worktree: false });
+		expect(
+			run("delete_task_and_worktree", {
+				...orchestrator,
+				orchestratorView: {
+					view: { kind: "graph", popover: "t7" },
+					seq: 1,
+				} as never,
+			}),
+		).toEqual({ kind: "delete-task", taskId: 7, worktree: true });
+		// A gate's popover is no task.
+		expect(
+			run("delete_task", {
+				...orchestrator,
+				orchestratorView: {
+					view: { kind: "graph", popover: "g3" },
+					seq: 1,
+				} as never,
+			}),
+		).toBeUndefined();
+		// Off the Orchestrator row, nothing is in view.
+		expect(run("delete_task", snapshotOf())).toBeUndefined();
+	});
+});
+
 describe("the orchestrator's restarts from the command line", () => {
 	it("restart and clean restart while one runs, nothing while none does", () => {
 		const running = { ...snapshotOf(), orchestratorAgentId: "orch" };

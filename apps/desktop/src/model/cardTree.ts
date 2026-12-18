@@ -108,9 +108,10 @@ export type CardsState =
    */
   | { readonly kind: "closed" }
   /**
-   * Its workflow state not decided — unread, several states matching, or
-   * none (「ステップ未確定」, docs/orchestrator.md "Reading and entering"):
-   * never a hold, the task is not kept waiting for it.
+   * Its workflow state not decided — several states matching, or none
+   * (「ステップ未確定」, docs/orchestrator.md "Reading and entering"):
+   * never a hold, the task is not kept waiting for it. A state not read
+   * (a fact missing) is `unknown`, as a card not read.
    */
   | { readonly kind: "undecided" }
   /**

@@ -25,6 +25,7 @@
 
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { floatLayer } from "../window/floats";
 import type {
   McpAction,
   McpServer,
@@ -123,7 +124,7 @@ export function McpPanel({
       <section
         ref={sheet}
         tabIndex={-1}
-        className="mac-dialog picker mcp-panel"
+        className="mac-dialog picker has-preview mcp-panel"
         role="dialog"
         aria-modal="true"
         aria-labelledby={headingId}
@@ -152,7 +153,7 @@ export function McpPanel({
             {`${label} の MCP サーバー（CLI の報告による）。`}
           </p>
         </header>
-        <div className="picker-body has-aside">
+        <div className="picker-body">
           <div className="picker-list">
             {servers === undefined ? (
               <p className="picker-empty mac-caption" role="status">
@@ -239,7 +240,7 @@ export function McpPanel({
         </footer>
       </section>
     </div>,
-    document.body,
+    floatLayer(document),
   );
 }
 

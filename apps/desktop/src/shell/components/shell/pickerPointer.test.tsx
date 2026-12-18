@@ -28,6 +28,7 @@ function renderPicker() {
   const onChoose = vi.fn();
   render(
     <Picker
+      preview="none"
       title="Go to"
       question="Which one?"
       items={ITEMS}

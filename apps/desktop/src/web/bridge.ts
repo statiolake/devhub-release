@@ -640,6 +640,13 @@ export function createWebBridge(options: {
       call("moveOrchestratorTask", task, anchor, before),
     setOrchestratorTaskPinned: (task, pinned) =>
       call("setOrchestratorTaskPinned", task, pinned),
+    orchestratorTaskWorktrees: (task) =>
+      call("orchestratorTaskWorktrees", task),
+    deleteOrchestratorTask: (task, worktree) =>
+      mayAskOnDesktop(
+        "タスクを削除する前に、デスクトップで確認します。",
+        call("deleteOrchestratorTask", task, worktree),
+      ),
     runTaskCommand: (task, repository, id) =>
       call("runTaskCommand", task, repository, id),
     openOrchestratorFile: (path, range) =>

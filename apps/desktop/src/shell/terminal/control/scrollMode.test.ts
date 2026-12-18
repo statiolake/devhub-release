@@ -3,7 +3,6 @@ import { selectedText, type Rows } from "./selection";
 import {
   SCROLL_TO_END,
   scrollModeKey,
-  scrollModeScrolled,
   scrollModeSelection,
   startScrollMode,
   type ScrollMode,
@@ -101,14 +100,32 @@ describe("a terminal's scrollback mode", () => {
     });
   });
 
-  it("keeps the cursor on screen when the view scrolls; the selection's beginning goes with its text to the view's edge", () => {
-    const mode = press(startScrollMode({ x: 1, y: 1 }, ROWS), "v", "j");
-    expect(scrollModeScrolled(mode, 1, ROWS)).toEqual({
-      cursor: { x: 1, y: 2 },
-      anchor: { x: 1, y: 0 },
+  it("keeps the cursor on screen; the selection's beginning stays on its text in the engine's rows, however far the view goes", () => {
+    // The screen's first row is the engine's row 10.
+    const step = scrollModeKey(
+      startScrollMode({ x: 1, y: 1 }, ROWS),
+      { key: "v", ctrl: false },
+      ROWS,
+      10,
+    );
+    const mode = step.mode!;
+    expect(mode.anchor).toEqual({ x: 1, y: 11 });
+    // `k` past the top scrolls the view; the anchor is where it was.
+    const up = scrollModeKey(
+      { ...mode, cursor: { x: 1, y: 0 } },
+      { key: "k", ctrl: false },
+      ROWS,
+      10,
+    );
+    expect(up.scroll).toBe(-1);
+    expect(up.mode!.anchor).toEqual({ x: 1, y: 11 });
+    // Ten rows up the history (the screen's first row the engine's 0): the
+    // selection runs from the cursor to the anchor below the screen.
+    expect(scrollModeSelection(up.mode!, 0)).toEqual({
+      anchor: { x: 1, y: 11 },
+      head: { x: 1, y: 0 },
       unit: "cell",
     });
-    expect(scrollModeScrolled(mode, -9, ROWS).anchor).toEqual({ x: 1, y: 3 });
   });
 
   it("a key that means nothing in the mode changes nothing, and is not the program's", () => {

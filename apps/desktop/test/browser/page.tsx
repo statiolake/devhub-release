@@ -1,22 +1,26 @@
 /**
  * The window's document as far as a browser draws in it, for
- * `browser-under-electron.mjs`: the browsers' pages in their layer under
- * everything (`shell/pageHost/webviewLayer.ts`, as the window's document holds
+ * `browser-under-electron.mjs`: where the browsers' pages are laid and their
+ * stills (`shell/pageHost/browserPlaces.ts`, as the window's document holds
  * it) and, for each Workspace with a pane on screen, the page slot of the
- * tab that pane shows, with what is drawn over the page
- * (`BrowserOverlay`). Where each slot is and which tab it shows, the test's
- * main says (`window.testSlot`, `window.testFront`).
+ * tab that pane shows, with what a page's overlay draws over an operated
+ * page (`PageOverlayApp`, drawn here in the slot rather than in a view of
+ * its own). Where each slot is and which tab it shows, the test's main says
+ * (`window.testSlot`, `window.testFront`).
  */
 
 import { useLayoutEffect, useRef, useState } from "react";
 import { createRoot } from "react-dom/client";
 import type { PixelSeam } from "../../src/model/layoutTree";
-import { STATUS_BAR_HEIGHT } from "../../src/model/windowLayout";
 import { PaneSeam } from "../../src/shell/pane/PaneSeam";
-import { BrowserOverlay } from "../../src/shell/pageHost/BrowserOverlay";
-import { OperatedGuard } from "../../src/shell/pageHost/BrowserPage";
+import { PageOverlayApp } from "../../src/pageOverlay/PageOverlayApp";
+import type {
+  PageOverlayAct,
+  PageOverlayApi,
+  PageOverlayWire,
+} from "../../src/ipc/contract";
 import { documentModel } from "../../src/shell/model/documentModel";
-import { WebviewLayer } from "../../src/shell/pageHost/webviewLayer";
+import { BrowserPlaces } from "../../src/shell/pageHost/browserPlaces";
 import { shellBridge } from "../../src/shell/window/bridge";
 import "../../src/shell/styles/tokens.css";
 import "../../src/shell/window/document.css";
@@ -52,13 +56,87 @@ declare global {
      */
     testSeam?: (seam: PixelSeam | null) => void;
     seamMoves?: { previews: number[]; commits: number[] };
+    /** What the standalone browsers' overlay draws and says (`preload.cjs`). */
+    devhubPageOverlayTest?: {
+      onOverlay(
+        listener: (
+          part: { readonly workspaceId: string } & (
+            | { readonly pins: PageOverlayWire["pins"] }
+            | {
+                readonly cursor: NonNullable<
+                  PageOverlayWire["cursor"]
+                >["state"];
+                readonly glideMs: number;
+                readonly glide: number;
+              }
+          ),
+        ) => void,
+      ): () => void;
+      act(workspaceId: string, act: PageOverlayAct): Promise<void>;
+    };
   }
 }
 
-const layerElement = document.getElementById("webviews");
+/** What main said last of each Workspace's overlay, and who hears it. */
+const overlays = new Map<string, Pick<PageOverlayWire, "cursor" | "pins">>();
+const overlayListeners = new Set<() => void>();
+window.devhubPageOverlayTest?.onOverlay((part) => {
+  const before = overlays.get(part.workspaceId) ?? { pins: [] };
+  overlays.set(
+    part.workspaceId,
+    "pins" in part
+      ? { ...before, pins: part.pins }
+      : {
+          ...before,
+          cursor: {
+            state: part.cursor,
+            glideMs: part.glideMs,
+            glide: part.glide,
+          },
+        },
+  );
+  for (const listener of overlayListeners) listener();
+});
+
+/**
+ * A page overlay's bridge for one Workspace's slot: operated by `actor`,
+ * the guard; operated by nobody, the pins' marks, drawn where each mark's
+ * box would cut them (`over.at` the slot's corner: every mark at its place).
+ */
+function overlayClient(
+  workspaceId: string,
+  actor: string | undefined,
+): PageOverlayApi {
+  return {
+    onOverlay: (listener) => {
+      const say = () => {
+        listener({
+          over:
+            actor === undefined
+              ? { kind: "mark", at: { x: 0, y: 0 } }
+              : { kind: "guard", actor },
+          ...(overlays.get(workspaceId) ?? { pins: [] }),
+        });
+      };
+      overlayListeners.add(say);
+      say();
+      return () => {
+        overlayListeners.delete(say);
+      };
+    },
+    act: async (act) => {
+      if (act.kind === "listening") return;
+      await window.devhubPageOverlayTest?.act(workspaceId, act);
+    },
+  };
+}
+
+const layerElement = document.getElementById("browser-stills");
 const root = document.getElementById("root");
 if (layerElement === null || root === null)
-  throw new Error("the browser's test document has no #webviews or #root");
+  throw new Error(
+    "the browser's test document has no #browser-stills or #root",
+  );
 
 // This document has no snapshot of main's (the keys a tooltip names are
 // the defaults): its Model asks main for none.
@@ -67,17 +145,8 @@ documentModel().seed({ snapshot: undefined });
 const slots = new Map<string, Pick<Slot, "rect">>();
 const fronts = new Map<string, number>();
 const operators = new Map<string, string>();
-const layer = new WebviewLayer(layerElement, {
+const layer = new BrowserPlaces(layerElement, {
   bridge: shellBridge(),
-  // As the window's document: the ground is the content area, which stops
-  // over the band the status bar stands in (`surfaceRect`, with no title
-  // bar and no Sidebar here).
-  ground: () => ({
-    x: 0,
-    y: 0,
-    width: window.innerWidth,
-    height: window.innerHeight - STATUS_BAR_HEIGHT,
-  }),
 });
 // The window's size is the layout's: every page is placed again.
 window.addEventListener("resize", () => {
@@ -114,11 +183,20 @@ function SlotView({ slot }: { readonly slot: Slot }) {
         height: rect.height,
       }}
     >
-      <BrowserOverlay workspaceId={slot.workspaceId} />
-      {/* As the pane draws it over a page an Agent operates (`BrowserPane`). */}
-      {slot.actor === undefined ? null : (
-        <OperatedGuard actor={slot.actor} act={() => undefined} />
-      )}
+      {/* As the page's overlay draws it: over a page an Agent operates
+          the whole place, over any other its pins' marks. */}
+      <div
+        style={{
+          position: "absolute",
+          inset: 0,
+          pointerEvents: slot.actor === undefined ? "none" : "auto",
+        }}
+      >
+        <PageOverlayApp
+          key={slot.actor ?? ""}
+          client={overlayClient(slot.workspaceId, slot.actor)}
+        />
+      </div>
     </div>
   );
 }

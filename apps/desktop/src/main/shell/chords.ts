@@ -230,6 +230,15 @@ export type ChordEffect =
 	| { readonly kind: "open-help" }
 	| { readonly kind: "quit" }
 	| { readonly kind: "orchestrator-recheck" }
+	/**
+	 * The task open over the board deleted, asked first
+	 * (`main/shell/taskDeletion.ts`): with its worktrees, or only the task.
+	 */
+	| {
+			readonly kind: "delete-task";
+			readonly taskId: number;
+			readonly worktree: boolean;
+	  }
 	/** The Orchestrator screen, with its request composer open. */
 	| { readonly kind: "orchestrator-request" }
 	| { readonly kind: "orchestrator-memory" }
@@ -379,6 +388,20 @@ export function copyLinkOf(snapshot: AppSnapshotWire): string | undefined {
 			);
 		}
 	}
+}
+
+/**
+ * The task open over the board while the Orchestrator row is selected: its
+ * page, or its node's popover (`t12`). What `delete_task` acts on, as
+ * `copyLinkOf` reads it.
+ */
+export function taskInView(snapshot: AppSnapshotWire): number | undefined {
+	if (snapshot.selection.context.kind !== "orchestrator") return undefined;
+	const view = snapshot.orchestratorView?.view;
+	if (view?.kind === "task") return view.id;
+	const ref = view?.kind === "graph" ? view.popover : undefined;
+	const id = ref === undefined ? undefined : /^t([1-9]\d*)$/u.exec(ref)?.[1];
+	return id === undefined ? undefined : Number(id);
 }
 
 /** The Agent the selection is on, or nothing when it is on a row. */
@@ -711,6 +734,17 @@ export function resolveChord(
 			return snapshot.orchestratorAgentId === undefined
 				? undefined
 				: { kind: "orchestrator-recheck" };
+		case "delete_task":
+		case "delete_task_and_worktree": {
+			const taskId = taskInView(snapshot);
+			return taskId === undefined
+				? undefined
+				: {
+						kind: "delete-task",
+						taskId,
+						worktree: commandId === "delete_task_and_worktree",
+					};
+		}
 		case "orchestrator_request":
 			return { kind: "orchestrator-request" };
 		case "orchestrator_memory":

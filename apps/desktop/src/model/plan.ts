@@ -582,6 +582,10 @@ export class Plan {
       if (cards === undefined) continue;
       if (cards.unread.length > 0)
         return `%${String(task)} のカード ${cards.unread[0]!} はまだ GitHub から読めていないので、タスクが止まっているか分かりません。少ししてからやり直してください`;
+      // A fact of its step not read yet (a pull request's details): being
+      // read now, never a verdict either way.
+      if (cards.state.kind === "unknown")
+        return `%${String(task)} のワークフローの工程を決める事実 (pull request の詳細など) をまだ GitHub から読み込み中なので、タスクが止まっているか分かりません。少ししてからやり直してください`;
       if (cards.state.kind === "workable")
         return `%${String(task)} には進められるカード (開いていて、ワークフローの状態が止めていない) があります。待つのではなく進めてください`;
       if (cards.state.kind === "closed")

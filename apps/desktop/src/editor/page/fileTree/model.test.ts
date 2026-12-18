@@ -1,10 +1,9 @@
+import { freeName, transferPlan } from "../../../model/fileTreeCommands";
 import { describe, expect, it } from "vitest";
 import type { Key } from "../../core/types";
 import {
-  createTarget,
   cursorIndex,
   dropFolder,
-  dropMoves,
   findRow,
   initialTree,
   renamed,
@@ -213,19 +212,12 @@ describe("the file tree's keys", () => {
     expect(top.effects).toEqual([{ type: "list", directories: ["/"] }]);
   });
 
-  it("a r d R / q ask the page, each about the cursor's row", () => {
+  it("R / q ask the page; the file operations are not list keys", () => {
     const s = keys(tree(), "j", "l").state; // on src/
-    expect(keys(s, "a").effects).toEqual([
-      { type: "create", directory: "/w/src" },
-    ]);
-    const onFile = keys(s, "j", "j").state; // a.ts
-    expect(createTarget(onFile)).toBe("/w/src");
-    expect(keys(onFile, "r").effects).toEqual([
-      { type: "rename", path: "/w/src/a.ts" },
-    ]);
-    expect(keys(onFile, "d").effects).toEqual([
-      { type: "delete", path: "/w/src/a.ts" },
-    ]);
+    // `a` `r` `d` are the `files` table's (`tree.ts`), not the list's.
+    expect(keys(s, "a").beep).toBe(true);
+    expect(keys(s, "r").beep).toBe(true);
+    expect(keys(s, "d").beep).toBe(true);
     expect(keys(s, "R").effects).toEqual([
       { type: "list", directories: ["/w", "/w/src"] },
     ]);
@@ -290,49 +282,35 @@ describe("a drop on the tree (#324)", () => {
   });
 
   it("moves into another folder, stays in its own, and never into itself", () => {
-    const s = tree();
-    expect(
-      dropMoves(
-        s,
-        ["/w/README.md", "/w/src/a.ts", "/w/src"],
-        "/w/docs",
-        "move",
-      ),
-    ).toEqual([
-      { kind: "go", from: "/w/README.md", to: "/w/docs/README.md" },
-      { kind: "go", from: "/w/src/a.ts", to: "/w/docs/a.ts" },
-      { kind: "go", from: "/w/src", to: "/w/docs/src" },
-    ]);
-    expect(dropMoves(s, ["/w/src/a.ts"], "/w/src", "move")).toEqual([
-      { kind: "stay", from: "/w/src/a.ts" },
-    ]);
-    expect(dropMoves(s, ["/w/src"], "/w/src/lib", "move")).toEqual([
-      {
-        kind: "refused",
-        from: "/w/src",
-        why: "src をそれ自身の中に移動することはできません",
-      },
-    ]);
+    expect(transferPlan("/w/README.md", "/w/docs", "move")).toEqual({
+      kind: "go",
+    });
+    expect(transferPlan("/w/src/a.ts", "/w/src", "move")).toEqual({
+      kind: "stay",
+    });
+    // A copy into its own folder goes: under a free name.
+    expect(transferPlan("/w/src/a.ts", "/w/src", "copy")).toEqual({
+      kind: "go",
+    });
+    expect(transferPlan("/w/src", "/w/src/lib", "move")).toEqual({
+      kind: "refused",
+      why: "src をそれ自身の中に移動することはできません",
+    });
+    expect(transferPlan("/w/src", "/w/src", "copy")).toEqual({
+      kind: "refused",
+      why: "src をそれ自身の中にコピーすることはできません",
+    });
   });
 
-  it("refuses a name the folder has, never overwriting it, a copy into its own folder too", () => {
-    const s = tree();
-    expect(
-      dropMoves(s, ["/w/src/lib/x.ts", "/Users/me/a.ts"], "/w/src", "copy"),
-    ).toEqual([
-      { kind: "go", from: "/w/src/lib/x.ts", to: "/w/src/x.ts" },
-      {
-        kind: "refused",
-        from: "/Users/me/a.ts",
-        why: "src に a.ts がすでにあります (上書きしません)",
-      },
-    ]);
-    expect(dropMoves(s, ["/w/README.md"], "/w", "copy")).toEqual([
-      {
-        kind: "refused",
-        from: "/w/README.md",
-        why: "w に README.md がすでにあります (上書きしません)",
-      },
-    ]);
+  it("takes a free name as Finder does, never one the folder has", async () => {
+    const has = (names: string[]) => (name: string) => names.includes(name);
+    expect(await freeName("a.txt", has([]))).toBe("a.txt");
+    expect(await freeName("a.txt", has(["a.txt"]))).toBe("a copy.txt");
+    expect(await freeName("a.txt", has(["a.txt", "a copy.txt"]))).toBe(
+      "a copy 2.txt",
+    );
+    expect(await freeName("src", has(["src"]))).toBe("src copy");
+    expect(await freeName(".env", has([".env"]))).toBe(".env copy");
+    expect(await freeName("a.tar.gz", has(["a.tar.gz"]))).toBe("a.tar copy.gz");
   });
 });

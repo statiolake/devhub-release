@@ -17,6 +17,7 @@
 
 import type { AgentStart, Direction } from "../../model/paneCommands.js";
 import type {
+	FixWord,
 	MoveTo,
 	PageKind,
 	Rendering,
@@ -92,6 +93,8 @@ export interface Pane {
 	readonly bound?: string;
 	/** Its tab is locked: its panes and their arrangement do not change. */
 	readonly locked?: true;
+	/** Its size is kept whatever becomes of the other panes (`pane fix`). */
+	readonly fixed?: true;
 	/**
 	 * It receives its tab's broadcast: what the person types in any of the
 	 * tab's terminals is written to it (`pane broadcast`).
@@ -456,8 +459,13 @@ export interface PaneLayout {
 		pane: string,
 		size: { readonly width?: PaneSize; readonly height?: PaneSize },
 	): Promise<void>;
-	/** Make the panes of the tab on screen equal. */
+	/** Make the panes of the tab on screen equal (a fixed pane keeps its size). */
 	equalize(workspaceId: string): Promise<void>;
+	/**
+	 * Fix the pane's size, or free it (`model/layoutTree.ts` `fixSize`):
+	 * whether it is fixed now.
+	 */
+	fix(workspaceId: string, pane: string, to: FixWord): Promise<boolean>;
 	/** Fill the tab with the pane, or put it back. */
 	zoom(workspaceId: string, pane: string): Promise<void>;
 	/**

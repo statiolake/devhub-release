@@ -185,7 +185,7 @@ describe('a member\'s notification is the fact and the one next step (docs/orche
 			`システム: %12: https://github.com/o/app/pull/9 (head abc1234) の CI が失敗しています。ログで原因を確かめ、任された範囲で判断して対応してください。\n${injected("trouble_line", { WHAT: "通知" })}`,
 		);
 		expect(delivered.gated.split("\n")).toEqual([
-			"システム: (まだ番ではありません: 前が未了: %3。番が来るまで、この件には対応しなくてかまいません)",
+			"システム: (待機中: 前が未了: %3。待っている間 DevHub は催促しませんが、この件で進められることがあれば進めてください)",
 			"%12: https://github.com/o/app/pull/9 (head abc1234) の CI が失敗しています。ログで原因を確かめ、任された範囲で判断して対応してください。",
 			injected("trouble_line", { WHAT: "通知" }),
 		]);

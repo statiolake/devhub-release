@@ -28,7 +28,12 @@ import {
   PageSurface,
   type ExtensionPage,
 } from "../../editor/page/extensionPage/surface";
-import { usePageHost, type PageHostRegion } from "./pageHostBridge";
+import {
+  PageHostProvider,
+  usePageHost,
+  type PageHostRegion,
+} from "./pageHostBridge";
+import { useModel } from "../model/documentModel";
 import { documentCommands } from "../window/documentCommands";
 
 /** Each Workspace's surface, by its region instance: made on first use. */
@@ -94,13 +99,20 @@ export function pageHostSurface({
  * (`main/pane/extensionPages.ts`): opened on the Workspace's port when it is
  * first drawn and kept open while it is placed, shown while its place is
  * on screen, and given the keys as a tab's page is.
+ *
+ * `id` is the page's on the port, its repository unless said: a page
+ * drawn in two places at once (its pane, and the card over a status item,
+ * `StatusPageCard`) is two pages of one extension, each opened and closed
+ * on its own.
  */
 export function ExtensionPageFrame({
   repository,
+  id = repository,
   title,
   visible,
 }: {
   readonly repository: string;
+  readonly id?: string;
   readonly title: string;
   readonly visible: boolean;
 }) {
@@ -108,38 +120,85 @@ export function ExtensionPageFrame({
   const surface = pageHostSurface(region);
   const [, opened] = useReducer((n: number) => n + 1, 0);
   useEffect(() => {
-    surface.open(repository, repository);
+    surface.open(id, repository);
     opened();
     return () => {
-      surface.close(repository);
+      surface.close(id);
     };
-  }, [surface, repository]);
+  }, [surface, id, repository]);
   if (!visible) return null;
-  return <PageHostPage repository={repository} title={title} />;
+  return <PageHostPage id={id} title={title} />;
+}
+
+/**
+ * An extension's page in the card a status item opens over itself
+ * (`StatusItem.card`, the manifest's `statusPage`): the same page as its
+ * pane, drawn the same way on the Workspace's port, as a page of its own
+ * (`status:<owner/repo>`) that is open while the card is. The card's size
+ * and its keys' coming and going are the status bar's.
+ */
+export function StatusPageCard({
+  workspaceId,
+  repository,
+  title,
+}: {
+  readonly workspaceId: string;
+  readonly repository: string;
+  readonly title: string;
+}) {
+  // The Workspace's port: main makes it once the Workspace's tree is shown,
+  // which it is while its status bar is.
+  const instance = useModel(
+    ["arrangement"],
+    ({ arrangement }) =>
+      arrangement?.sides.find((one) => one.workspaceId === workspaceId)
+        ?.instance,
+  );
+  return (
+    <div className="status-page-card">
+      {instance === undefined ? (
+        <div className="devhub-extension-page-status" role="status">
+          {title} を準備中…
+        </div>
+      ) : (
+        <PageHostProvider instance={instance}>
+          <ExtensionPageFrame
+            repository={repository}
+            id={`status:${repository}`}
+            title={title}
+            visible
+          />
+        </PageHostProvider>
+      )}
+    </div>
+  );
 }
 
 /** The page in front: drawn, shown, and given the keys. */
 function PageHostPage({
-  repository,
+  id,
   title,
 }: {
-  readonly repository: string;
+  readonly id: string;
   readonly title: string;
 }) {
   const region = usePageHost();
   const surface = pageHostSurface(region);
-  const page: ExtensionPage | undefined = surface.pages.get(repository);
+  const page: ExtensionPage | undefined = surface.pages.get(id);
   const host = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
     if (page === undefined) return;
     page.setShown(true);
     host.current?.focus();
-    // A web frame gives the keys back to the tab.
-    surface.onLeaveFrame = () => {
+    // A web frame gives the keys back to the page it is in.
+    const leave = () => {
       host.current?.focus();
     };
+    const before = surface.onLeaveFrame;
+    surface.onLeaveFrame = leave;
     return () => {
       page.setShown(false);
+      if (surface.onLeaveFrame === leave) surface.onLeaveFrame = before;
     };
   }, [page, surface]);
   if (page === undefined) return null;

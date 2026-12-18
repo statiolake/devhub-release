@@ -6,8 +6,10 @@
  *
  * Pure: the surface (`ControlTerminalSurface.tsx`) holds the mode, draws
  * its cursor and selection as DevHub's selection (`selection.ts`), scrolls
- * the view's history and copies. A selection is of what the view shows:
- * its beginning stays at the view's edge when its text scrolls out.
+ * the view's history and copies. The cursor is on the screen; where the
+ * selection began is in the engine's rows (`VtFrame.top`), so it stays on
+ * its text as the view scrolls, however far, and the whole selection is
+ * copied, the rows that left the screen too.
  */
 
 import { wordAt, type Cell, type Rows, type Selection } from "./selection";
@@ -15,7 +17,10 @@ import { wordAt, type Cell, type Rows, type Selection } from "./selection";
 export interface ScrollMode {
   /** Where the cursor is, in the view's cells. */
   readonly cursor: Cell;
-  /** Where the selection began, once `v` or `V` began one. */
+  /**
+   * Where the selection began, once `v` or `V` began one: in the engine's
+   * rows (the screen's row plus `top`), not the screen's.
+   */
   readonly anchor?: Cell;
   readonly unit: "cell" | "line";
 }
@@ -56,29 +61,16 @@ function clamp(cell: Cell, rows: Rows): Cell {
   };
 }
 
-/** What the surface draws for the mode: the cursor's cell, or the selection to it. */
-export function scrollModeSelection(mode: ScrollMode): Selection {
-  return {
-    anchor: mode.anchor ?? mode.cursor,
-    head: mode.cursor,
-    unit: mode.anchor === undefined ? "cell" : mode.unit,
-  };
-}
-
 /**
- * The view moved `moved` rows through the history (down positive): the
- * cursor stays where it is on screen, the selection's beginning goes with
- * its text as far as the view's edge.
+ * What the surface draws and copies for the mode, in the engine's rows: the
+ * cursor's cell, or the selection to it. `top`: the screen's first row.
  */
-export function scrollModeScrolled(
-  mode: ScrollMode,
-  moved: number,
-  rows: Rows,
-): ScrollMode {
-  if (mode.anchor === undefined) return mode;
+export function scrollModeSelection(mode: ScrollMode, top = 0): Selection {
+  const head = { x: mode.cursor.x, y: mode.cursor.y + top };
   return {
-    ...mode,
-    anchor: clamp({ x: mode.anchor.x, y: mode.anchor.y - moved }, rows),
+    anchor: mode.anchor ?? head,
+    head,
+    unit: mode.anchor === undefined ? "cell" : mode.unit,
   };
 }
 
@@ -100,11 +92,15 @@ function firstInk(rows: Rows, y: number): number {
   return 0;
 }
 
-/** One key in the mode. A key that means nothing here changes nothing. */
+/**
+ * One key in the mode. A key that means nothing here changes nothing.
+ * `top`: the screen's first row in the engine's, where `v` and `V` begin.
+ */
 export function scrollModeKey(
   mode: ScrollMode,
   { key, ctrl }: ScrollKey,
   rows: Rows,
+  top = 0,
 ): ScrollStep {
   const last = rows.height - 1;
   const at = (cursor: Cell, scroll?: number): ScrollStep => ({
@@ -208,7 +204,8 @@ export function scrollModeKey(
       // The same key again puts the selection away; the other changes its unit.
       if (mode.anchor !== undefined && mode.unit === unit)
         return { mode: { cursor: mode.cursor, unit: "cell" } };
-      return { mode: { ...mode, anchor: mode.anchor ?? mode.cursor, unit } };
+      const anchor = mode.anchor ?? { x, y: y + top };
+      return { mode: { ...mode, anchor, unit } };
     }
     case "y":
     case "Enter":

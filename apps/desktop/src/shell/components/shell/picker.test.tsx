@@ -30,6 +30,7 @@ function renderPicker(overrides: Partial<React.ComponentProps<typeof Picker>>) {
   const onCancel = vi.fn();
   render(
     <Picker
+      preview="none"
       title="新規エージェント"
       question="Which agent profile should the new agent start from?"
       items={ITEMS}
@@ -530,26 +531,72 @@ describe("the picker", () => {
     ).toBeVisible();
   });
 
-  it("keeps a preview's room once a row of its source had one, whatever rows come after (#320)", () => {
+  describe("the preview column is the source's declaration (#320)", () => {
     const previewed: readonly PickerItem[] = [
       { ...ITEMS[0]!, preview: { kind: "text", text: "a".repeat(400) } },
       ITEMS[1]!,
     ];
     const props = {
-      title: "新規エージェント",
-      question: "Which agent profile should the new agent start from?",
-      emptyNoMatch: "No agent profiles match.",
+      title: "新しいタブ",
+      question: "What opens in the new tab?",
+      emptyNoMatch: "Nothing matches.",
       onChoose: vi.fn(),
       onCancel: vi.fn(),
     };
-    const { rerender } = render(<Picker {...props} items={ITEMS} />);
-    const aside = () => document.querySelector(".picker-body.has-aside");
-    expect(aside()).toBeNull();
-    rerender(<Picker {...props} items={previewed} />);
-    expect(aside()).not.toBeNull();
-    // The rows with a preview gone: the column stays, empty.
-    rerender(<Picker {...props} items={ITEMS} />);
-    expect(aside()).not.toBeNull();
+    const column = () => document.querySelector(".picker-aside");
+    // What the sheet's layout could hang on: its own class and style, and
+    // its layer's.
+    const sheet = () => {
+      const picker = document.querySelector<HTMLElement>(".picker")!;
+      const layer = picker.parentElement!;
+      return {
+        picker: [picker.className, picker.getAttribute("style")],
+        layer: [layer.className, layer.getAttribute("style")],
+      };
+    };
+
+    it("a source with a preview has its column from the first frame, before any row, and keeps it as rows come and go", () => {
+      const { rerender } = render(
+        <Picker {...props} preview="rows" items={[]} />,
+      );
+      expect(document.querySelector(".picker.has-preview")).not.toBeNull();
+      expect(column()).not.toBeNull();
+      const opened = sheet();
+      // Rows without a preview: the column stays, empty — not a collapse.
+      rerender(<Picker {...props} preview="rows" items={ITEMS} />);
+      expect(column()).not.toBeNull();
+      expect(sheet()).toEqual(opened);
+      rerender(<Picker {...props} preview="rows" items={previewed} />);
+      expect(column()).toHaveTextContent("a".repeat(400));
+      expect(sheet()).toEqual(opened);
+      rerender(<Picker {...props} preview="rows" items={ITEMS} />);
+      expect(column()).not.toBeNull();
+      expect(sheet()).toEqual(opened);
+    });
+
+    it("a source that draws its own column has it before anything about a row exists", () => {
+      render(
+        <Picker
+          {...props}
+          preview={{ aside: <p>the source's own</p> }}
+          items={[]}
+        />,
+      );
+      expect(column()).toHaveTextContent("the source's own");
+      expect(document.querySelector(".picker.has-preview")).not.toBeNull();
+    });
+
+    it("a source without a preview never has the column, even when a row carries one: the row's preview is not drawn", () => {
+      const { rerender } = render(
+        <Picker {...props} preview="none" items={[]} />,
+      );
+      const opened = sheet();
+      rerender(<Picker {...props} preview="none" items={previewed} />);
+      expect(column()).toBeNull();
+      expect(document.querySelector(".picker.has-preview")).toBeNull();
+      expect(screen.queryByText("a".repeat(400))).toBeNull();
+      expect(sheet()).toEqual(opened);
+    });
   });
 
   it("numbers a question that is one of several, and only then", () => {

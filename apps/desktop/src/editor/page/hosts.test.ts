@@ -895,6 +895,31 @@ describe("a server's word in the status bar", () => {
       "copilot（実行中、ui）: ready\nPlan: individual\nCode completions: 12% used",
     );
   });
+
+  it("names the page a press opens over it, its part's extension's (statusPage)", async () => {
+    const { hosts, attach } = setup();
+    const ui = attach("ui", [
+      {
+        name: "copilot",
+        languages: ["*"],
+        state: "running",
+        statusPage: "octo/copilot.devhub",
+      },
+    ]);
+    await settle();
+    const model = createModel("a\n");
+    monaco.editor.setModelLanguage(model, "rust");
+    hosts.documents([doc(1, model)]);
+    await settle();
+    ui.rpc.notify("lsp/standing", {
+      doc: ui.id("/w/1.rs"),
+      servers: [{ name: "copilot", state: "running" }],
+    });
+    await settle();
+    const item = hosts.status("rust", 1).servers?.items[0];
+    expect(item?.page).toBe("octo/copilot.devhub");
+    expect(item?.command).toBeUndefined();
+  });
 });
 
 describe("a server's gate (enabledBy)", () => {

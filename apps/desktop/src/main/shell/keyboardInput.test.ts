@@ -204,6 +204,7 @@ function host(zoomActs = true) {
 		openHelp: record("openHelp"),
 		quit: record("quit"),
 		recheckOrchestrator: record("recheckOrchestrator"),
+		deleteTask: record("deleteTask"),
 		openCommandLine: record("openCommandLine"),
 		copyLink: record("copyLink"),
 	};

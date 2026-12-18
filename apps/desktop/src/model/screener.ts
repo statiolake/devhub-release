@@ -21,8 +21,12 @@ import {
   type Escalation,
   type ScreenerVerdict,
 } from "./escalations.js";
-import { SCREENER_CARDS, SCREENER_CRITERIA } from "./ruleCards.js";
-import { concernsBlock } from "./escalationBrief.js";
+import {
+  SCREENER_CARDS,
+  SCREENER_CRITERIA,
+  SCREENER_ORDER,
+} from "./ruleCards.js";
+import { STEP_FACTS_NAME, concernsBlock } from "./escalationBrief.js";
 
 /** The label of the summary section of the screener's reply. */
 const SUMMARY_LABEL = "要約:";
@@ -36,27 +40,27 @@ export type ScreenedText = Pick<
   | "links"
   | "linkLabels"
   | "recommendation"
-  | "step"
   | "suppress"
 >;
 
 /**
  * The screener's question about `escalation`, `attachments` files with it,
- * and what DevHub's pre-checks found (`concerns`, `model/escalationBrief.ts`):
- * put to it to weigh with the rest, never a verdict of their own.
+ * its task's step facts (`steps`, `stepFactsLine`: said in every case, so
+ * criterion 4 is never guessed at) and what DevHub's pre-checks found
+ * (`concerns`, `model/escalationBrief.ts`): put to it to weigh with the
+ * rest, never a verdict of their own.
  */
 export function screenerPrompt(
   escalation: ScreenedText,
   attachments: number,
+  steps: string,
   concerns: readonly string[] = [],
 ): string {
-  const { selfContained, worth, toMaster } = SCREENER_CRITERIA;
+  const { selfContained, worth, toMaster, stepless } = SCREENER_CRITERIA;
   const about =
-    escalation.step !== undefined
-      ? `ワークフローの工程「${escalation.step}」の承認`
-      : escalation.suppress !== undefined
-        ? `イベント ${escalation.suppress.event}${escalation.suppress.subject === "" ? "" : ` (${escalation.suppress.subject})`} の通知を止める許し`
-        : "問い";
+    escalation.suppress !== undefined
+      ? `イベント ${escalation.suppress.event}${escalation.suppress.subject === "" ? "" : ` (${escalation.suppress.subject})`} の通知を止める許し`
+      : "問い";
   const options = escalation.question.options ?? [];
   return [
     "あなたはスクリーナー。チームのメンバーが上げたエスカレーション (マスターへの問い) を、下の文面だけで審査する。ツールは使わない。経緯は知らなくてよい: 文面だけで判断できるかを見るのが仕事。",
@@ -65,14 +69,15 @@ export function screenerPrompt(
     `1. ${selfContained.ja}。`,
     `2. ${worth.ja}。`,
     `3. ${toMaster.ja}。`,
+    `4. ${stepless.ja}。基準 4 を当てはめるのは、下の「${STEP_FACTS_NAME}」がそう言うとき (承認待ちの工程があるとき) だけ。ほかのときに --step を付けて上げ直すよう求めてはいけない。`,
+    "",
+    `${SCREENER_ORDER.ja}。`,
     "",
     "判定 (どれか 1 つ):",
     ...SCREENER_VERDICTS.map(
       (verdict) => `- ${verdict}: ${SCREENER_CARDS[verdict].when.ja}。`,
     ),
-    ...(escalation.step === undefined &&
-    escalation.suppress === undefined &&
-    options.length === 0
+    ...(escalation.suppress === undefined && options.length === 0
       ? [
           "",
           "ボタンがなく、答えが選べる問いなら、理由の末尾に「--option で選択肢を付けるとマスターはボタンで答えられる」と添えてよい。これは提案で、差し戻す理由にはしない。",
@@ -84,6 +89,8 @@ export function screenerPrompt(
           "",
           "通知を止める許しの問いは、まず通知の読み違いでないかを確かめる: その通知 (CI の失敗、レビューのスレッド、作業が止まっている等) はメンバーの次の一手で消せるものではないか。メンバーが「自分のせいではない」「することがない」と取り違えているだけなら return で正しい一手を返す。本当に対応できない・不要な通知 (外の都合で長く続く、タスクと関係がない) で、止めてよいかがマスターにしか決められないときだけ master に上げる。リーダーが決められるなら leader。",
         ]),
+    "",
+    steps,
     ...(concerns.length === 0 ? [] : ["", concernsBlock(concerns)]),
     "",
     `答え方: 1 行目に判定の語だけ (${SCREENER_VERDICTS.join(" / ")})。2 行目に理由を日本語で 1 文。3 行目に「${SUMMARY_LABEL}」とだけ書き、4 行目から 3 行以内でこのエスカレーションの要約を日本語で: マスターに何を決めてほしいか、その拠り所 (効いている事実)、選択肢。要約は判定によらず必ず書く。ほかには何も書かない。`,

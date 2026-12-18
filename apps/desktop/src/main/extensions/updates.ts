@@ -5,6 +5,7 @@
  * window's Update button writes `version` ([decision] 5).
  */
 
+import type { UpdateAsk } from "../../ipc/extensions.js";
 import { EXTENSION_ASSET, type RunGh } from "./install.js";
 
 export type UpdateAnswer =
@@ -58,7 +59,10 @@ export async function checkUpdate(
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
-/** Asks each repository at most daily, unless told (the window opening). */
+/**
+ * Asks each repository at most daily, unless told to now (the window
+ * opening) or not at all (`known`: the window's first rows).
+ */
 export class UpdateChecker {
 	readonly #gh: RunGh;
 	readonly #now: () => number;
@@ -75,16 +79,13 @@ export class UpdateChecker {
 	async check(
 		repository: string,
 		installedTag: string,
-		force: boolean,
-	): Promise<UpdateAnswer> {
+		ask: UpdateAsk,
+	): Promise<UpdateAnswer | undefined> {
 		const known = this.#answers.get(repository);
-		if (
-			!force &&
-			known !== undefined &&
-			known.tag === installedTag &&
-			this.#now() - known.at < DAY_MS
-		) {
-			return known.answer;
+		const had = known?.tag === installedTag ? known : undefined;
+		if (ask === "known") return had?.answer;
+		if (ask === "daily" && had !== undefined && this.#now() - had.at < DAY_MS) {
+			return had.answer;
 		}
 		const answer = await checkUpdate(this.#gh, repository, installedTag);
 		// A failure is not remembered for a day.

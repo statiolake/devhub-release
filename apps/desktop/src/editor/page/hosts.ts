@@ -285,9 +285,14 @@ export interface ServerItem {
   /**
    * The command a press runs, as a binding names it
    * (`ext:<owner/repo>:<id>`): its part's (`LspServerInfo.statusCommand`).
-   * Without one, a press runs `:lsp info`.
+   * Without one (nor a page), a press runs `:lsp info`.
    */
   readonly command?: string;
+  /**
+   * The extension (`owner/repo`) whose page a press opens in a card over
+   * the word (`LspServerInfo.statusPage`). Never with `command`.
+   */
+  readonly page?: string;
 }
 
 /** The status bar's items of the hosts (`StatusBar.servers`, `.hosts`). */
@@ -877,11 +882,13 @@ export class PageHosts {
     const statuses = new Map<string, LspServerStatus>();
     const working = new Set<string>();
     const commands = new Map<string, string>();
+    const pages = new Map<string, string>();
     for (const connection of this.#connections.values()) {
       for (const one of connection.servers ?? []) {
         if (one.status !== undefined) statuses.set(one.name, one.status);
         if (one.statusCommand !== undefined)
           commands.set(one.name, one.statusCommand);
+        if (one.statusPage !== undefined) pages.set(one.name, one.statusPage);
       }
       for (const [name, work] of connection.progress)
         if (work.size > 0) working.add(name);
@@ -898,6 +905,7 @@ export class PageHosts {
             servers: {
               items: servers.map((one) => {
                 const command = commands.get(one.name);
+                const page = pages.get(one.name);
                 return {
                   name: one.name,
                   state: serverState(
@@ -907,6 +915,7 @@ export class PageHosts {
                   ),
                   detail: said(one),
                   ...(command === undefined ? {} : { command }),
+                  ...(page === undefined ? {} : { page }),
                 };
               }),
               detail: [...servers.map(said), ...view.problems].join("\n"),

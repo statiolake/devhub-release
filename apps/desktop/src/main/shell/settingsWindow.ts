@@ -808,8 +808,10 @@ function registerIpc(): void {
 	});
 
 	handle(SETTINGS_CHANNELS.themes, () => requireThemes().themes());
-	handle(EXTENSION_CHANNELS.status, (_event, refresh: unknown) =>
-		requireExtensions().status(refresh === true),
+	handle(EXTENSION_CHANNELS.status, (_event, updates: unknown) =>
+		requireExtensions().status(
+			updates === "known" || updates === "now" ? updates : "daily",
+		),
 	);
 	handle(
 		EXTENSION_CHANNELS.install,

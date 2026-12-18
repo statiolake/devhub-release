@@ -393,7 +393,7 @@ class CdpSession {
 				if (!agentNavigable(url))
 					throw new Error(`Target.createTarget: ${notNavigableMessage(url)}`);
 				const tab = await this.browser.control.held("Target.createTarget", () =>
-					this.browser.openTab(url, { activate: true }),
+					this.browser.openTab(url, { disposition: "foreground" }),
 				);
 				this.browser.touch(tab, this.agentId);
 				this.browser.audit.record({

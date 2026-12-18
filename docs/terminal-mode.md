@@ -568,14 +568,21 @@ run of word characters, of blanks, or one of Ghostty's boundary characters
 whole at either edge, and a word or line goes on across a soft wrap (the
 frames say which rows wrap, `VtRow.wrapped`). Its text is each wide
 character once, wrapped rows joined, other rows ending in a newline with
-trailing blanks dropped. It goes when a key is typed for the program, a
+trailing blanks dropped. Its ends are in the engine's rows, the history
+first (`VtFrame.top` is the screen's first), so it stays on its text as the
+view scrolls or the output moves it, and may reach past the screen: what
+is on the screen is drawn, and the whole is copied. It goes when a key is typed for the program, a
 click elsewhere, the terminal changing size, or the program rewriting its
 text (a row redrawn with the same text keeps it). Nothing of it reaches the
 program.
 
 **Copying.** Cmd+C (the Edit menu's Copy, aimed at the terminal's
 textarea), and Ctrl+Shift+C on Linux, where Ctrl+C is the program's:
-DevHub's selection through `writeClipboard`. A program's own copy (OSC 52)
+DevHub's selection, sent to the pty host (`{ kind: "copy" }`), which reads
+its text from every row the engine keeps (`VtPane.screenRow`), the rows the
+view scrolled past included, by the same reading the page draws by
+(`ipc/terminalSelection.ts`), and hands it back as `clipboard` for
+`writeClipboard`. A program's own copy (OSC 52)
 reaches the clipboard through the machine's stream (`docs/clipboard.md`).
 
 **Links.** The engine reads each cell's OSC 8 link
@@ -639,8 +646,8 @@ came while the view was up is counted on the way down), and the page glides
 the new picture in from where the old one stood (`scrollGlide.ts`, 120 ms):
 a notch is one glide, one way, resting on a whole row. Output moving the
 screen is not a scroll and is not glided. A selection moves with its text
-as the view scrolls, and goes once that text leaves the screen
-(`selection.ts`, `scrolledBy`). `test/app/terminal-scroll.mjs` measures it
+as the view scrolls, past the screen too, and is copied whole (`VtFrame.top`,
+"Copying" above). `test/app/terminal-scroll.mjs` measures it
 in the app, frame by frame: within two frames of the wheel, one way, one
 glide per notch, onto a row, and down past the output that came meanwhile.
 

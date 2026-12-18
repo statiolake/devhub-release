@@ -12,7 +12,7 @@
  * the moment the app is ready, and every handler set after that answers
  * through `allowsAgentsMicrophone` first and its own logic for everything
  * else. A browser's pages are in partitions of their own
- * (`main/browser/webviews.ts`), whose handlers are not these.
+ * (`main/browser/pagePolicy.ts`), whose handlers are not these.
  */
 
 import type { Session, WebContents } from "electron";

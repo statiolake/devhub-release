@@ -256,4 +256,46 @@ describe("a PTY's view in the pty host", () => {
 		v.receive({ kind: "wheel", lines: 5 });
 		expect(moved()).toEqual([]);
 	});
+
+	it("copies a selection from every row the engine keeps: the rows the view scrolled past too", async () => {
+		const stream = new FakeStream();
+		// 30 lines on a screen of 4, and a line that wraps across two rows.
+		stream.screen = [
+			...Array.from({ length: 30 }, (_, n) => `line ${String(n)}`),
+			"abcdefghijklmnopqrstuvwxyz",
+			"end",
+		].join("\r\n");
+		const { v, frames, posted } = view(stream);
+		await settle();
+		frames.run();
+		const tops = () =>
+			posted.flatMap((m) => (m.kind === "pane" ? [m.frame.top] : []));
+		// The screen's first row in the engine's: 33 rows kept, 4 on screen.
+		expect(tops().at(-1)).toBe(29);
+		for (const m of posted)
+			if (m.kind === "pane") v.receive({ kind: "ack", seq: m.seq });
+		v.receive({ kind: "wheel", lines: -10 });
+		frames.run();
+		expect(tops().at(-1)).toBe(19);
+		const before = posted.length;
+		// From "line 2" (far above the screen) to the wrapped line's end
+		// (below it): one clipboard, every row between, the wrap joined.
+		v.receive({
+			kind: "copy",
+			selection: {
+				anchor: { x: 0, y: 2 },
+				head: { x: 5, y: 31 },
+				unit: "cell",
+			},
+		});
+		const copied = posted
+			.slice(before)
+			.flatMap((m) => (m.kind === "clipboard" ? [m.text] : []));
+		expect(copied).toEqual([
+			[
+				...Array.from({ length: 28 }, (_, n) => `line ${String(n + 2)}`),
+				"abcdefghijklmnopqrstuvwxyz",
+			].join("\n"),
+		]);
+	});
 });

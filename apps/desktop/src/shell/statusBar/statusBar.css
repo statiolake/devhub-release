@@ -146,10 +146,12 @@
   color: var(--accent);
 }
 
-/* An item's own card: hung over its item, above the bar. */
+/* An item's own card: hung over its item, above the bar, from the item's
+   edge on its side of the bar (`placeOf`), its tail pointing down at the
+   item's middle. It is the one popover over the bar: a card DevHub draws
+   (GitHub's) and an extension's page (`.status-page-card`) alike. */
 .status-bar-card {
   position: absolute;
-  z-index: var(--z-popover);
   bottom: calc(100% + var(--space-2));
   box-sizing: border-box;
   max-width: calc(100% - 2 * var(--inset));
@@ -157,8 +159,59 @@
   background: var(--raised);
   box-shadow: var(--elevation-float);
   color: var(--primary);
+  /* The bar's type: the card is drawn in the float layer, not in the bar. */
+  font-size: var(--text-small);
   animation: mac-fade-in var(--motion-fast) var(--ease-standard);
   user-select: text;
+}
+
+/* A float of the window's: its tier is in the float layer
+   (`window/floats.ts`), and nowhere else. */
+:where(#floats) .status-bar-card {
+  z-index: var(--z-popover);
+}
+
+.status-bar-card:focus {
+  outline: none;
+}
+
+/* The tail: the card's ground, `--space-3` across and `--space-2` deep,
+   filling the gap down to the bar, its point over the item's middle. */
+.status-bar-card::after {
+  position: absolute;
+  top: 100%;
+  width: var(--space-3);
+  height: var(--space-2);
+  background: inherit;
+  clip-path: polygon(0 0, 100% 0, 50% 100%);
+  content: "";
+}
+
+.status-bar-card[data-edge="right"]::after {
+  right: calc(var(--status-card-tail) - var(--space-3) / 2);
+}
+
+.status-bar-card[data-edge="left"]::after {
+  left: calc(var(--status-card-tail) - var(--space-3) / 2);
+}
+
+/* An extension's page in the card (`StatusPageCard`, the manifest's
+   `statusPage`): one size for every page, since a page fills what it is
+   given and has no size of its own. `--float-width` across and
+   `--float-page-height` tall, never more than the window has room for
+   over the bar; the page's own ground and corners are the card's. */
+.status-page-card {
+  position: relative;
+  overflow: hidden;
+  width: min(var(--float-width), calc(100vw - 2 * var(--gutter)));
+  height: min(
+    var(--float-page-height),
+    calc(
+      100vh - var(--titlebar-height) - var(--statusline-height) - 2 *
+        var(--inset) - var(--space-2)
+    )
+  );
+  border-radius: inherit;
 }
 
 .status-bar-icon svg {

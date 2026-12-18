@@ -1593,33 +1593,6 @@ body.is-resizing-pane-column {
 
 /* Native control height, with enough padding that the hit target stays
    comfortable at every supported text zoom. */
-/* --------------------------------------------------- pickers and dialogs */
-
-.workspace-picker {
-  position: fixed;
-  z-index: var(--z-sheet);
-  inset: 0;
-}
-
-.confirmation-backdrop,
-.workspace-picker,
-.agent-profile-picker {
-  position: fixed;
-  z-index: var(--z-sheet);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  padding: var(--space-6);
-  background: var(--scrim);
-  inset: 0;
-}
-
-.workspace-picker,
-.agent-profile-picker {
-  align-items: flex-start;
-  padding-top: 12vh;
-}
-
 /* -------------------------------------------------------------- terminal */
 
 /* A terminal surface's own rules live with the terminal surface, in

@@ -50,6 +50,7 @@ function harness(initial: DoneWorkspace[]) {
 const done = (overrides: Partial<DoneWorkspace> = {}): DoneWorkspace => ({
 	id: "w",
 	label: "app_12",
+	pinned: false,
 	personAgents: 0,
 	managedAgents: 1,
 	busy: false,
@@ -103,6 +104,19 @@ describe("a managed Workspace whose work is done", () => {
 		run.set([done({ personAgents: 1, managedAgents: 0 })]);
 		run.closer.observe();
 		run.closer.observe();
+		expect(run.released).toEqual(["w"]);
+		expect(run.closed).toEqual([]);
+	});
+
+	it("is never closed when the person opened it too: left to their rows once no managed agent is left", async () => {
+		const run = harness([done({ pinned: true })]);
+		run.closer.observe();
+		await run.fire();
+		expect(run.closed).toEqual([]);
+		expect(run.reasons().get("w")).toBe("人のサイドバーにある");
+		run.set([done({ pinned: true, managedAgents: 0 })]);
+		run.closer.observe();
+		await run.fire();
 		expect(run.released).toEqual(["w"]);
 		expect(run.closed).toEqual([]);
 	});

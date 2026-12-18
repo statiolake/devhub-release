@@ -9,8 +9,15 @@ import {
   readTasksFile,
   withPriorities,
 } from "./taskMigration.js";
-import { isOpen, type Escalation } from "./escalations.js";
 import {
+  APPROVAL_OPTIONS,
+  createEscalation,
+  isOpen,
+  type Escalation,
+} from "./escalations.js";
+import {
+  createTask,
+  EMPTY_TASKS,
   planOf,
   TASKS_FILE_VERSION,
   tasksFromJson,
@@ -1261,5 +1268,65 @@ describe("version 9 → 10: each task records its primary member (migrateTasksV9
     expect(read.tasks[0]!.agents.map((one) => one.agentId)).toEqual(["new"]);
     expect(read.tasks[0]!.primary).toBe("new");
     expect(said.join("\n")).toContain("its conversation s1 goes on as new");
+  });
+});
+
+// statiolake/project-items#349: a step's approval goes straight to the
+// master; one an older DevHub left in screening is put on the board.
+describe("a step's approval held for screening, read back (`readTasksFile`)", () => {
+  it("is on the board as one raised now is: its kind's buttons, its premise the task's, no head; any other kind stays in screening", () => {
+    const member = {
+      title: "公開してよいか",
+      markdown: "本文",
+      origin: "member" as const,
+      screeningBy: "w",
+    };
+    const stored = JSON.parse(
+      JSON.stringify({
+        ...EMPTY_TASKS,
+        nextTask: 3,
+        tasks: [
+          createTask(1, { title: "one" }, 0),
+          createTask(2, { title: "two" }, 0),
+        ],
+        nextEscalation: 3,
+        escalations: [
+          {
+            ...createEscalation(
+              1,
+              { ...member, taskId: 1, kind: "approval", step: "publish" },
+              5,
+            ),
+            screener: {
+              at: 6,
+              verdict: "leader",
+              reason: "代わりに決められる",
+            },
+          },
+          createEscalation(2, { ...member, taskId: 2, kind: "question" }, 5),
+        ],
+      }),
+    ) as unknown;
+    const { file, said, aside } = readTasksFile(stored, "/d/tasks.json", 99);
+    const [approval, question] = file.escalations;
+    expect(approval).not.toHaveProperty("screening");
+    expect(approval).not.toHaveProperty("screener");
+    expect(approval).toMatchObject({
+      kind: "approval",
+      step: "publish",
+      question: { options: APPROVAL_OPTIONS },
+      premise: {
+        tasks: { "1": file.tasks[0]!.premiseRev },
+        branches: {},
+        at: 99,
+      },
+    });
+    expect(question?.screening).toEqual({ by: "w" });
+    expect(said).toEqual([
+      expect.stringMatching(
+        /^!1「公開してよいか」 on %1 \(a step's approval held for screening\) was put on the board/u,
+      ),
+    ]);
+    expect(aside).toBe(`/d/tasks.json.v${String(TASKS_FILE_VERSION)}.migrated`);
   });
 });

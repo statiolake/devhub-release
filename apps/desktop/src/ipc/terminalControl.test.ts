@@ -107,7 +107,9 @@ describe("a view's requests", () => {
 			}).message;
 		expect(wheel(-8)).toEqual({ kind: "wheel", lines: -8 });
 		expect(wheel(3)).toEqual({ kind: "wheel", lines: 3 });
-		for (const bad of [0, 1.5, 5000, "2", undefined])
+		// To either end of the history (the scrollback mode's `g`, `G`, `q`).
+		expect(wheel(1_000_000)).toEqual({ kind: "wheel", lines: 1_000_000 });
+		for (const bad of [0, 1.5, 5_000_000, "2", undefined])
 			expect(() => wheel(bad)).toThrow();
 	});
 

@@ -351,7 +351,9 @@ export interface Commands {
    * Editor's current file and cursor are `ui.active()`. An Editor extension's
    * `:{Ex} {id} args…` passes the words after the id, and `complete` answers
    * them, given those typed so far. A `command.task` entry's command is run
-   * with no words and the task it was chosen on (`context`).
+   * with no words and the task it was chosen on (`context.task`); a
+   * `command.fileTree` entry's with the file tree's paths it was chosen on
+   * (`context.fileTree`).
    */
   register(
     id: string,
@@ -400,9 +402,30 @@ export interface CommandOptions {
   ): readonly string[] | Promise<readonly string[]>;
 }
 
-/** What a `command.task` entry's command runs with: the task it was chosen on. */
-export interface CommandContext {
+/**
+ * What an entry of DevHub's UI runs its command with: a `command.task`
+ * entry's task, or a `command.fileTree` entry's paths. Tell them by key
+ * (`"task" in context`).
+ */
+export type CommandContext = TaskCommandContext | FileTreeCommandContext;
+
+/** A `command.task` entry's: the task it was chosen on. */
+export interface TaskCommandContext {
   readonly task: TaskContext;
+}
+
+/** A `command.fileTree` entry's: the file tree's right-click menu. */
+export interface FileTreeCommandContext {
+  readonly fileTree: FileTreeContext;
+}
+
+/**
+ * The file tree's root and the rows the menu was opened on (one today: the
+ * tree selects one row), absolute paths on the Workspace's machine.
+ */
+export interface FileTreeContext {
+  readonly root: string;
+  readonly paths: readonly string[];
 }
 
 /**
@@ -645,7 +668,8 @@ export interface Languages {
   /**
    * What the server's item in the Editor's status bar says of it: its tone
    * as the item's icon, `text` and `detail` in its tooltip (`Not signed
-   * in`); pressed, the item runs the server's `statusCommand`, or `:lsp
+   * in`); pressed, the item runs the server's `statusCommand`, opens the
+   * extension's page in a card over it (`statusPage`), or runs `:lsp
    * info`. Until it is set again or the part ends;
    * `undefined` clears it. `serving: false` withholds the server while the
    * status holds: DevHub asks it for no feature, as if it provided none

@@ -177,11 +177,11 @@ func TestTellSendsTheWordsAndPrintsJSON(t *testing.T) {
 	})
 	env := localEnv(socket)
 	env["DEVHUB_MACHINE"] = "ssh:box"
-	code, stdout, _ := run(t, []string{"--tell", "--json", "agent", "send", "a1", "-"}, env, "long text\n", false)
+	code, stdout, _ := run(t, []string{"--tell", "--json", "agent", "send", "a1", "--text", "-"}, env, "long text\n", false)
 	if code != 0 || stdout != "{\n  \"ok\": true,\n  \"agent\": \"a1\"\n}\n" {
 		t.Fatalf("code %d stdout %q", code, stdout)
 	}
-	words := []any{"--json", "agent", "send", "a1", "-"}
+	words := []any{"--json", "agent", "send", "a1", "--text", "-"}
 	sent := requests()
 	first := map[string]any{"kind": "tell", "argv": words, "cwd": "/work/repo", "home": "/home/u", "machine": "ssh:box"}
 	second := map[string]any{"kind": "tell", "argv": words, "cwd": "/work/repo", "home": "/home/u", "machine": "ssh:box", "stdin": "long text\n"}
@@ -227,7 +227,7 @@ func TestTellRefusals(t *testing.T) {
 	if code != 1 || stdout != "{\"ok\":false,\"error\":\"no such agent.\"}\n" || stderr != "no such agent.\n" {
 		t.Errorf("code %d stdout %q stderr %q", code, stdout, stderr)
 	}
-	code, _, stderr = run(t, []string{"--tell", "agent", "send", "a", "-"}, localEnv(socket), "", true)
+	code, _, stderr = run(t, []string{"--tell", "agent", "send", "a", "--text", "-"}, localEnv(socket), "", true)
 	if code != 2 || !strings.Contains(stderr, "何も渡されていません") {
 		t.Errorf("code %d stderr %q", code, stderr)
 	}

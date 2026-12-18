@@ -1074,12 +1074,13 @@ describe("messages waiting to be sent", () => {
     expect(item("and the docs")).toHaveTextContent("未送信: the host is gone");
   });
 
-  it("sends the oldest now on ⌘Return in an empty composer, and leaves a typed message to be queued", () => {
+  it("sends the oldest now on ⌘Return in an empty composer, and leaves a typed message to be queued", async () => {
     const { actions } = draw(withSession([RUNNING, HELD]));
     fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
     expect(actions.sendPendingNow).toHaveBeenCalledTimes(1);
     expect(actions.sendPendingNow).toHaveBeenCalledWith(pendingId("held:1"));
     expect(actions.send).not.toHaveBeenCalled();
+    await act(async () => {});
     type("one more");
     fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
     expect(actions.sendPendingNow).toHaveBeenCalledTimes(1);
@@ -1134,6 +1135,54 @@ describe("messages waiting to be sent", () => {
     expect(text.text).toContain("look at the tests");
     expect(text.text).not.toContain("待機中");
     expect(text.text).not.toContain("未送信");
+  });
+
+  it("takes ⌘Return pressed again before main answers as the same send, not another", async () => {
+    const { actions } = draw(withSession([RUNNING, HELD]));
+    let answer: () => void = () => undefined;
+    vi.mocked(actions.sendPendingNow).mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
+    fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
+    type("one more");
+    fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
+    expect(actions.sendPendingNow).toHaveBeenCalledTimes(1);
+    expect(actions.send).not.toHaveBeenCalled();
+    await act(async () => {
+      answer();
+    });
+    fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
+    expect(actions.send).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
+    expect(actions.send).toHaveBeenCalledTimes(1);
+  });
+
+  it("takes Send now pressed again, or ⌘Return, before main answers as the same send", async () => {
+    const { actions } = draw(withSession([RUNNING, HELD]));
+    let answer: () => void = () => undefined;
+    vi.mocked(actions.sendPendingNow).mockImplementation(
+      () =>
+        new Promise<void>((resolve) => {
+          answer = resolve;
+        }),
+    );
+    const now = () =>
+      within(item("look at the tests")).getByRole("button", {
+        name: "今すぐ送信",
+      });
+    fireEvent.click(now());
+    fireEvent.click(now());
+    fireEvent.keyDown(composer(), { key: "Enter", ...SEND });
+    expect(actions.sendPendingNow).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      answer();
+    });
+    fireEvent.click(now());
+    expect(actions.sendPendingNow).toHaveBeenCalledTimes(2);
   });
 
   it("does nothing on ⌘Return in an empty composer with nothing waiting", () => {

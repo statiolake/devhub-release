@@ -1048,7 +1048,6 @@ span.conversation-picture-box > img {
    the drawing fitted to the window, arriving the way a popover does. */
 .conversation-lightbox {
   position: fixed;
-  z-index: var(--z-sheet);
   inset: 0;
   /* Nothing behind it scrolls while it is open: a wheel or a key at the
      picture's edge stops there. */
@@ -1059,6 +1058,12 @@ span.conversation-picture-box > img {
   padding: var(--space-6);
   background: var(--scrim);
   animation: conversation-fade-in var(--motion-base) var(--ease-enter);
+}
+
+/* A float of the window's: its tier is in the float layer
+   (`window/floats.ts`), and nowhere else. */
+:where(#floats) .conversation-lightbox {
+  z-index: var(--z-sheet);
 }
 
 .conversation-lightbox-dialog {

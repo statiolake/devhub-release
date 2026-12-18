@@ -119,7 +119,7 @@ const USER_MANIFEST: ExtensionManifest = {
 	version: "0.0.0",
 	apiVersion: EXTENSION_API_VERSION,
 	activation: ["startup"],
-	command: { part: "ui", palette: [], task: [] },
+	command: { part: "ui", palette: [], task: [], fileTree: [] },
 	parts: {
 		ui: { main: "ui.js", capabilities: USER_CAPABILITIES, servers: [] },
 	},

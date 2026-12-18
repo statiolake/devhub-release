@@ -16,7 +16,7 @@ import {
   render,
   screen,
 } from "@testing-library/react";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { fitted, ordered, StatusBar } from "./StatusBar";
 import { hintParts, installLinkHint, linkDestination } from "./linkHint";
 import { browserModeItem, terminalAccessItem } from "./agentAccess";
@@ -35,6 +35,17 @@ import {
 afterEach(() => {
   cleanup();
   resetStatus();
+});
+
+beforeAll(() => {
+  // What floats is drawn in the float layer over its origin
+  // (`window/floats.ts`): jsdom lays nothing out and observes no size.
+  globalThis.ResizeObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+  } as unknown as typeof ResizeObserver;
+  Element.prototype.checkVisibility = () => true;
 });
 
 const RECT = { x: 0, y: 0, width: 800, height: 24 };
@@ -265,6 +276,107 @@ describe("the status bar", () => {
     expect(screen.getByRole("dialog")).toHaveTextContent("the rest");
     fireEvent.click(button);
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("takes the keys as it opens, and Escape in it closes it and gives them back where they were", () => {
+    registerStatus("p", [
+      item("github", "right", 0, {
+        card: <button type="button">in the card</button>,
+      }),
+    ]);
+    render(
+      <>
+        <input aria-label="the page" />
+        <StatusBar rect={RECT} page="p" back={() => {}} />
+      </>,
+    );
+    const page = screen.getByRole("textbox", { name: "the page" });
+    page.focus();
+    fireEvent.click(screen.getByRole("button", { name: "about github" }));
+    const inside = screen.getByRole("button", { name: "in the card" });
+    expect(inside).toHaveFocus();
+    fireEvent.keyDown(inside, { key: "Escape" });
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(page).toHaveFocus();
+  });
+
+  it("is closed by Escape before what is in it hears the key", () => {
+    const heard = vi.fn();
+    registerStatus("p", [
+      item("page", "right", 0, {
+        card: (
+          <div
+            tabIndex={0}
+            role="region"
+            aria-label="a page"
+            onKeyDownCapture={(event) => {
+              event.stopPropagation();
+              heard(event.key);
+            }}
+          />
+        ),
+      }),
+    ]);
+    render(<StatusBar rect={RECT} page="p" back={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "about page" }));
+    fireEvent.keyDown(screen.getByRole("region", { name: "a page" }), {
+      key: "Escape",
+    });
+    expect(heard).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("is closed by a press outside it, which leaves the keys where it put them", () => {
+    registerStatus("p", [
+      item("github", "right", 0, {
+        card: <button type="button">in the card</button>,
+      }),
+    ]);
+    render(
+      <>
+        <button type="button">elsewhere</button>
+        <StatusBar rect={RECT} page="p" back={() => {}} />
+      </>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "about github" }));
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    const elsewhere = screen.getByRole("button", { name: "elsewhere" });
+    fireEvent.pointerDown(elsewhere);
+    elsewhere.focus();
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(elsewhere).toHaveFocus();
+  });
+
+  it("is closed when the keys go elsewhere (a press no pointer event of the document hears)", () => {
+    registerStatus("p", [
+      item("github", "right", 0, {
+        card: <button type="button">in the card</button>,
+      }),
+    ]);
+    render(
+      <>
+        <button type="button">a web page</button>
+        <StatusBar rect={RECT} page="p" back={() => {}} />
+      </>,
+    );
+    fireEvent.click(screen.getByRole("button", { name: "about github" }));
+    act(() => {
+      screen.getByRole("button", { name: "a web page" }).focus();
+    });
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("hangs from its item's side of the bar, its tail at the item's middle", () => {
+    registerStatus("p", [
+      item("mode", "left", 0, { card: <p>left</p> }),
+      item("github", "right", 0, { card: <p>right</p> }),
+    ]);
+    render(<StatusBar rect={RECT} page="p" back={() => {}} />);
+    fireEvent.click(screen.getByRole("button", { name: "about github" }));
+    // jsdom lays nothing out: every box is at 0, left of the bar's middle.
+    const card = screen.getByRole("dialog");
+    expect(card.dataset["edge"]).toBe("left");
+    expect(card.style.getPropertyValue("--status-card-tail")).toBe("0px");
   });
 });
 
