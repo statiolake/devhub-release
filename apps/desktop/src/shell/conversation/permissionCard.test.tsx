@@ -22,7 +22,11 @@ import {
   transcriptOf,
 } from "./transcriptFixtures";
 import { knownToolRequest } from "./toolRequest";
-import { SEND_KEY } from "./messageKeys";
+import { submitKeys } from "../../editor/page/personKeymap";
+import { hostPlatform } from "../../model/keyNotation";
+
+/** The platform's `field:submit` chord: Command on the Mac, Control off it. */
+const SUBMIT = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
 
 beforeAll(installResizeObserver);
 
@@ -284,8 +288,8 @@ describe("the keyboard after an answer", () => {
     // The key that answers is in the button's tooltip, not on its face.
     const answer = card().querySelector('[aria-keyshortcuts="Meta+Enter"]')!;
     expect(answer).toHaveTextContent(/^Deny$/u);
-    expect(answer).toHaveAttribute("title", `Deny (${SEND_KEY})`);
-    fireEvent.keyDown(reason, { key: "Enter", metaKey: true });
+    expect(answer).toHaveAttribute("title", `Deny (${submitKeys()})`);
+    fireEvent.keyDown(reason, { key: "Enter", ...SUBMIT });
     await waitFor(() =>
       expect(actions.answer).toHaveBeenCalledWith("p1", {
         kind: "choice",

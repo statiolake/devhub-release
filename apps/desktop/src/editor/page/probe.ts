@@ -120,6 +120,28 @@ export function installProbe(options: ProbeOptions): void {
     message: () => m().engine.message?.text,
     errors: () => [...options.errors],
     outsideChanges: () => c.outsideChanges,
+    /** The page notices of each window from its buffers' files (`syncFileNotices`): key, words and buttons. */
+    fileNotices: () =>
+      [...c.fileNotices()].flatMap(([window, notices]) =>
+        notices.map((one) => ({
+          window,
+          key: one.key,
+          summary: one.summary,
+          detail: one.detail,
+          actions: (one.actions ?? []).map((action) => action.label),
+        })),
+      ),
+    /** Press button `index` of the file notice `key`, as its pane's button does. */
+    pressFileNotice: (key: string, index: number) => {
+      for (const notices of c.fileNotices().values()) {
+        const action = notices.find((one) => one.key === key)?.actions?.[index];
+        if (action !== undefined) {
+          action.run();
+          return true;
+        }
+      }
+      return false;
+    },
     commits: () => c.commits,
     clipboard: () => c.clipboard(),
     /** Monaco's selections: [anchor line, anchor column, head line, head column], primary first. */

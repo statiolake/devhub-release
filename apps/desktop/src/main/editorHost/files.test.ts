@@ -32,7 +32,8 @@ import type {
 } from "../../ipc/contract.js";
 import {
 	EditorFiles,
-	hashText,
+	DETECT,
+	hashBytes,
 	plainReason,
 	MAX_FILE_BYTES,
 	type FileChange,
@@ -41,6 +42,9 @@ import {
 	FAKE_SSH_VERSION,
 	FAKE_SSH_VERSION_LINE,
 } from "../runtime/fakeSsh.fixture.js";
+
+/** The hash of a file holding `text` as UTF-8: what its machine's `sha256sum` says. */
+const hashText = (text: string): string => hashBytes(Buffer.from(text, "utf8"));
 
 /** `ssh [-o …] [-O check|exit] host -- <command>`, the command run here (as `ssh.test.ts`'s). */
 const FAKE_SSH = `#!/bin/sh
@@ -150,12 +154,13 @@ for (const [name, local, make] of runtimes) {
 			expect(read).toEqual({
 				kind: "text",
 				text: "one\r\ntwo\r\n",
+				encoding: "utf-8" as const,
 				bom: true,
 				hash: hashText("﻿one\r\ntwo\r\n"),
 			});
 		});
 
-		it("says a file that is not there is new, and refuses binary, non-UTF-8 and directories", async () => {
+		it("says a file that is not there is new, and refuses binary, undecidable text and directories", async () => {
 			await open();
 			expect(await files.read(join(dir, "none.txt"))).toEqual({
 				kind: "absent",
@@ -165,12 +170,14 @@ for (const [name, local, make] of runtimes) {
 				join(dir, "latin1.txt"),
 				Buffer.from([0x63, 0x61, 0x66, 0xe9]),
 			);
-			for (const file of ["nul.bin", "latin1.txt"]) {
-				expect(await files.read(join(dir, file))).toEqual({
-					kind: "refused",
-					reason: "バイナリか UTF-8 ではないため開きません",
-				});
-			}
+			expect(await files.read(join(dir, "nul.bin"))).toEqual({
+				kind: "refused",
+				reason: "バイナリのため開きません",
+			});
+			expect(await files.read(join(dir, "latin1.txt"))).toEqual({
+				kind: "refused",
+				reason: "UTF-8 でも Shift_JIS でも EUC-JP でもないため開きません",
+			});
 			expect(await files.read(dir)).toEqual({
 				kind: "refused",
 				reason: "フォルダです",
@@ -189,14 +196,15 @@ for (const [name, local, make] of runtimes) {
 			const path = join(dir, "big.txt");
 			await writeFile(path, "123456789\n");
 			expect(await files.read(path)).toEqual({ kind: "large", bytes: 10 });
-			expect(await files.read(path, true)).toEqual({
+			expect(await files.read(path, DETECT, true)).toEqual({
 				kind: "text",
 				text: "123456789\n",
+				encoding: "utf-8" as const,
 				bom: false,
 				hash: hashText("123456789\n"),
 			});
 			// The picker's preview reads at most so much, said or not.
-			expect(await files.read(path, true, 9)).toEqual({
+			expect(await files.read(path, DETECT, true, 9)).toEqual({
 				kind: "large",
 				bytes: 10,
 			});
@@ -204,7 +212,7 @@ for (const [name, local, make] of runtimes) {
 			const huge = join(dir, "huge.txt");
 			await writeFile(huge, "");
 			await truncate(huge, MAX_FILE_BYTES + 1);
-			expect(await files.read(huge, true)).toEqual({
+			expect(await files.read(huge, DETECT, true)).toEqual({
 				kind: "refused",
 				reason: "256 MiB を超えるため開きません",
 			});
@@ -220,6 +228,7 @@ for (const [name, local, make] of runtimes) {
 			const written = await files.write({
 				path,
 				text: "echo two\n",
+				encoding: "utf-8" as const,
 				bom: read.bom,
 				hash: read.hash,
 				force: false,
@@ -234,6 +243,50 @@ for (const [name, local, make] of runtimes) {
 			expect((await stat(path)).mode & 0o777).toBe(0o755);
 		});
 
+		it("reads a Shift_JIS file, hashes its bytes, writes it back byte for byte, and refuses what Shift_JIS has not", async () => {
+			await open();
+			const path = join(dir, "sjis.txt");
+			// 「日本語①\r\n」 as Windows writes it (CP932).
+			const bytes = Buffer.from([
+				0x93, 0xfa, 0x96, 0x7b, 0x8c, 0xea, 0x87, 0x40, 0x0d, 0x0a,
+			]);
+			await writeFile(path, bytes);
+			const read = await files.read(path);
+			expect(read).toEqual({
+				kind: "text",
+				text: "日本語①\r\n",
+				encoding: "shift_jis",
+				bom: false,
+				hash: hashBytes(bytes),
+			});
+			if (read.kind !== "text") throw new Error("not read");
+			const request = {
+				path,
+				text: read.text,
+				encoding: read.encoding,
+				bom: read.bom,
+				hash: read.hash,
+				force: false,
+			};
+			expect(await files.write(request)).toEqual({
+				kind: "written",
+				hash: hashBytes(bytes),
+				bytes: bytes.length,
+				created: false,
+			});
+			expect(await readFile(path)).toEqual(bytes);
+			const refused = await files.write({
+				...request,
+				text: "日本語😀\r\n",
+			});
+			expect(refused).toEqual({
+				kind: "failed",
+				reason:
+					"Shift_JIS で書けない文字「😀」(U+1F600、1 行 4 列) があるため書き込みません",
+			});
+			expect(await readFile(path)).toEqual(bytes);
+		});
+
 		it("refuses a write after a change on disk (E949), and :w! overwrites", async () => {
 			await open();
 			const path = join(dir, "a.txt");
@@ -244,6 +297,7 @@ for (const [name, local, make] of runtimes) {
 			const request = {
 				path,
 				text: "mine\n",
+				encoding: "utf-8" as const,
 				bom: false,
 				hash: read.hash,
 				force: false,
@@ -263,6 +317,7 @@ for (const [name, local, make] of runtimes) {
 				await files.write({
 					path,
 					text: "x\n",
+					encoding: "utf-8" as const,
 					bom: false,
 					hash: null,
 					force: false,
@@ -279,6 +334,7 @@ for (const [name, local, make] of runtimes) {
 				await files.write({
 					path: other,
 					text: "x\n",
+					encoding: "utf-8" as const,
 					bom: false,
 					hash: null,
 					force: false,
@@ -293,6 +349,7 @@ for (const [name, local, make] of runtimes) {
 			const written = await files.write({
 				path: join(dir, "no-such-dir", "a.txt"),
 				text: "x",
+				encoding: "utf-8" as const,
 				bom: false,
 				hash: null,
 				force: false,
@@ -310,6 +367,7 @@ for (const [name, local, make] of runtimes) {
 			const written = await files.write({
 				path,
 				text: "two\n",
+				encoding: "utf-8" as const,
 				bom: false,
 				hash: read.hash,
 				force: false,
@@ -328,6 +386,7 @@ for (const [name, local, make] of runtimes) {
 				read: {
 					kind: "text",
 					text: "three\n",
+					encoding: "utf-8" as const,
 					bom: false,
 					hash: hashText("three\n"),
 				},
@@ -650,6 +709,7 @@ describe("a look at a watched file that a write of DevHub's own overtakes", () =
 			const written = await files.write({
 				path,
 				text: "two\n",
+				encoding: "utf-8" as const,
 				bom: false,
 				hash: read.hash,
 				force: false,

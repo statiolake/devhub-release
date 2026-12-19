@@ -43,7 +43,7 @@
   flex-direction: column;
 }
 
-.browser-page-slot > .side-empty {
+.browser-page-slot > .mac-empty {
   background: var(--surface);
 }
 
@@ -51,7 +51,7 @@
    slot does; everything the pane draws takes it back. */
 .browser-pane > :not(.browser-page-slot),
 .browser-pane:empty,
-.browser-page-slot > .side-empty {
+.browser-page-slot > .mac-empty {
   pointer-events: auto;
 }
 
@@ -147,7 +147,6 @@
   background: transparent;
   color: var(--primary);
   font: inherit;
-  outline: none;
 }
 
 /* An operated page's address waits for the take-over: the field's
@@ -159,11 +158,6 @@
 
 .browser-address input:disabled {
   color: var(--tertiary);
-}
-
-.browser-address:focus-within {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
 }
 
 .browser-incognito {
@@ -313,32 +307,21 @@
   user-select: text;
 }
 
-.browser-note[data-tone="waiting"] {
-  border-bottom-color: color-mix(
-    in srgb,
-    var(--status-working) 35%,
-    transparent
-  );
-  background: color-mix(in srgb, var(--status-working) 9%, var(--surface));
-}
-
 .browser-note-text {
   min-width: 0;
   flex: 1;
   line-height: var(--leading);
 }
 
-.browser-note-text small {
-  display: block;
-  color: var(--secondary);
-}
-
+/* The words of a declined ask (`Notes`): the one field under the toolbar,
+   its answers after it. */
 .browser-note-form {
-  display: flex;
   gap: var(--space-1);
 }
 
 .browser-note-form input {
+  flex: 1;
+  min-width: 0;
   height: var(--control-height);
   box-sizing: border-box;
   padding: 0 var(--space-2);
@@ -535,32 +518,6 @@
 .side-empty-actions {
   display: flex;
   gap: var(--space-2);
-}
-
-/* ------------------------------------------------- a page that shows nothing */
-
-/* In the page's place (its view is not shown): what happened,
-   and Reload. The empty state's layout, with the address and the error
-   allowed to wrap rather than run out of the area. */
-.browser-problem {
-  padding: 0 var(--space-4);
-  text-align: center;
-}
-
-.browser-problem-title {
-  color: var(--primary);
-  font-size: var(--text-title);
-  font-weight: var(--weight-semibold);
-}
-
-.browser-problem-url {
-  max-width: 100%;
-  overflow-wrap: anywhere;
-}
-
-.browser-problem code {
-  font-family: var(--font-mono);
-  font-size: var(--text-small);
 }
 
 /* An extension's page in its pane (XT6, `editor/page/extensionPage/page.css`):

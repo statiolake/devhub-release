@@ -85,7 +85,7 @@ export interface OpenLine {
 export interface LineContext {
   /** What it runs in, decided by what had the keys; none: the Editor's commands are refused, with why. */
   readonly target: LineTarget | undefined;
-  /** DevHub's commands that would do something now (main's `commandLineEntries`). */
+  /** DevHub's commands, those that would do nothing now disabled (main's `commandLineEntries`). */
   readonly entries: () => Promise<readonly CommandLineEntryWire[]>;
   /** The Editor's commands by name, named even where there is no Editor. */
   readonly editorCommands: readonly EditorCommandName[];

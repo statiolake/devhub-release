@@ -13,7 +13,7 @@
  *   blank-separated word it is in. Anything else has no completion.
  * - **What**: commands by name (a command after `|`); settings by key
  *   (`:set`'s first word); files of the typed directory (`fileNames.ts`);
- *   the listed buffers by name.
+ *   the listed buffers by name; the encodings (`model/textEncoding.ts`).
  */
 
 import { completionTarget, completeNames, type NameEnv } from "./fileNames";
@@ -26,6 +26,7 @@ import {
   type SettingInEffect,
 } from "../../model/settingCommands";
 import { shown, type Schema } from "../../model/schema";
+import { TEXT_ENCODINGS } from "../../model/textEncoding";
 
 export type CompletionKind =
   | "command"
@@ -33,10 +34,17 @@ export type CompletionKind =
   | "file"
   | "directory"
   | "buffer"
-  | "extension";
+  | "extension"
+  | "encoding";
 
 /** What the line's word is completed as. */
-export type SiteKind = "command" | "option" | "file" | "buffer" | "extension";
+export type SiteKind =
+  | "command"
+  | "option"
+  | "file"
+  | "buffer"
+  | "extension"
+  | "encoding";
 
 /** The word under completion: where it starts in the line, and what is typed of it (up to the caret). */
 export interface CompletionSite {
@@ -334,6 +342,18 @@ function bufferCandidates(
   return found.sort((a, b) => a.rank - b.rank).map((f) => f.candidate);
 }
 
+function encodingCandidates(typed: string): readonly Candidate[] {
+  return TEXT_ENCODINGS.filter((one) => one.id.startsWith(typed)).map(
+    (one) => ({
+      text: one.id,
+      label: one.id,
+      kind: "encoding" as const,
+      detail: one.label,
+      match: matchOf(one.id, typed),
+    }),
+  );
+}
+
 /** Every match of the word at `site`, in the order `<Tab>` visits them. */
 export function candidatesAt(
   site: CompletionSite,
@@ -355,6 +375,9 @@ export function candidatesAt(
       break;
     case "extension":
       all = extensionCandidates(site, source);
+      break;
+    case "encoding":
+      all = encodingCandidates(site.typed);
       break;
   }
   return all.slice(0, MAX_CANDIDATES);

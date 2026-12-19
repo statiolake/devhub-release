@@ -1964,13 +1964,6 @@ span.conversation-picture-box > img {
   margin-top: var(--space-1);
 }
 
-/* What DevHub will do about the usage limit the conversation stopped at
-   (`LimitResumeView`): a notice line like the others, with its one button
-   after the words. */
-.conversation-entry[data-kind="limit-resume"] > .conversation-notice {
-  align-items: center;
-}
-
 /* A turn that did not complete: its outcome on a rule, and why under it. A
    completed turn draws nothing (`EntryView.tsx`). */
 .conversation-turn-end {
@@ -2305,7 +2298,9 @@ span.conversation-picture-box > img {
   overflow-wrap: anywhere;
 }
 
-/* Other: a row like the options, its field borderless inside it. */
+/* Other: a row like the options, its field borderless inside it; the row
+   is the field's box (`.mac-field-box`), so the caret's mark is the row's
+   edge, as a focused option's is. */
 .conversation-question-other {
   flex: 1;
   min-width: 0;
@@ -2995,11 +2990,6 @@ span.conversation-picture-box > img {
   content: "";
 }
 
-.conversation-composer-box:focus-within {
-  outline: 2px solid var(--focus-ring);
-  outline-offset: -2px;
-}
-
 .conversation-composer-box[data-disabled] {
   background: var(--field-disabled);
 }
@@ -3019,7 +3009,6 @@ span.conversation-picture-box > img {
   color: var(--primary);
   font: inherit;
   line-height: var(--leading);
-  outline: none;
   resize: none;
 }
 

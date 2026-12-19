@@ -15,6 +15,7 @@ export function agentsValue(parts: Parts = {}): AgentsValue {
     board: EMPTY_BOARD,
     repositoryStatus: { sequence: 0, workspaces: [] },
     reportFailure: () => undefined,
+    answerAgentFailure: () => Promise.resolve(),
     ...parts,
   } as AgentsValue;
 }

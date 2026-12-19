@@ -83,8 +83,13 @@ import { GLIDE_MS } from "../../grid/scrollGlide";
 import type { IssueContext } from "../../../model/issueReferences";
 import { surfaceBridge } from "../surfaceBridge";
 import { pageBridge } from "../../bridge";
-import type { PageBridge, TerminalLinkWire } from "../../../ipc/contract";
-import { FALLBACK_ERROR } from "../../failure";
+import type {
+  NoticeLevel,
+  PageBridge,
+  TerminalLinkWire,
+} from "../../../ipc/contract";
+import { usePageNotices } from "../../pageNotices/registry";
+import { FALLBACK_ERROR, failureWords } from "../../failure";
 import {
   applyView,
   GRID,
@@ -94,10 +99,10 @@ import {
 } from "./terminalView";
 import { controlZStyle } from "./stacking";
 import { markKeys } from "../../window/paneKeys";
-import { motionMs } from "../../motion";
 import type { TerminalSurfaceProps } from "../TerminalSurface";
 import { pointerShape } from "../../grid/pointer";
 import { keepView, takeView } from "../../window/keptViews";
+import { registerDropInput } from "../../pageDrops/registry";
 
 /**
  * A terminal surface (`docs/terminal-mode.md`): one view of one PTY in the
@@ -201,8 +206,34 @@ export function ControlTerminalSurface({
   const [stopped, setStopped] = useState(false);
   /** Why the picture could not be drawn, while it cannot (`paint`). */
   const [drawFailure, setDrawFailure] = useState<string | undefined>();
-  const [notice, setNotice] = useState<string | undefined>();
-  const [noticeLeaving, setNoticeLeaving] = useState(false);
+  // What the terminal answers of a moment (a link it will not open), as its
+  // page's notice (`usePageNotices`) until `NOTICE_MS` has passed or it is
+  // put away.
+  const [notice, setNotice] = useState<
+    | {
+        readonly text: string;
+        readonly detail: string | undefined;
+        readonly level: NoticeLevel;
+      }
+    | undefined
+  >();
+  usePageNotices(
+    `terminal:${surfaceKey}`,
+    notice === undefined
+      ? []
+      : [
+          {
+            key: "said",
+            level: notice.level,
+            summary: notice.text,
+            ...(notice.detail === undefined ? {} : { detail: notice.detail }),
+            close: () => {
+              setNotice(undefined);
+            },
+          },
+        ],
+    !hidden,
+  );
   const [shown, setShown] = useState(!hidden);
   if (!hidden && !shown) setShown(true);
   const controllerRef = useRef<{
@@ -529,17 +560,16 @@ export function ControlTerminalSurface({
       });
     };
 
-    const say = (text: string) => {
-      setNotice(text);
-      setNoticeLeaving(false);
+    /** What the terminal answers: what happened, and the failure's words. */
+    const say = (
+      text: string,
+      detail?: string,
+      level: NoticeLevel = "error",
+    ) => {
+      setNotice({ text, detail, level });
       if (noticeTimer !== undefined) clearTimeout(noticeTimer);
-      // It fades in place, then is gone (docs/motion.md).
       noticeTimer = setTimeout(() => {
-        setNoticeLeaving(true);
-        noticeTimer = setTimeout(
-          () => setNotice(undefined),
-          motionMs("--motion-exit"),
-        );
+        setNotice(undefined);
       }, NOTICE_MS);
     };
 
@@ -868,7 +898,7 @@ export function ControlTerminalSurface({
         })
         .catch((error: unknown) => {
           issueAsked = undefined;
-          say(error instanceof Error ? error.message : String(error));
+          say("この Issue の参照を調べられませんでした。", failureWords(error));
         });
       return undefined;
     };
@@ -899,7 +929,7 @@ export function ControlTerminalSurface({
       surfaceBridge()
         .openLink(uri, linkTargetOfSurface(surfaceKey))
         .catch((error: unknown) => {
-          say(error instanceof Error ? error.message : String(error));
+          say("リンクを開けませんでした。", failureWords(error));
         });
     };
     /**
@@ -927,7 +957,10 @@ export function ControlTerminalSurface({
           })
           .catch((error: unknown) => {
             files.delete(span.path);
-            say(error instanceof Error ? error.message : String(error));
+            say(
+              "このパスがファイルか調べられませんでした。",
+              failureWords(error),
+            );
           });
       }
       return known === true ? span : undefined;
@@ -937,7 +970,7 @@ export function ControlTerminalSurface({
       surfaceBridge()
         .openTerminalLink(surfaceKey, link, over)
         .catch((error: unknown) => {
-          say(error instanceof Error ? error.message : String(error));
+          say("リンクを開けませんでした。", failureWords(error));
         });
     };
     /** Cmd (Ctrl on Linux) held: a click opens the link under it. */
@@ -1066,7 +1099,7 @@ export function ControlTerminalSurface({
         return;
       }
       if (span === undefined) {
-        say("カーソル位置にリンクがありません。");
+        say("カーソル位置にリンクがありません。", undefined, "info");
         return;
       }
       openLink(span.uri);
@@ -1305,6 +1338,15 @@ export function ControlTerminalSurface({
     host.addEventListener("click", focusInput);
     const noContextMenu = (event: Event) => event.preventDefault();
     host.addEventListener("contextmenu", noContextMenu);
+    // The page's input for a drop of paths (`pageDrops/registry.ts`): shell
+    // words, pasted as a terminal pastes, and the keys here.
+    const offDropInput = registerDropInput(host, {
+      quoting: "shell",
+      insert: (text) => {
+        send({ kind: "paste", text });
+        input.focus();
+      },
+    });
 
     /**
      * A density that moved — another screen, or the Agent panes' zoom, CSS
@@ -1434,6 +1476,7 @@ export function ControlTerminalSurface({
       window.removeEventListener("mousemove", onLeftMove);
       window.removeEventListener("mouseup", onLeftUp);
       host.removeEventListener("contextmenu", noContextMenu);
+      offDropInput();
       if (receipt !== undefined) void detach(receipt);
       receipt = undefined;
       controllerRef.current = null;
@@ -1503,16 +1546,6 @@ export function ControlTerminalSurface({
         role="application"
         aria-label={`${surfaceLabel} のターミナル`}
       />
-      {notice !== undefined && (
-        <div
-          key={notice}
-          className="control-notice"
-          data-leaving={noticeLeaving}
-          role="status"
-        >
-          {notice}
-        </div>
-      )}
       {connection === "connecting" && <Waiting label="接続中…" late={first} />}
       {connection === "connected" && drawFailure !== undefined && (
         <Failure

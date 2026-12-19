@@ -30,6 +30,7 @@ import { installLinkRest } from "./statusBar/linkRest";
 import { tabOfHintSource } from "./pageHost/browserPlaces";
 import { installPointerWatch } from "./window/arrangement";
 import { ShellDocument } from "./window/ShellDocument";
+import { connectPageNotices } from "./pageNotices/registry";
 import { ignoreMonacoCancellations } from "../editor/monaco/load";
 // The codicons every surface of the document draws its icons from
 // (`docs/design-language.md`, "Icons"): a notice's severity, the Editor's.
@@ -60,6 +61,8 @@ installRootFailureHandler();
 subscribeToUnhandled((error) => {
   raiseUnlessReported(shellBridge(), error);
 });
+// The pages' notices, said as DevHub's notices (`docs/page-notices.md`).
+connectPageNotices(shellBridge());
 installSelectionGuard(document);
 installLinkHint(document);
 // A link the pointer rests on: its origin connected ahead of the click.

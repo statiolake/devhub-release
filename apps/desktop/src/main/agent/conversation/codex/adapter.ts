@@ -666,6 +666,16 @@ export class CodexAdapter implements ProtocolAdapter {
 
 	// What the server said (from `received`).
 	private mainThread: string | undefined;
+	/**
+	 * Whether Codex keeps the main thread, so a server started again can go
+	 * on with it (`thread/resume`): it was opened from what Codex keeps (a
+	 * resume, a fork), or a turn has started on it. Codex names a thread at
+	 * `thread/start` but writes its rollout only from its first turn, so a
+	 * thread nothing was said in is not there to resume ("no rollout found
+	 * for thread id") — and has nothing to lose: it is started anew
+	 * (`resumable`).
+	 */
+	private mainThreadKept = false;
 	/** Only a paginated thread can be reverted (`thread/revert`). */
 	private historyMode: ThreadFacts["historyMode"] | undefined;
 	/** The main thread's turns, each by the first message the person sent in it. */
@@ -1584,7 +1594,7 @@ export class CodexAdapter implements ProtocolAdapter {
 					this.resuming !== undefined;
 				this.resuming = undefined;
 				if (switched) this.leaveThread(opened);
-				return this.onThreadOpened(opened);
+				return this.onThreadOpened(opened, method);
 			}
 			case "model/list": {
 				const page = modelListResponse(this.reader, result);
@@ -1631,6 +1641,9 @@ export class CodexAdapter implements ProtocolAdapter {
 				// What else these say arrives again as `turn/started` and the
 				// items; the turn is what answers the message.
 				const turn = messageTurn(this.reader, method, result);
+				// Codex took a turn on the thread (DevHub starts turns only on
+				// the main one): it keeps the thread from now on.
+				this.mainThreadKept = true;
 				const sent = this.server.sending.get(rpcKey(id));
 				if (sent === undefined) return;
 				sent.turn = turn;
@@ -1667,7 +1680,7 @@ export class CodexAdapter implements ProtocolAdapter {
 		if (method === "thread/resume" && this.resuming !== undefined) {
 			// The server started for the other thread refused it: it goes on
 			// with the thread already drawn, as a restart's would.
-			const { from } = this.resuming;
+			const from = this.resumable(this.resuming.from);
 			this.resuming = undefined;
 			this.notice(
 				"error",
@@ -1677,14 +1690,19 @@ export class CodexAdapter implements ProtocolAdapter {
 				`${this.codexName} did not go on with the thread: ${message}`,
 				raw,
 			);
-			if (from !== undefined) {
-				this.reopening = true;
-				return this.call("thread/resume", {
-					threadId: from,
+			this.reopening = true;
+			// The thread drawn had no turn (`resumable`): one of the server's
+			// own takes its place, as a restart's would.
+			if (from === undefined)
+				return this.call("thread/start", {
 					cwd: this.options.cwd,
 					...this.instructions(),
-				} satisfies ThreadResumeParams);
-			}
+				} satisfies ThreadStartParams);
+			return this.call("thread/resume", {
+				threadId: from,
+				cwd: this.options.cwd,
+				...this.instructions(),
+			} satisfies ThreadResumeParams);
 		}
 		switch (method) {
 			case "initialize":
@@ -1797,7 +1815,10 @@ export class CodexAdapter implements ProtocolAdapter {
 		// A server started again goes on with the thread already open, or
 		// the one a `/resume` started it for.
 		const resumeThreadId =
-			this.resuming?.to ?? this.mainThread ?? this.options.resumeThreadId;
+			this.resuming?.to ??
+			(this.mainThread === undefined
+				? this.options.resumeThreadId
+				: this.resumable(this.mainThread));
 		if (
 			this.server.sentMethods.has("thread/start") ||
 			this.server.sentMethods.has("thread/resume") ||
@@ -1827,9 +1848,28 @@ export class CodexAdapter implements ProtocolAdapter {
 		}
 	}
 
-	private onThreadOpened(opened: ThreadOpened): void {
+	/**
+	 * `thread` when a server started again can go on with it, else
+	 * `undefined`: it is the main thread and Codex keeps nothing of it yet
+	 * (`mainThreadKept`), so the server starts a thread of its own, and
+	 * nothing said in this one is lost — nothing was.
+	 */
+	private resumable(thread: string | undefined): string | undefined {
+		if (thread === undefined) return undefined;
+		if (thread !== this.mainThread || this.mainThreadKept) return thread;
+		console.warn(
+			`[devhub] ${this.codexName}: thread ${thread} has had no turn, so Codex keeps nothing of it to resume; the server started again begins a thread of its own`,
+		);
+		return undefined;
+	}
+
+	private onThreadOpened(
+		opened: ThreadOpened,
+		method: "thread/start" | "thread/resume" | "thread/fork",
+	): void {
 		const { thread } = opened;
 		this.mainThread = thread.id;
+		this.mainThreadKept = method !== "thread/start" || thread.turns.length > 0;
 		this.historyMode = thread.historyMode;
 		this.rerouted = undefined;
 		this.defaults = {
@@ -2191,6 +2231,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			this.setSpawnState(threadId, "running", undefined);
 			return;
 		}
+		this.mainThreadKept = true;
 		this.server.runningTurn = turn.id;
 		this.unresetLimit = undefined;
 		this.totalAtTurnStart = this.total;

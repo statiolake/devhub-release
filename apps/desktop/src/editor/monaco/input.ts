@@ -11,8 +11,9 @@
  *   engine, so no key ever reaches Monaco's keybindings, not even one the
  *   engine throws on (the throw goes on up: the page reports it).
  * - **paste, copy, cut**, on the Editor's element in the capture phase: never Monaco's.
- *   They are the GUI clipboard keys for the current mode, `<D-v>`, `<D-c>`
- *   and `<D-x>` (G1 binds them); a paste first hands its text to the page
+ *   They are the clipboard acts' own keys, `<Paste>`, `<Copy>` and `<Cut>`
+ *   (`ACT_KEYS`; G1 binds them in every mode on every platform, beside the
+ *   platform's chords); a paste first hands its text to the page
  *   (`onPasteText`), which keeps the clipboard copy the engine reads, and a
  *   copy or cut gives its event that copy afterwards (a cancelled copy
  *   writes its event's data, and would otherwise empty the clipboard).
@@ -25,6 +26,7 @@
  */
 
 import { BaseKeys } from "../../shell/surfaces/baseKeys";
+import { ACT_KEYS } from "../core/keys";
 import type { Key, Mode } from "../core/types";
 import type { InsertPrimitives } from "../core/view";
 import { IME_IDLE, imeStep, type ImeEvent, type ImeState } from "./ime";
@@ -56,7 +58,7 @@ export interface InputOptions {
    * leave it alone.
    */
   readonly passThrough?: (event: Event) => boolean;
-  /** A paste's text, before `<D-v>` reaches the engine. */
+  /** A paste's text, before `<Paste>` reaches the engine. */
   readonly onPasteText?: (text: string) => void;
   /**
    * The clipboard's text as the engine left it (the page's copy). A
@@ -67,9 +69,9 @@ export interface InputOptions {
 }
 
 export const CLIPBOARD_KEYS: Readonly<Record<"paste" | "copy" | "cut", Key>> = {
-  paste: "<D-v>",
-  copy: "<D-c>",
-  cut: "<D-x>",
+  paste: ACT_KEYS.paste,
+  copy: ACT_KEYS.copy,
+  cut: ACT_KEYS.cut,
 };
 
 const inserting = (mode: Mode) => mode === "insert" || mode === "replace";

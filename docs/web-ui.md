@@ -124,7 +124,8 @@ On the list:
   limit's answer, and an answer's files: resolving paths, reading embeds,
   opening a file (on the desktop).
 - **Sidebar and Agents' pages**: `openModal`, `closeWorkspace`,
-  `continueAgent`, `attachContainer`, `runAgentAction`, `devhubSessionAgent`,
+  `continueAgent`, `attachContainer`, `runAgentAction`, `answerAgentFailure`
+  (a remedy on an Agent's failure notice), `devhubSessionAgent`,
   `openLinkedFile`, saving slides (`saveSlidesPdf`, `saveSlideImages`).
 - **Orchestrator**: answer an open question, send a request or an
   instruction, direct mode, resume a task's Agent, start and restart it, its

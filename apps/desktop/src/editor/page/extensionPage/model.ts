@@ -135,8 +135,6 @@ export type PageEffect =
   | { readonly type: "field" }
   /** A question in the quick pick (a row's menu, `g?`, a select's options). */
   | { readonly type: "ask"; readonly question: Question }
-  /** A code or diff view's selection to the clipboard (`<D-c>`): its text, never the numbers. */
-  | { readonly type: "copy"; readonly region: string }
   /** A key for a code or diff view's read-only Vim (`viewKeys.ts`). */
   | { readonly type: "view"; readonly region: string; readonly key: PageKey }
   /** Into a web frame: it takes the keys until `<Esc><Esc>`. */
@@ -592,12 +590,11 @@ export function pageKey(state: PageState, key: PageKey): PageStep {
 }
 
 /**
- * A key in a `codeView` or `diffView`: `<D-c>` copies the selection as
- * drawn (the mouse's or the visual one); every other key is the view's
- * engine's (`viewKeys.ts`), which says whether it beeped or is the Editor's.
+ * A key in a `codeView` or `diffView`: the view's engine's (`viewKeys.ts`),
+ * which says whether it beeped or is the Editor's (its copy copies the
+ * selection as drawn).
  */
 function viewKey(state: PageState, region: string, key: PageKey): PageStep {
-  if (key === "<D-c>") return step(state, [{ type: "copy", region }]);
   return step(state, [{ type: "view", region, key }]);
 }
 
@@ -742,10 +739,7 @@ export function helpQuestion(
   view?: readonly Choice[],
 ): Question {
   if (view !== undefined) {
-    const around: Choice[] = [
-      { label: "選択範囲をコピー", detail: "<D-c>" },
-      { label: "次の領域", detail: "<Tab> <S-Tab>" },
-    ];
+    const around: Choice[] = [{ label: "次の領域", detail: "<Tab> <S-Tab>" }];
     return { question: "キー", choices: [...view, ...around] };
   }
   const own: Choice[] = bindings(state).map((one) => ({

@@ -14,6 +14,7 @@ import {
 	stat,
 	writeFile,
 } from "node:fs/promises";
+import { Buffer } from "node:buffer";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -32,10 +33,13 @@ import {
 } from "./editorHost.js";
 import {
 	EditorFiles,
-	hashText,
+	hashBytes,
 	type FileChange,
 	type FilesRuntime,
 } from "./files.js";
+
+/** The hash of a file holding `text` as UTF-8: what its machine's `sha256sum` says. */
+const hashText = (text: string): string => hashBytes(Buffer.from(text, "utf8"));
 
 const ID = "a".repeat(64);
 const REBUILT = "b".repeat(64);
@@ -102,6 +106,7 @@ describe("the Editor's container files, through a container's toolchain", () => 
 		expect(read).toEqual({
 			kind: "text",
 			text: "fn main() {}\n",
+			encoding: "utf-8" as const,
 			bom: false,
 			hash: hashText("fn main() {}\n"),
 		});
@@ -109,6 +114,7 @@ describe("the Editor's container files, through a container's toolchain", () => 
 		const written = await files.write({
 			path,
 			text: "fn main() { run() }\n",
+			encoding: "utf-8" as const,
 			bom: false,
 			hash: read.hash,
 			force: false,
@@ -136,6 +142,7 @@ describe("the Editor's container files, through a container's toolchain", () => 
 		const request = {
 			path,
 			text: "mine\n",
+			encoding: "utf-8" as const,
 			bom: false,
 			hash: read.hash,
 			force: false,
@@ -157,7 +164,13 @@ describe("the Editor's container files, through a container's toolchain", () => 
 		await until("the change", () => changes.length === 1);
 		expect(changes[0]).toEqual({
 			path,
-			read: { kind: "text", text: "b\n", bom: false, hash: hashText("b\n") },
+			read: {
+				kind: "text",
+				text: "b\n",
+				encoding: "utf-8",
+				bom: false,
+				hash: hashText("b\n"),
+			},
 		});
 		await rm(path);
 		await until("the deletion", () => changes.length === 2);

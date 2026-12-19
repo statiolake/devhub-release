@@ -83,7 +83,7 @@ describe("ctx.language", () => {
 
 describe("editor.language bound to the page (OptionStore.bind)", () => {
   it("reads and sets through the binding, which may refuse", () => {
-    const options = new OptionStore(builtinRegistry());
+    const options = new OptionStore(builtinRegistry("mac"));
     const buffer = new StringBuffer("");
     let language = "plaintext";
     options.bind("editor.language", {
@@ -107,7 +107,7 @@ describe("editor.language bound to the page (OptionStore.bind)", () => {
   });
 
   it("has no global value", () => {
-    const options = new OptionStore(builtinRegistry());
+    const options = new OptionStore(builtinRegistry("mac"));
     options.bind("editor.language", { get: () => "x", set: () => undefined });
     expect(
       options.setLayers({
@@ -120,7 +120,7 @@ describe("editor.language bound to the page (OptionStore.bind)", () => {
   });
 
   it("only a stored buffer option can be bound", () => {
-    const options = new OptionStore(builtinRegistry());
+    const options = new OptionStore(builtinRegistry("mac"));
     const binding = { get: () => 0, set: () => undefined };
     expect(() => options.bind("editor.tab_width", binding)).toThrow(
       /cannot be bound/u,

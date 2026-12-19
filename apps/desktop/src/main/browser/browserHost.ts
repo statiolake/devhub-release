@@ -16,7 +16,11 @@
  * container out of Agents' reach (`AgentBrowser`).
  */
 
-import { browserKeyOf } from "../../model/browserKeys.js";
+import {
+	browserPageFacts,
+	type BrowserCommandId,
+	type BrowserPageFacts,
+} from "../../model/browserCommands.js";
 import { type BrowserMode } from "../../model/browserModes.js";
 import {
 	AGENT_DOWNLOADS,
@@ -44,6 +48,7 @@ import {
 	type PageHostWire,
 } from "../../ipc/contract.js";
 import { electron } from "../electron.js";
+import { prepareDevhubFolder } from "../shell/devhubFolder.js";
 import { openOutside } from "../shell/systemHandoff.js";
 import {
 	JsonShapeRefused,
@@ -94,7 +99,6 @@ import {
 	WorkspaceBrowserImpl,
 } from "./workspaceBrowser.js";
 import {
-	browserZoomKey,
 	nextBrowserZoom,
 	readKeptZoom,
 	zoomSite,
@@ -628,7 +632,9 @@ export class BrowserHost {
 			external: (url, tab) => {
 				this.external(workspaceId, url, tab.id);
 			},
-			keys: (tab, event, input) => this.keys(workspaceId, tab, event, input),
+			keys: (tab, event, input) => {
+				this.keys(tab, event, input);
+			},
 			history: (tab, direction) => {
 				this.walk(tab, direction);
 			},
@@ -870,9 +876,10 @@ export class BrowserHost {
 					found === undefined
 						? undefined
 						: this.ports.workspaceFolder(found.browser.workspaceId);
-				return agent && folder !== undefined
-					? join(folder, AGENT_DOWNLOADS)
-					: electron.app.getPath("downloads");
+				if (!agent || folder === undefined)
+					return electron.app.getPath("downloads");
+				prepareDevhubFolder(folder);
+				return join(folder, AGENT_DOWNLOADS);
 			},
 			started: (contents, item, path, failure) => {
 				const agent = this.agentDownloads.get(item) ?? false;
@@ -1610,10 +1617,6 @@ export class BrowserHost {
 			return;
 		}
 		switch (action.kind) {
-			case "comment-pick":
-				if (action.on) await this.comments.startPicking(workspaceId);
-				else this.comments.stopPicking(workspaceId);
-				return;
 			case "comment-edit":
 				if (typeof action.id === "string" && typeof action.text === "string")
 					this.comments.edit(workspaceId, action.id, action.text);
@@ -1642,34 +1645,12 @@ export class BrowserHost {
 				else void tab.contents.loadURL(url).catch(() => undefined);
 				return;
 			}
-			case "back":
-			case "forward":
-				if (tab !== undefined) this.walk(tab, action.kind);
-				return;
-			case "reload":
-				tab?.contents.reload();
-				return;
-			case "stop":
-				tab?.contents.stop();
-				return;
 			case "select-tab":
 				browser.activate(action.id);
 				return;
 			case "close-tab":
 				browser.closeTab(action.id);
 				return;
-			case "new-tab": {
-				// Shown with the keys: a blank page's pane puts them in its
-				// address (`BrowserPage`).
-				await browser.openTab("about:blank", {
-					person: true,
-					incognito: action.incognito,
-					...(action.container === undefined
-						? {}
-						: { container: action.container }),
-				});
-				return;
-			}
 			case "move-tab":
 				browser.move(action.id, action.index);
 				return;
@@ -1702,10 +1683,25 @@ export class BrowserHost {
 			case "focus-page":
 				this.showFront(workspaceId, true);
 				return;
-			case "open-in-system-browser":
-				await this.toSystemBrowser(tab);
-				return;
 		}
+	}
+
+	/**
+	 * A new tab of the person's, blank, shown with the keys: a blank page's
+	 * pane puts them in its address (`BrowserPage`). In the front tab's
+	 * container, a new secret one (`incognito`), or container `container`
+	 * (0 the full session).
+	 */
+	private async personsNewTab(
+		workspaceId: string,
+		incognito: boolean,
+		container?: number,
+	): Promise<void> {
+		await this.browser(workspaceId).openTab("about:blank", {
+			person: true,
+			incognito,
+			...(container === undefined ? {} : { container }),
+		});
 	}
 
 	/**
@@ -2058,95 +2054,136 @@ export class BrowserHost {
 	}
 
 	/**
-	 * The keys the pane answers over a page, as a browser does: the address,
-	 * reload, stop, history, tabs, zoom (`zoom.ts`), and the Mac's editing keys (DevHub's menu
-	 * registers none, `menu.ts`). A key the chord layer took is not seen.
+	 * The Mac's editing keys over a page (DevHub's menu registers none,
+	 * `menu.ts`): the page's own text keys, not the table's. A browser's
+	 * keys for the pane's acts are rows of the binding table, run as its
+	 * commands (`command`); a key the table took is not seen here.
 	 */
 	private keys(
-		workspaceId: string,
 		tab: BrowserTab,
 		event: Electron.Event,
 		input: Electron.Input,
 	): void {
 		if (input.type !== "keyDown") return;
 		if ((event as { defaultPrevented?: boolean }).defaultPrevented) return;
-		const mac = process.platform === "darwin";
-		const key = input.key.toLowerCase();
-		const browser = this.browsers.get(workspaceId);
-		if (browser === undefined) return;
-		const take = (run: () => void): void => {
-			event.preventDefault();
-			run();
+		if (process.platform !== "darwin") return;
+		if (!input.meta || input.alt || input.control) return;
+		const editing: Record<string, () => void> = {
+			c: () => tab.contents.copy(),
+			x: () => tab.contents.cut(),
+			v: () => tab.contents.paste(),
+			a: () => tab.contents.selectAll(),
+			z: () => (input.shift ? tab.contents.redo() : tab.contents.undo()),
 		};
-		const zoom = browserZoomKey(input, mac);
-		if (zoom !== undefined)
-			return take(() => {
-				this.zoom(workspaceId, tab, zoom);
-			});
-		if (input.key === "Escape" && this.comments.isPicking(workspaceId))
-			return take(() => this.comments.escape(workspaceId));
-		if (input.key === "Escape" && tab.contents.isLoading())
-			return take(() => tab.contents.stop());
-		if (input.control && input.key === "Tab") {
-			const tabs = browser.tabs();
-			const index = tabs.indexOf(tab);
-			const next =
-				tabs[(index + (input.shift ? tabs.length - 1 : 1)) % tabs.length];
-			if (next !== undefined)
-				return take(() => {
-					browser.activate(next.id);
-					this.ports.showTab(workspaceId, next.id, true);
-				});
-		}
-		// The browser's own keys, as its toolbar names them (`browserKeys.ts`).
-		switch (browserKeyOf(input, mac ? "mac" : "other")) {
-			case "address":
-				return take(() => {
-					this.focusAddress(workspaceId);
-				});
-			case "comment":
-				return take(() => {
-					void this.togglePicking(workspaceId).catch((error: unknown) => {
-						this.ports.failed(error, "Commenting on an element");
-					});
-				});
-			case "reload":
-				return take(() => tab.contents.reload());
-			case "systemBrowser":
-				return take(() => {
-					void this.toSystemBrowser(tab).catch((error: unknown) => {
-						this.ports.failed(error);
-					});
-				});
-			case "closeTab":
-				return take(() => browser.closeTab(tab.id));
-			case "newTab":
-				return take(
-					() =>
-						void this.act(workspaceId, { kind: "new-tab", incognito: false }),
-				);
-			case "secretTab":
-				return take(
-					() =>
-						void this.act(workspaceId, { kind: "new-tab", incognito: true }),
-				);
-			case "back":
-				return take(() => this.walk(tab, "back"));
-			case "forward":
-				return take(() => this.walk(tab, "forward"));
-			case undefined:
-				break;
-		}
-		if (mac && input.meta && !input.alt && !input.control) {
-			const editing: Record<string, () => void> = {
-				c: () => tab.contents.copy(),
-				x: () => tab.contents.cut(),
-				v: () => tab.contents.paste(),
-				a: () => tab.contents.selectAll(),
-				z: () => (input.shift ? tab.contents.redo() : tab.contents.undo()),
+		const run = editing[input.key.toLowerCase()];
+		if (run === undefined) return;
+		event.preventDefault();
+		run();
+	}
+
+	/** Whether `contents` is a browser tab's page: its keys are the `browser` place's. */
+	isTabPage(contents: Electron.WebContents): boolean {
+		for (const browser of this.browsers.values())
+			if (browser.tabs().some((tab) => tab.contents === contents)) return true;
+		return false;
+	}
+
+	/**
+	 * The page in front of a Workspace's browser, as its commands ask
+	 * (`browserCommandAvailable`): none when it has no tab. What its
+	 * toolbar draws, from the same chrome.
+	 */
+	pageFacts(workspaceId: string): BrowserPageFacts | undefined {
+		const browser = this.browsers.get(workspaceId);
+		if (browser?.activeTab() === undefined) return undefined;
+		return browserPageFacts(this.chrome(workspaceId));
+	}
+
+	/**
+	 * A browser pane's act (`BrowserCommandId`), from its key, the command
+	 * line or the toolbar's button: on the tab whose page has the keys,
+	 * else the tab in front, which the toolbar's pane made its own. Answers
+	 * whether it took the key: `browser_stop` with nothing under way
+	 * declines, so `Esc` is the page's own then.
+	 */
+	command(workspaceId: string, command: BrowserCommandId): boolean {
+		const failed =
+			(what?: string) =>
+			(error: unknown): void => {
+				this.ports.failed(error, what);
 			};
-			const run = editing[key];
-			if (run !== undefined) return take(run);
+		switch (command) {
+			case "browser_new_tab":
+			case "browser_new_secret_tab":
+			case "browser_new_full_session_tab":
+				void this.personsNewTab(
+					workspaceId,
+					command === "browser_new_secret_tab",
+					command === "browser_new_full_session_tab" ? 0 : undefined,
+				).catch(failed());
+				return true;
+			case "browser_pick_element":
+				void this.togglePicking(workspaceId).catch(
+					failed("要素へのコメントの開始"),
+				);
+				return true;
+		}
+		const browser = this.browsers.get(workspaceId);
+		if (browser === undefined) return false;
+		const focused = browser
+			.tabs()
+			.find((one) => !one.contents.isDestroyed() && one.contents.isFocused());
+		if (focused !== undefined && focused !== browser.activeTab())
+			browser.activate(focused.id);
+		const tab = focused ?? browser.activeTab();
+		if (tab === undefined || tab.contents.isDestroyed()) return false;
+		switch (command) {
+			case "browser_back":
+				this.walk(tab, "back");
+				return true;
+			case "browser_forward":
+				this.walk(tab, "forward");
+				return true;
+			case "browser_reload":
+				tab.contents.reload();
+				return true;
+			case "browser_stop":
+				if (this.comments.isPicking(workspaceId)) {
+					this.comments.escape(workspaceId);
+					return true;
+				}
+				if (!tab.contents.isLoading()) return false;
+				tab.contents.stop();
+				return true;
+			case "browser_focus_address":
+				this.focusAddress(workspaceId);
+				return true;
+			case "browser_close_tab":
+				browser.closeTab(tab.id);
+				return true;
+			case "browser_next_tab":
+			case "browser_previous_tab": {
+				const tabs = browser.tabs();
+				const index = tabs.indexOf(tab);
+				const by = command === "browser_next_tab" ? 1 : tabs.length - 1;
+				const next = tabs[(index + by) % tabs.length];
+				if (next === undefined || next === tab) return false;
+				browser.activate(next.id);
+				this.ports.showTab(workspaceId, next.id, true);
+				return true;
+			}
+			case "browser_open_in_system_browser":
+				void this.toSystemBrowser(tab).catch(failed());
+				return true;
+			case "browser_zoom_in":
+				this.zoom(workspaceId, tab, "in");
+				return true;
+			case "browser_zoom_out":
+				this.zoom(workspaceId, tab, "out");
+				return true;
+			case "browser_zoom_reset":
+				this.zoom(workspaceId, tab, "reset");
+				return true;
 		}
 	}
 

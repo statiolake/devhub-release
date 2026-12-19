@@ -34,6 +34,10 @@ import {
   toolRequest,
   transcriptOf,
 } from "./transcriptFixtures";
+import { hostPlatform } from "../../model/keyNotation";
+
+/** The platform's `field:submit` chord: Command on the Mac, Control off it. */
+const SUBMIT = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
 
 type Spawns = NonNullable<ToolEntry["spawns"]>;
 
@@ -588,7 +592,7 @@ describe("a message to a subagent that takes the person's messages", () => {
     expect(fields).toHaveLength(1);
     expect(where).toContainElement(fields[0]!);
     fireEvent.change(fields[0]!, { target: { value: "look in lib/ too" } });
-    fireEvent.keyDown(fields[0]!, { key: "Enter", metaKey: true });
+    fireEvent.keyDown(fields[0]!, { key: "Enter", ...SUBMIT });
   }
 
   it("is in the column's pane when the subagent is beside the conversation", () => {

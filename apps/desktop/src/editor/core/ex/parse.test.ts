@@ -5,8 +5,10 @@
  */
 
 import { describe, expect, it } from "vitest";
-import { defineEx, Registry, type ExSpec } from "../registry";
+import { defineEx, Registry, type Entry, type ExSpec } from "../registry";
 import { lineStart, parseExLine, type ParsedCommand } from "./parse";
+
+const registryOf = (entries: readonly Entry[]) => new Registry(entries, "mac");
 
 const ex = (name: string, abbrev?: string, more: Partial<ExSpec> = {}) =>
   defineEx({
@@ -20,7 +22,7 @@ const ex = (name: string, abbrev?: string, more: Partial<ExSpec> = {}) =>
     ...more,
   });
 
-const registry = new Registry([
+const registry = registryOf([
   ex("", undefined, { args: "none" }),
   ex("substitute", "s", { bar: true }),
   ex("split", "sp"),
@@ -126,7 +128,7 @@ describe("ex names", () => {
   });
 
   it("an ambiguous abbreviation is E464", () => {
-    const r = new Registry([ex("foo", "f"), ex("far", "f")]);
+    const r = registryOf([ex("foo", "f"), ex("far", "f")]);
     expect(parseExLine("f", r)[0].error).toBe(
       "E464: コマンド名があいまいです: f",
     );

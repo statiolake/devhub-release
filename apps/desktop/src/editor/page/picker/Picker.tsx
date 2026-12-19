@@ -14,8 +14,8 @@
  *   font: every Editor picker's declared column (`preview`), left out only
  *   by the stylesheet's narrow-window rule;
  * - **what choosing does**: `<CR>` opens in the current window, to the
- *   side (`<D-CR>`) in a split to the right, or (`<D-S-CR>`) in one
- *   below; `<D-l>` sends a grep's query to
+ *   side (`picker:alternate`) in a split to the right, or (`picker:split`)
+ *   in one below; `picker:send` sends a grep's query to
  *   a result list (`pickers.ts`).
  */
 

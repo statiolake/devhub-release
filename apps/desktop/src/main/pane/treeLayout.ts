@@ -41,7 +41,6 @@ import {
 	covered,
 	detach,
 	divide,
-	edgeSplit,
 	equalize,
 	fixSize,
 	type FixWord,
@@ -644,11 +643,6 @@ export class TreeLayout implements PaneLayout {
 			/** The new pane and `of` are bound: one unit (`unitOf`). */
 			readonly bound?: boolean;
 			/**
-			 * Along the whole of that edge of `of`'s tab, not beside `of`
-			 * alone, this much of the tab across (`edgeSplit`).
-			 */
-			readonly edge?: PaneSize;
-			/**
 			 * An open, not a split asked for: where the tab is locked and no
 			 * pane can be made, it opens over `of` instead.
 			 */
@@ -683,27 +677,6 @@ export class TreeLayout implements PaneLayout {
 				layout: WorkspaceLayout,
 				page: PageRef,
 			): WorkspaceLayout => {
-				const edge = options.edge;
-				if (edge !== undefined) {
-					const whole =
-						direction === "left" || direction === "right"
-							? area.cols
-							: area.rows;
-					return edgeSplit(
-						layout,
-						of,
-						direction,
-						page,
-						{
-							cells:
-								"percent" in edge
-									? Math.round((edge.percent / 100) * whole)
-									: edge.cells,
-							focus: options.focus,
-						},
-						area,
-					);
-				}
 				const from = layOut(layout, area).find((one) => one.id === of);
 				if (from === undefined) throw new Error(`ペーン ${of} はありません。`);
 				const extent =

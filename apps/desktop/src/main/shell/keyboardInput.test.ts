@@ -24,6 +24,7 @@ const {
 	runBinding,
 } = await import("./keyboard.js");
 const { SHELL_ORIGIN } = await import("./shellPageProtocol.js");
+const { hostPlatform } = await import("../../model/keyNotation.js");
 type KeySurface = import("./keySurface.js").KeySurface;
 type DocumentRegion = import("./keySurface.js").DocumentRegion;
 
@@ -150,7 +151,10 @@ function host(zoomActs = true) {
 		toggleTerminalAgents: record("toggleTerminalAgents"),
 		setTerminalAccess: record("setTerminalAccess"),
 		toggleBrowserFileSending: record("toggleBrowserFileSending"),
-		browserPickElement: record("browserPickElement"),
+		browserCommand: (workspaceId, command) => {
+			calls.push(`browserCommand ${workspaceId} ${command}`);
+			return zoomActs;
+		},
 		toggleMarkdownPreview: record("toggleMarkdownPreview"),
 		openEditorFileInBrowser: record("openEditorFileInBrowser"),
 		focusSidebar: record("focusSidebar"),
@@ -182,7 +186,6 @@ function host(zoomActs = true) {
 		detachContainer: record("detachContainer"),
 		reopenInContainer: record("reopenInContainer"),
 		openContainerTerminal: record("openContainerTerminal"),
-		toggleFileTree: record("toggleFileTree"),
 		terminalScrollMode: record("terminalScrollMode"),
 		reorderEntries: record("reorderEntries"),
 		refreshRepositories: record("refreshRepositories"),
@@ -593,6 +596,31 @@ describe("a chord, as Electron delivers it", () => {
 			region("terminal"),
 		);
 		expect(interactions).toEqual([PAGE, region("agents"), region("terminal")]);
+	});
+
+	it("runs a browser command on a browser tab's page, and leaves Esc to it when nothing is under way", () => {
+		const { calls, chordHost } = host();
+		const page = {
+			url: "https://example.com/",
+			loading: false,
+			canGoBack: true,
+			canGoForward: false,
+			operated: false,
+			picking: false,
+			tabs: 1,
+		};
+		chordHost.snapshot = () =>
+			({ ...SNAPSHOT, browserPage: page }) as typeof SNAPSHOT;
+		const back =
+			hostPlatform() === "mac"
+				? input("BracketLeft", "[", { meta: true })
+				: input("ArrowLeft", "ArrowLeft", { alt: true });
+		const taken = type(chordHost, [back, input("Escape", "Escape")], {
+			url: "https://example.com/",
+			browserTab: true,
+		});
+		expect(taken).toEqual([true, false]);
+		expect(calls).toEqual(["browserCommand s-0 browser_back"]);
 	});
 
 	it("leaves Cmd+[, Cmd+] and Alt+arrows to whatever has the keyboard, in every region", () => {

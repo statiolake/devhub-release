@@ -480,8 +480,9 @@ script's `newTab`.
 
 **Zoom: per Workspace and site, DevHub's.** `Cmd+=` (or `Cmd+Shift+=`,
 `Cmd+Shift+-`) zooms the page in, `Cmd+-` out, `Cmd+0` back to 100 % (Ctrl
-off the Mac; matched by the physical key, as the Agent panes' zoom keys are,
-so `Cmd+Shift+-` is in on a JIS keyboard too), and so do Ctrl and the wheel,
+off the Mac; `browser_zoom_in` / `_out` / `_reset`, bound by the character
+as every key of the table is: `<D-=>` `<D-+>` `<D-_>`, `<D-->`, `<D-0>`
+`<D-)>`, so the same keys zoom on a JIS keyboard), and so do Ctrl and the wheel,
 along Chrome's ladder (25 % … 500 %). A zoom is the **site's in that
 Workspace**: every tab of the Workspace on the site (its host, without the
 port), in the same container, is drawn at it, and a document of the site
@@ -509,19 +510,33 @@ was measured lost), and when the person zooms (`applyZoom`,
 `main/browser/zoom.ts`). A tab therefore has no preload and no DevHub
 channel at all. A popup's own window (rule f) is drawn at 100 %. The Agent's cursor scales by the zoom (below).
 
-**Keys over the page**, as in any browser, said once in
-`model/browserKeys.ts`: main matches a key over a page against it and the
-toolbar's tooltips name the same key, so a tooltip says the key that answers
-on this platform (`Cmd+[` on a Mac, `Alt+Left` off it; `Cmd+R`, `Ctrl+R`).
-`Cmd+[` / `Cmd+]` (`Alt+←/→` off the Mac, and `Super+[` / `Super+]` there
-for hands that learned them on one) are the page's own Back and Forward,
-also while the view's address or strip has the keys; `Alt+←/→` in the
-address stay its word motion. DevHub's history stays on `Cmd+Q ,` /
+**Keys over the page** are commands of the one table (`docs/keybindings.md`),
+as everything a browser pane does: `browser_back`, `browser_forward`,
+`browser_reload`, `browser_stop`, `browser_focus_address`,
+`browser_pick_element`, `browser_new_tab`, `browser_new_secret_tab`,
+`browser_new_full_session_tab`, `browser_close_tab`, `browser_next_tab`,
+`browser_previous_tab`, `browser_open_in_system_browser` and the three zooms
+(`model/commands.ts`, the category **ブラウザ**; what each may do now is
+`model/browserCommands.ts`'). Each is bound in two places: `browser`, a
+browser tab's page, and `pageHost`, the pane's toolbar, address and strip;
+each is remapped as any key is, runs from `Cmd+Q :`, and the toolbar's
+buttons and the **+** menu run the same commands, their tooltips naming the
+keys that answer on this platform (`Cmd+[` on a Mac, `Alt+Left` off it;
+`Cmd+R`, `Ctrl+R`: rows of the one table with `on`, `docs/keybindings.md`
+"The rule", which the person's own rows may name as well). A command acts on the tab whose page has the keys, else
+on the front tab of the Workspace's browser; with no browser page, or with
+nothing it could do there (Back with no history, Stop with nothing
+loading), it is a disabled item of the command line, and its key travels on
+to the page. `Cmd+[` / `Cmd+]` (`Alt+←/→` off the Mac, and `Super+[` /
+`Super+]` there for hands that learned them on one) are the page's own Back
+and Forward, also while the view's address or strip has the keys;
+`Alt+←/→` are bound only over the page, so in the address they stay its
+word motion. `Esc` over the page is `browser_stop`: it stops picking or a
+load, and otherwise is the page's. DevHub's history stays on `Cmd+Q ,` /
 `Cmd+Q .` and the title bar's arrows. A blank tab's first page takes the
 blank page's place in the tab's history, so Back from it does not show the
-empty page. `Cmd+C/X/V/A/Z` edit (the
-menu registers none). The chord prefix is DevHub's before the page sees it,
-so no page can bind `Cmd+Q`.
+empty page. `Cmd+C/X/V/A/Z` edit (the menu registers none). The chord
+prefix is DevHub's before the page sees it, so no page can bind `Cmd+Q`.
 
 **The profile** (`main/browser/session.ts`):
 
@@ -598,9 +613,13 @@ so no page can bind `Cmd+Q`.
     frame and session that asked. Each link out of a tab's page is also on
     the log with its page and road (`will-navigate`, `will-frame-navigate`,
     `will-redirect`, `window.open`, Chromium's own launch) and whether it
-    was asked or refused (`[devhub] browser: tab …`). If another app reacts
-    to a page with no such notice, DevHub handed it nothing: the page or
-    its service reached that app by another way.
+    was asked or refused (`[devhub] browser: tab …`). Every navigation of
+    any page of the process (a tab's or not), in any frame, started by the
+    page or by the browser, to another app's scheme is on the log as it
+    starts, with its page, frame, initiator and whether its session is held
+    (`[devhub] handoff: a navigation to … starts in …`, #370). If another
+    app reacts to a page with no such notice, DevHub handed it nothing: the
+    page or its service reached that app by another way.
 - **The user agent** is Chromium's, without `Electron/…`.
 
 **Incognito** is per tab: `devhub-incognito-N`, a partition with no
@@ -702,10 +721,12 @@ is one rule (`BrowserHost.downloadHooks`): a download that begins **during
 an Agent's act** (an Agent is acting in the browser and the person has not
 taken it over) or in a tab of an Agent's container is saved in its
 Workspace's folder, **`<workspace>/.devhub/downloads/`**
-(`model/browserFiles.ts`, beside the Workspace's `.devhub/settings.toml`),
-where the Agent works and never the person's own Downloads; every other
+(`model/browserFiles.ts`, beside the Workspace's settings, kept out of
+git by the folder's own `.gitignore`, `model/devhubFolder.ts`), where the
+Agent works and never the person's own Downloads; every other
 one, and one of a Workspace on a host, in the Downloads folder. The person
-sees each in the toolbar's strip as always. The Agent learns of its own:
+sees each in the toolbar's strip as always, and the last one still
+downloading as the page's notice (`page-notices.md`). The Agent learns of its own:
 
 - every answer ends with `### Downloads` while one is new to it — `saved:
 <path> (N bytes)`, `downloading: <path> (…)`, or `failed: <url> — why`
@@ -1348,13 +1369,14 @@ in between that took the page away left the Agent failing half-way.
   as a slow step, not a failure — and runs them in order after.
 - **An Agent asks** with `browser ask "Enter the code from your
 authenticator"`: the browser is the person's at once, the tab in front
-  comes to its pane with the question under the toolbar, and the verb answers when they
-  hand back (exit 0) or press **Can't do it…** with their words (exit 1).
+  comes to its pane with the question as the page's notice (DevHub's
+  notice naming the browser, `page-notices.md`), and the verb answers when they
+  hand back (exit 0) or press **できない…** with their words (exit 1).
   The request lives as long as the asking command waits on it: the command
   going away (interrupted — the person's instruction to an orchestrator's
   member interrupts its turn — killed, its connection closed) or its Agent
   closing withdraws it (`BrowserDriver.ask`, told by the control socket's
-  connection closing). The question leaves the toolbar; the person keeps
+  connection closing). The question's notice goes; the person keeps
   the browser, since they may be in the middle of it, and hands it back
   when done.
   An orchestrator's task member asking is also raised to the person as a

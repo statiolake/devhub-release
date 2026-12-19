@@ -307,6 +307,23 @@ export class ClaudeAccounts {
 		return { CLAUDE_CONFIG_DIR: target.configDir };
 	}
 
+	/**
+	 * What a bare profile's one-shot run (`orchestrator/oneShot.ts`) of
+	 * `profile` starts with: the `CLAUDE_CONFIG_DIR` of the profile's own
+	 * account while it has room, else of the first that has. Nothing is
+	 * recorded: a one-shot run is no Agent, and the next starts afresh.
+	 * Undefined: not a listed profile, its own environment as always.
+	 */
+	oneShotEnv(profile: string): Readonly<Record<string, string>> | undefined {
+		if (!this.manages({ machine: "local", profile })) return undefined;
+		const target =
+			this.#pick(profile) ??
+			this.#options.accounts().find((one) => one.id === profile);
+		return target === undefined
+			? undefined
+			: { CLAUDE_CONFIG_DIR: target.configDir };
+	}
+
 	/** Copy the session into `target` when its newest copy is in another account. */
 	#bring(session: string, target: ClaudeAccount): void {
 		const { files } = this.#options;

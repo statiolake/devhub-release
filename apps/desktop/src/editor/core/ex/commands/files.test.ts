@@ -253,6 +253,20 @@ describe(":e, :ene", () => {
     expect(u.engine.message?.text).toMatch(/^E32: /u);
   });
 
+  it(":reopen {encoding} reads it again in that encoding; E474 for one not in the list; E37 when modified", () => {
+    const s = store(true, (now) => setModified(now, 1, true));
+    const v = vim("a|bc", { session: s }).keys(":reopen shift_jis<CR>");
+    expect(v.engine.message?.text).toMatch(/^E37: /u);
+    v.keys(":reopen sjis<CR>");
+    expect(v.engine.message?.text).toMatch(/^E474: /u);
+    v.keys(":reopen! euc-jp<CR>");
+    expect(effects(s)).toEqual([
+      { type: "reloadBuffer", buffer: 1, encoding: "euc-jp" },
+    ]);
+    const u = vim("a|bc", { session: store(false) }).keys(":reopen utf-8<CR>");
+    expect(u.engine.message?.text).toMatch(/^E32: /u);
+  });
+
   it(":ene shows a new empty buffer", () => {
     const s = store();
     vim("a|bc", { session: s }).keys(":ene<CR>");

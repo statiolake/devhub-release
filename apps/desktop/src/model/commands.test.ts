@@ -8,11 +8,12 @@ import {
 } from "./commands.js";
 import {
   defaultBindings,
-  FILES_PLACE,
   keysForCommand,
   type Binding,
 } from "./keybindings.js";
 import { parseKeys, printKeys } from "./vimKeys.js";
+import { PLATFORMS } from "./keyNotation.js";
+import { PAGE_PLACE_NAMES } from "./pagePlaces.js";
 
 describe("the registry itself", () => {
   /** Which command a key after the prefix reaches in DevHub's defaults, in the window's ground. */
@@ -49,12 +50,12 @@ describe("the registry itself", () => {
         expect(printKeys(parseKeys(text)), command.id).toBe(text);
       }
     }
-    expect(() => defaultBindings("mac")).not.toThrow();
-    expect(() => defaultBindings("other")).not.toThrow();
+    for (const platform of PLATFORMS)
+      expect(() => defaultBindings(platform), platform).not.toThrow();
   });
 
   it("never gives one key to two commands in one place", () => {
-    for (const platform of ["mac", "other"] as const) {
+    for (const platform of PLATFORMS) {
       const seen = new Map<string, string>();
       for (const binding of defaultBindings(platform)) {
         const id = `${binding.place} ${printKeys(binding.keys)}`;
@@ -69,7 +70,10 @@ describe("the registry itself", () => {
     for (const command of COMMANDS) {
       // One key bound in several places is one key to the person.
       const keys = command.defaultKeys.filter(
-        (spec) => typeof spec === "string" || spec.on !== "other",
+        (spec) =>
+          typeof spec === "string" ||
+          spec.on === undefined ||
+          spec.on.includes("mac"),
       );
       expect(keysForCommand(bindings, command.id).length, command.id).toBe(
         keys.length,
@@ -187,7 +191,7 @@ describe("the registry itself", () => {
       "terminal_access_full",
       "terminal_access_text",
       "terminal_access_off",
-      "browser_pick_element",
+      "browser_new_full_session_tab",
       "import_browser_cookies",
       "attach_container",
       "detach_container",
@@ -326,7 +330,7 @@ describe("the registry itself", () => {
         ]),
       ),
     };
-    for (const platform of ["mac", "other"] as const) {
+    for (const platform of PLATFORMS) {
       const actual: Record<string, string> = {};
       for (const binding of defaultBindings(platform)) {
         if (binding.place !== "global") continue;
@@ -356,11 +360,76 @@ describe("the registry itself", () => {
     "agents",
     "conversations",
     "pageHost",
-    FILES_PLACE,
+    "browser",
+    ...PAGE_PLACE_NAMES,
   ]);
+  /**
+   * A browser's own keys, over a browser tab's page (`browser`) and its
+   * pane's chrome (`pageHost`): Command with the key on the Mac, Control
+   * off it, as every browser has them.
+   */
+  const BROWSER_KEYS: readonly (readonly [
+    string,
+    string,
+    readonly string[],
+  ])[] = [
+    ["browser_pick_element", "S-c", ["browser", "pageHost"]],
+    ["browser_reload", "r", ["browser", "pageHost"]],
+    ["browser_reload", "S-r", ["browser", "pageHost"]],
+    ["browser_focus_address", "l", ["browser", "pageHost"]],
+    ["browser_new_tab", "t", ["browser", "pageHost"]],
+    ["browser_new_secret_tab", "S-n", ["browser", "pageHost"]],
+    ["browser_close_tab", "w", ["browser", "pageHost"]],
+    ["browser_open_in_system_browser", "S-o", ["browser", "pageHost"]],
+    ["browser_zoom_in", "=", ["browser", "pageHost"]],
+    ["browser_zoom_in", "+", ["browser", "pageHost"]],
+    ["browser_zoom_in", "_", ["browser", "pageHost"]],
+    ["browser_zoom_out", "-", ["browser", "pageHost"]],
+    ["browser_zoom_reset", "0", ["browser", "pageHost"]],
+    ["browser_zoom_reset", ")", ["browser", "pageHost"]],
+  ];
+  const BROWSER_UNPREFIXED: Readonly<Record<string, string>> =
+    Object.fromEntries([
+      ...BROWSER_KEYS.flatMap(([command, key, places]) =>
+        places.flatMap((place) =>
+          ["D", "C"].map((mod) => [
+            `${place} <${mod}-${key}> ${command}`,
+            "a browser's own key, as every browser has it (Cmd on the Mac, Ctrl off it): the browser pane's",
+          ]),
+        ),
+      ),
+      ...["browser", "pageHost"].flatMap((place) => [
+        [
+          `${place} <D-[> browser_back`,
+          "a browser's own Back, as Safari's and Chrome's on the Mac (and Super+[ off it)",
+        ],
+        [
+          `${place} <D-]> browser_forward`,
+          "a browser's own Forward, as Safari's and Chrome's on the Mac (and Super+] off it)",
+        ],
+        [
+          `${place} <C-Tab> browser_next_tab`,
+          "a browser's own next tab, as every browser has it",
+        ],
+        [
+          `${place} <C-S-Tab> browser_previous_tab`,
+          "a browser's own previous tab, as every browser has it",
+        ],
+      ]),
+      [
+        "browser <M-Left> browser_back",
+        "a browser's own Back off the Mac; the page's only (in the address it is word motion, in the strip it moves the tab)",
+      ],
+      [
+        "browser <M-Right> browser_forward",
+        "a browser's own Forward off the Mac; the page's only (in the address it is word motion, in the strip it moves the tab)",
+      ],
+      [
+        "browser <Esc> browser_stop",
+        "a browser's own stop, over the page only; with nothing under way it is declined and the page has it",
+      ],
+    ]);
   const UNPREFIXED: Readonly<Record<string, string>> = {
-    "editor <D-b> toggle_file_tree":
-      "the Editor's explorer key, as every editor has it; the file tree is the Editor page's",
     "agents <D-_> terminal_zoom_in":
       "the terminal page's own text size, as a terminal app's Cmd+Shift+-",
     "agents <D-=> terminal_zoom_in":
@@ -427,11 +496,56 @@ describe("the registry itself", () => {
       "the file tree's own key, as nvim-tree's: read only while the tree has the keys",
     "files Y files:copyRelativePath":
       "the file tree's own key, as nvim-tree's: read only while the tree has the keys",
+    "files <Del> files:trash":
+      "the file tree's own key, as Windows' Explorer's: read only while the tree has the keys",
+    "files ; files:setRoot":
+      "the file tree's own key, as nvim-tree's: read only while the tree has the keys",
+    "files + files:setRoot":
+      "the file tree's own key, as DevHub's tree had it: read only while the tree has the keys",
+    "files <D-CR> files:setRoot":
+      "the file tree's own key, the Mac's chord on Return: read only while the tree has the keys",
+    "files <C-CR> files:setRoot":
+      "the file tree's own key, Control's chord on Return off the Mac: read only while the tree has the keys",
+    "picker <Down> picker:down":
+      "the one picker's own key: read only while a picker has the keys",
+    "picker <C-n> picker:down":
+      "the one picker's own key: read only while a picker has the keys",
+    "picker <Up> picker:up":
+      "the one picker's own key: read only while a picker has the keys",
+    "picker <C-p> picker:up":
+      "the one picker's own key: read only while a picker has the keys",
+    "picker <PageDown> picker:pageDown":
+      "the one picker's own key: read only while a picker has the keys",
+    "picker <PageUp> picker:pageUp":
+      "the one picker's own key: read only while a picker has the keys",
+    "picker <CR> picker:choose":
+      "the one picker's own key: read only while a picker has the keys",
+    "picker <D-CR> picker:alternate":
+      "the one picker's own key: read only while a picker has the keys",
+    "picker <C-CR> picker:alternate":
+      "the one picker's own key: read only while a picker has the keys",
+    "picker <D-S-CR> picker:split":
+      "the one picker's own key: read only while a picker has the keys",
+    "picker <C-S-CR> picker:split":
+      "the one picker's own key: read only while a picker has the keys",
+    "picker <Esc> picker:cancel":
+      "the one picker's own key: read only while a picker has the keys",
+    "picker <C-c> picker:cancel":
+      "the one picker's own key: read only while a picker has the keys",
+    "picker <D-l> picker:send":
+      "the one picker's own key: read only while a picker has the keys",
+    "picker <C-l> picker:send":
+      "the one picker's own key: read only while a picker has the keys",
+    "field <D-CR> field:submit":
+      "a DevHub-drawn text field's own key: read only while the field has the keys",
+    "field <C-CR> field:submit":
+      "a DevHub-drawn text field's own key: read only while the field has the keys",
+    ...BROWSER_UNPREFIXED,
   };
 
   it("takes no key without the prefix but a page's own, each named with why", () => {
-    for (const platform of ["mac", "other"] as const) {
-      const seen = new Set<string>();
+    const seen = new Set<string>();
+    for (const platform of PLATFORMS) {
       for (const binding of defaultBindings(platform)) {
         if (binding.keys[0] === "<D-q>") continue;
         const row = `${binding.place} ${printKeys(binding.keys)} ${binding.command}`;
@@ -445,11 +559,9 @@ describe("the registry itself", () => {
         ).toBeDefined();
         seen.add(row);
       }
-      // No reason outlives its key.
-      expect([...seen].sort(), platform).toEqual(
-        Object.keys(UNPREFIXED).sort(),
-      );
     }
+    // No reason outlives its key (on one platform or another).
+    expect([...seen].sort()).toEqual(Object.keys(UNPREFIXED).sort());
   });
 
   it("walks Back and Forward only after the prefix", () => {

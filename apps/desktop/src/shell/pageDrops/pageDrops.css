@@ -1,0 +1,19 @@
+/* The drop mark of a page a drag of paths would land on (`router.ts`,
+   `docs/page-drops.md`): the one drop mark's look (`.pane-drop`,
+   `docs/design-language.md` "Dragging a pane"), over the place that takes
+   it — the input a path is typed into, the Editor window a file opens in.
+   Drawn in the viewport's coordinates, over the page, taking no input. */
+
+.page-drop-mark {
+  position: fixed;
+  z-index: var(--z-chrome);
+  box-sizing: border-box;
+  border-radius: var(--radius-large);
+  background: var(--selection-focused);
+  box-shadow: inset 0 0 0 1px var(--accent);
+  pointer-events: none;
+}
+
+.page-drop-mark[hidden] {
+  display: none;
+}

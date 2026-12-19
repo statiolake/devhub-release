@@ -14,13 +14,14 @@
  * (`[language.<id>.editor]` and `[editor]` in `settings.toml`); else the
  * declared default. Every setting admits `global` but those whose value is
  * a fact of the buffer (`buffer` alone: its language, its line ending, its
- * BOM), whose buffer value starts as the file's; one that admits `buffer`
+ * encoding, its BOM), whose buffer value starts as the file's; one that admits `buffer`
  * admits `language` too (Vim's ftplugins set these).
  *
  * Pure: main, the Settings window and the Editor all read it.
  */
 
 import type { SettingDeclaration } from "./settingLayers.js";
+import { FALLBACK_ENCODINGS, TEXT_ENCODING_IDS } from "./textEncoding.js";
 
 const GLOBAL = ["global"] as const;
 const BUFFER = ["global", "language", "buffer"] as const;
@@ -251,6 +252,22 @@ export const EDITOR_SETTINGS = [
     scopes: FACT,
     description:
       "読んだときのファイルがバイトオーダーマークで始まるか。書くときも保つ (Vim の 'bomb')。",
+  },
+  {
+    key: "editor.encoding",
+    schema: { type: "enum", values: TEXT_ENCODING_IDS },
+    default: "utf-8",
+    scopes: FACT,
+    description:
+      "読んだときのファイルのエンコーディング。表示され、書くときもこれで書く。変えると次の書き込みからそのエンコーディングになる (Vim の 'fileencoding')。別のエンコーディングで読み直すのは `:reopen`。",
+  },
+  {
+    key: "editor.fallback_encoding",
+    schema: { type: "enum", values: FALLBACK_ENCODINGS },
+    default: "shift_jis",
+    scopes: GLOBAL,
+    description:
+      "BOM がなく UTF-8 でもないファイルが Shift_JIS としても EUC-JP としても読めるとき、どちらで開くか。開いたことはページの通知で言う。",
   },
   {
     key: "editor.wrap",

@@ -18,6 +18,10 @@ import { markScrollIntent, useFollowScroll } from "./followScroll";
 import { keepView, takeView } from "../window/keptViews";
 import { draw, fakeResizeObserver } from "./surfaceTestKit";
 import { assistant, put, transcriptOf, user } from "./transcriptFixtures";
+import { hostPlatform } from "../../model/keyNotation";
+
+/** The platform's `field:submit` chord: Command on the Mac, Control off it. */
+const SUBMIT = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
 
 let observers: ReturnType<typeof fakeResizeObserver>;
 beforeEach(() => {
@@ -253,7 +257,7 @@ describe("following the end", () => {
       name: "エージェントへのメッセージ",
     });
     fireEvent.change(field, { target: { value: "and now?" } });
-    fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+    fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
     expect(actions.send).toHaveBeenCalled();
     expect(box.top).toBe(box.bottom());
     expect(wayDown()).toBeNull();

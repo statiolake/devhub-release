@@ -35,6 +35,9 @@ import {
 } from "./pageHostBridge";
 import { useModel } from "../model/documentModel";
 import { documentCommands } from "../window/documentCommands";
+import { StatusPage } from "../statusBar/registry";
+import { dropPageProps } from "../pageDrops/registry";
+import { Waiting } from "../components/shell/SurfaceState";
 
 /** Each Workspace's surface, by its region instance: made on first use. */
 const surfaces = new Map<number, PageSurface>();
@@ -155,22 +158,26 @@ export function StatusPageCard({
         ?.instance,
   );
   return (
-    <div className="status-page-card">
-      {instance === undefined ? (
-        <div className="devhub-extension-page-status" role="status">
-          {title} を準備中…
-        </div>
-      ) : (
-        <PageHostProvider instance={instance}>
-          <ExtensionPageFrame
-            repository={repository}
-            id={`status:${repository}`}
-            title={title}
-            visible
-          />
-        </PageHostProvider>
-      )}
-    </div>
+    // The card is the page's place: its notices are drawn in it.
+    <StatusPage.Provider value={`status:${workspaceId}:${repository}`}>
+      <div
+        className="status-page-card"
+        {...dropPageProps(`status:${workspaceId}:${repository}`)}
+      >
+        {instance === undefined ? (
+          <Waiting label={`${title} を準備中…`} />
+        ) : (
+          <PageHostProvider instance={instance}>
+            <ExtensionPageFrame
+              repository={repository}
+              id={`status:${repository}`}
+              title={title}
+              visible
+            />
+          </PageHostProvider>
+        )}
+      </div>
+    </StatusPage.Provider>
   );
 }
 

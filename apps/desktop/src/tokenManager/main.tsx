@@ -24,7 +24,7 @@ if (!container) {
 installRootFailureHandler();
 installSelectionGuard(document);
 installPalette(document);
-document.title = WINDOW_TITLES.taskManager;
+document.title = WINDOW_TITLES.tokenManager;
 
 createRoot(container).render(
   <StrictMode>

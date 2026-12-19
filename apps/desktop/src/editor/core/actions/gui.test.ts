@@ -1,5 +1,5 @@
 /**
- * The GUI keys (`docs/editor.md` "Cmd keys the editor owns"). `y` is O1's
+ * The GUI keys (`docs/editor.md` "GUI keys the editor owns"). `y` is O1's
  * and `write` the ex command F10/E3 provides: stand-ins under their ids.
  */
 
@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { defineEx, defineOperator } from "../registry";
 import { targetText } from "../targets";
 import { vimWithVimKeys as harness } from "../testing/vimKeys";
+import type { Platform } from "../../../model/keyNotation";
 
 const yank = defineOperator({
   id: "yank",
@@ -36,8 +37,10 @@ const write = defineEx({
   },
 });
 
-const vim = (text: string, options: { clipboard?: string } = {}) =>
-  harness(text, { entries: [yank, write], ...options });
+const vim = (
+  text: string,
+  options: { clipboard?: string; platform?: Platform } = {},
+) => harness(text, { entries: [yank, write], ...options });
 
 describe("<D-v>", () => {
   it("pastes before the cursor in normal mode, as one undo step", () => {
@@ -104,10 +107,10 @@ describe("<D-a>", () => {
   });
 });
 
-describe("<D-s>", () => {
+describe("<Save>, and the Mac's <D-s> in visual mode", () => {
   it("runs :w", () => {
     written.length = 0;
-    vim("a|b").keys("<D-s>");
+    vim("a|b").keys("<Save>");
     expect(written).toEqual(["ab"]);
   });
 
@@ -119,15 +122,15 @@ describe("<D-s>", () => {
 
   it("writes once with N cursors", () => {
     written.length = 0;
-    vim("|a\n|b").keys("<D-s>");
+    vim("|a\n|b").keys("<Save>");
     expect(written).toHaveLength(1);
   });
 });
 
-describe("<D-f>", () => {
+describe("<Find>, and the Mac's <D-f> in visual mode", () => {
   it("starts a / search", () => {
-    vim("|a foo b foo").keys("<D-f>foo<CR>").is("a |foo b foo");
-    vim("|a foo b foo").keys("<D-f>foo<CR>n").is("a foo b |foo");
+    vim("|a foo b foo").keys("<Find>foo<CR>").is("a |foo b foo");
+    vim("|a foo b foo").keys("<Find>foo<CR>n").is("a foo b |foo");
   });
 
   it("searches from visual mode", () => {
@@ -135,7 +138,7 @@ describe("<D-f>", () => {
   });
 
   it("moves every cursor", () => {
-    vim("|a foo\n|b foo").keys("<D-f>foo<CR>").is("a |foo\nb |foo");
+    vim("|a foo\n|b foo").keys("<Find>foo<CR>").is("a |foo\nb |foo");
   });
 });
 
@@ -229,5 +232,49 @@ describe("in insert mode, CTRL-O and the GUI key", () => {
     const v = vim("|a\n|b\nc").keys("i<D-c>").isMode("insert");
     expect(v.clipboard).toBe("a\nb\n");
     vim("|a\n|b\nc").keys("i<D-x>").isMode("insert").is("|c");
+  });
+});
+
+describe('off the Mac (docs/editor.md "GUI keys the editor owns")', () => {
+  const linux = (text: string, clipboard?: string) =>
+    vim(text, { platform: "linux", clipboard });
+
+  it("insert mode pastes on <C-v>, normal mode's <C-v> stays the visual block", () => {
+    linux("a|bc", "XY").keys("i<C-v>").is("aXY|bc").isMode("insert");
+    linux("a|bc", "XY").keys("<C-v>").isMode("visualBlock");
+  });
+
+  it("undoes and redoes on <C-z> <C-S-z>, in normal and insert mode", () => {
+    linux("|abc").keys("x<C-z>").is("|abc");
+    linux("|abc").keys("x<C-z><C-S-z>").is("|bc");
+    const v = linux("|abc").keys("ixy<C-z>");
+    v.isMode("insert");
+    expect(v.buffer.getValue()).toBe("abc");
+  });
+
+  it("writes on <C-s> in normal and insert mode (the signature help keeps <M-i>)", () => {
+    written.length = 0;
+    linux("|a").keys("<C-s>");
+    expect(written).toEqual(["a"]);
+    written.length = 0;
+    linux("|a").keys("i<C-s>").isMode("insert");
+    expect(written).toEqual(["a"]);
+  });
+
+  it("searches on insert mode's <C-f>, as CTRL-O and the act's key", () => {
+    linux("|a foo b").keys("i<C-f>foo<CR>").is("a |foo b").isMode("insert");
+  });
+
+  it("binds no Command key: <D-v> does nothing", () => {
+    linux("a|bc", "XY").keys("<D-v>").is("a|bc");
+  });
+
+  it("does every act by its own key, as the clipboard's events and the edit menu type it", () => {
+    linux("a|bc", "XY").keys("<Paste>").is("aX|Ybc");
+    linux("a|bc", "XY").keys("i<Paste>").is("aXY|bc");
+    const copied = linux("a|bc").keys("<Copy>");
+    expect(copied.clipboard).toBe("abc\n");
+    linux("|a\nb").keys("<SelectAll>").isMode("visualLine");
+    linux("|a\nb").keys("<Cut>").is("|b");
   });
 });

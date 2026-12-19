@@ -72,8 +72,8 @@
  * it back, releases it to the board, or hands it to a leader turn that
  * screens it — sent back (withdrawn), answered by the leader, or released
  * to the board as written. Answered or withdrawn, it is closed for good: a follow-up is
- * a new one, and a withdrawn one is raised again with `escalation
- * reraise`.
+ * a new one, and a withdrawn one is raised again as it was with
+ * `escalation reraise` (changed words are a new one).
  *
  * Pure: no clock (every operation is handed `now`), no I/O. The store that
  * keeps them on disk, with their tasks, is `main/orchestrator/taskStore.ts`.
@@ -124,14 +124,18 @@ export const ESCALATION_KINDS = [
 export type EscalationKind = (typeof ESCALATION_KINDS)[number];
 
 /**
- * Whether a member's escalation of `kind` is held for screening (the
- * screener, then the leader's: "Screening: the screener, then the
- * leader"). Not a completion (`done`: its own rule) nor a step's approval
- * (`approval`, statiolake/project-items#349): the step is the master's
- * alone (the leader never approves one) and the system needs the master's
- * 「すすめてよい」 even when the master said yes beforehand, so it goes
- * straight to the board. The one statement of it: raising and raising
- * again both read it.
+ * Whether an agent's escalation of `kind` is held for screening on its way
+ * up one level ("Screening: the screener, then the leader",
+ * statiolake/project-items#371): a member's goes screener → leader, the
+ * leader's own (an agentless `escalation new` among them) screener →
+ * master — one rule for every raiser, only where it goes next differs
+ * (`Escalation.origin`). Not a completion (`done`: its own rule) nor a
+ * step's approval (`approval`, statiolake/project-items#349): the step is
+ * the master's alone (the leader never approves one) and the system needs
+ * the master's 「すすめてよい」 even when the master said yes beforehand,
+ * so it goes straight to the board. What DevHub raises by rule
+ * (`raiseByDevhub`) is no agent's and never comes here. The one statement
+ * of it: raising and raising again both read it.
  */
 export function screenedKind(kind: EscalationKind): boolean {
   return kind !== "done" && kind !== "approval";
@@ -190,9 +194,15 @@ export interface SpecialButton {
   readonly does: string;
   /**
    * Whether a leader has anything left to act on once DevHub has done it
-   * (`toLeader`): false, the button pressed alone is all of the answer and
-   * reaches no leader (statiolake/project-items#376: 「完了」 only closes
-   * the task); the person's words with it are an answer in words, and go.
+   * (`toLeader`). The rule (statiolake/project-items#376, the owner:
+   * 「特殊なルールベースのアクションが確定するボタンは、別にリーダーに渡らなく
+   * ていい」): false when DevHub's rule settles everything that follows the
+   * button — the task closed, the member resumed or let go on by DevHub, or
+   * the leader told by its own notice (`start_member`) — so the button
+   * pressed alone is all of the answer and reaches no leader; true when
+   * the rule only records a fact (a step approved, an event muted) and the
+   * member, stopped on its question, goes on only when a leader tells it.
+   * The person's words with any button are an answer in words, and go.
    */
   readonly leaderActs: boolean;
 }
@@ -367,13 +377,13 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       {
         button: LIMIT_WAIT,
         effect: "wait_reset",
-        leaderActs: true,
+        leaderActs: false,
         does: 'nothing more: the task already waits on the reset holding no slot (`max_running`), and DevHub resumes its member on its session once the limit resets ("Usage limits")',
       },
       {
         button: LIMIT_REOPEN,
         effect: "reopen",
-        leaderActs: true,
+        leaderActs: false,
         does: 'DevHub closes the agent and takes it off the task; the leader, told the task has no member (`start_member`), starts the next on a profile it chooses, and the handover waits on the task for it ("Usage limits")',
       },
     ],
@@ -419,7 +429,7 @@ export const KIND_CARDS: Readonly<Record<EscalationKind, KindCard>> = {
       {
         button: BROWSER_DECLINE,
         effect: "decline_browser",
-        leaderActs: true,
+        leaderActs: false,
         does: "DevHub declines the agent's `browser ask` with the person's words (any answer does), and the agent goes on at once; handing the browser back in the browser is the other answer: it closes the escalation and the agent resumes (\"Handing the browser to the person\")",
       },
     ],
@@ -441,13 +451,17 @@ export const DONE_YES = KIND_CARDS.done.specials![0]!.button;
  * to the person, or to the leader's screening turn.
  */
 export const SCREENER_VERDICTS = ["return", "master", "leader"] as const;
+
+/** Who raised an escalation no agent raised (an outside caller's `escalation new`), as the person reads it. */
+export const OUTSIDE_RAISER = "外部の呼び出し元";
 export type ScreenerVerdict = (typeof SCREENER_VERDICTS)[number];
 
 /**
- * What the screener said of a member's escalation: its verdict and its
+ * What the screener said of an agent's escalation: its verdict and its
  * one-sentence reason; `failed`: it gave none (an error, no answer, a
- * reply that did not read), `reason` saying why — the escalation then
- * goes to the leader's screening as before.
+ * reply that did not read), `reason` saying why — a member's then goes
+ * to the leader's screening as before, the leader's own to the board
+ * (`screenerLine` says where).
  */
 export interface EscalationScreener {
   readonly at: number;
@@ -575,8 +589,10 @@ export interface Escalation {
    */
   readonly draft?: EscalationDraft;
   /**
-   * Raised by a member and not yet on the person's board: a leader turn
-   * screens it (`escalation screen`). `by`: the agent that raised it.
+   * Raised by an agent (`screenedKind`) and not yet on the person's
+   * board: the screener reads it, then — a member's — a leader turn
+   * (`escalation screen`). `by`: the agent that raised it (an outside
+   * caller's: 「外部の呼び出し元」).
    */
   readonly screening?: { readonly by: string };
   /**
@@ -1051,7 +1067,7 @@ export interface NewEscalation {
   readonly agentId?: string;
   /** What it was raised in, as DevHub found it. */
   readonly cause?: EscalationCause;
-  /** A member's: held for the leader's screening (`Escalation.screening`). */
+  /** An agent's of a screened kind (`screenedKind`): held for screening (`Escalation.screening`), `by` its raiser. */
   readonly screeningBy?: string;
   /**
    * An agent's (`escalation new`, `task done`): the task's draft until its
@@ -1879,14 +1895,18 @@ function specialButtonOf(
  * Whether the person's answer to `escalation` — the button pressed
  * (`option`), their words (`markdown`) — goes to a leader
  * (statiolake/project-items#376): every answer does but a special button
- * pressed alone, with no words of theirs beside it, whose effect leaves a
- * leader nothing to act on (`SpecialButton.leaderActs`): DevHub's rule is
- * all of it.
+ * pressed alone, with no words of theirs beside it, whose rule DevHub
+ * applied (`applied`: its premise held) and which leaves a leader nothing
+ * to act on (`SpecialButton.leaderActs`): DevHub's rule is all of it. One
+ * whose rule was not applied (a premise that moved) goes, the leader told
+ * what stood.
  */
 export function toLeader(
   escalation: Escalation,
   answer: { readonly option?: string; readonly markdown: string },
+  applied: boolean,
 ): boolean {
+  if (!applied) return true;
   const special = specialButtonOf(escalation, answer.option ?? answer.markdown);
   if (special === undefined || special.leaderActs) return true;
   const words = answer.markdown.trim();
@@ -1905,10 +1925,24 @@ export function leaderTurnAnswerRefusal(
 ): string | undefined {
   const id = `!${String(escalation.id)}`;
   const state = escalationState(escalation);
-  if (state === "screening") return undefined;
+  if (state === "screening") return ownScreeningRefusal(escalation);
   if (state !== "open")
     return `${id} は ${state} です。答えられるのは未処理のものだけです。`;
   return `${id} はマスターのボードにあり、答えるのはマスターだけです。それまでにすることをメンバーに伝えるか (agent send)、もう成り立たないなら取り下げてください。`;
+}
+
+/**
+ * Why a leader turn may not judge `escalation` in screening (`escalation
+ * screen N answer|release`); undefined: it may. The leader's own (an
+ * outside caller's among them) is the screener's to read on its way to the
+ * master: the leader neither answers nor releases what it raised itself
+ * (statiolake/project-items#371).
+ */
+export function ownScreeningRefusal(
+  escalation: Escalation,
+): string | undefined {
+  if (escalation.origin !== "leader") return undefined;
+  return `!${String(escalation.id)} はリーダー自身が上げたもので、スクリーナーが読んでいます (マスターにしか決められないものだけがボードに出て、ほかは理由とともにあなたに返ります)。自分で答えたり出したりはしません: 返ってくるのを待つか、もう要らなければ escalation withdraw ${String(escalation.id)} で取り下げてください。`;
 }
 
 /** `#12`, `12`, `E12` or `!12`: the id it names, or undefined. */

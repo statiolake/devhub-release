@@ -20,7 +20,8 @@ import type {
   Pending,
   RequestAt,
   RequestFeature,
-  SymbolPicker,
+  Pickers,
+  PickerKind,
   Prompts,
   PromptRow,
   TriggeredFeature,
@@ -266,11 +267,16 @@ export class FakeWorkspaceEdits implements WorkspaceEdits {
   }
 }
 
-/** The symbol picker the test reads: every list it was opened with. */
-export class FakeSymbols implements SymbolPicker {
+/** The pickers the test reads: every symbol list they were given, every picker opened. */
+export class FakePickers implements Pickers {
   readonly opened: (readonly DocumentSymbol[])[] = [];
-  open(symbols: readonly DocumentSymbol[]): void {
+  readonly kinds: PickerKind[] = [];
+  symbols(symbols: readonly DocumentSymbol[]): void {
     this.opened.push(symbols);
+  }
+  open(kind: PickerKind): boolean {
+    this.kinds.push(kind);
+    return true;
   }
 }
 

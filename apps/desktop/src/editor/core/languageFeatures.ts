@@ -283,6 +283,12 @@ export interface CompletionItem {
    * (`completionResolve`; set by the page's hosts): it is asked.
    */
   readonly resolveBy?: string;
+  /**
+   * Offered, but it cannot be taken now (a command that would do nothing
+   * here): drawn disabled, passed over by `move`, never selected for
+   * `hasSelection`, and accepting it types nothing.
+   */
+  readonly disabled?: true;
 }
 
 export interface Completion {
@@ -517,20 +523,28 @@ export const noFloats: Floats = {
   close: () => undefined,
 };
 
-// ---- the symbol picker -------------------------------------------------------------
+// ---- the pickers -------------------------------------------------------------------
+
+/** A picker a command opens by name (`actions/pickers.ts`); `resume`: the last one again, as it was closed. */
+export type PickerKind = "files" | "grep" | "buffers" | "resume";
 
 /**
- * The page's picker of a buffer's symbols (`gO`, VS Code's Go to Symbol
- * look: `page/picker/symbols.ts`). It opens over the window the command
- * ran in; choosing a row jumps there itself, so a command only hands it
- * the answer.
+ * The page's pickers (`page/picker/pickers.ts`). They open over the window
+ * the command ran in; choosing a row acts there itself, so a command only
+ * names the picker or hands it the answer.
  */
-export interface SymbolPicker {
-  open(symbols: readonly DocumentSymbol[]): void;
+export interface Pickers {
+  /** A buffer's symbols (`gO`, VS Code's Go to Symbol look: `page/picker/symbols.ts`). */
+  symbols(symbols: readonly DocumentSymbol[]): void;
+  /** Open `kind`; false when there are no pickers here (the command says so). */
+  open(kind: PickerKind): boolean;
 }
 
-/** No picker to show (a test without a page). */
-export const noSymbolPicker: SymbolPicker = { open: () => undefined };
+/** No pickers (a command line, a page's code view, a test without a page). */
+export const noPickers: Pickers = {
+  symbols: () => undefined,
+  open: () => false,
+};
 
 // ---- asking the person -------------------------------------------------------------
 
@@ -622,10 +636,10 @@ export interface CompletionMenu {
     readonly auto?: boolean;
     readonly trigger?: string;
   }): void;
-  /** An item is selected (`move` selects the first when none is). */
+  /** An item that can be taken is selected (`move` selects the first when none is). */
   hasSelection(): boolean;
   move(by: number): void;
-  /** Accept the selected item, typing it at every cursor: what it typed, or `undefined` when none is selected. */
+  /** Accept the selected item, typing it at every cursor: what it typed, or `undefined` when none (or a disabled one) is selected. */
   accept(): AcceptedItem | undefined;
   cancel(): void;
 }

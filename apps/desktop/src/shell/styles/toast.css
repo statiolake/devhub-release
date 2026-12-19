@@ -1,7 +1,8 @@
 /*
- * The app-wide notice stack.
+ * The notices: the app-wide stack, a window's own stack of its pages'
+ * notices, and the notification history.
  *
- * A separate sheet because it is a separate surface: one stack, one set of
+ * A separate sheet because it is a separate surface: one notice, one set of
  * rules, nothing else in DevHub draws with them. Everything here is the
  * shell's own vocabulary — the raised material, the hairline, the 4px grid,
  * the 13/11 pair the rows use — because a notice is part of the workbench and
@@ -32,6 +33,29 @@
   align-items: stretch;
   gap: var(--space-2);
 }
+/* A window of its own says its pages' notices itself
+   (`pageNotices/PageNoticesHere.tsx`): the same stack, at its top right, a
+   gutter in from its edges (over its toolbar, as the window's toasts are
+   over its strip's corner). */
+.page-notices-here {
+  position: fixed;
+  z-index: var(--z-toast);
+  top: calc(var(--titlebar-height, 0px) + var(--gutter));
+  right: var(--gutter);
+  display: flex;
+  width: 360px;
+  max-width: calc(100vw - 2 * var(--gutter));
+  max-height: calc(100vh - var(--titlebar-height, 0px) - 2 * var(--gutter));
+  overflow-y: auto;
+  flex-direction: column;
+  align-items: stretch;
+  gap: var(--space-2);
+}
+
+.page-notices-here > .toast {
+  animation: toast-in var(--motion-base) var(--ease-enter);
+}
+
 /* One notice. */
 /* A notice arrives as everything that arrives does (docs/motion.md): in its
    final place, rising the shared distance and fading in — transform and

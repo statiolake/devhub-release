@@ -1833,7 +1833,7 @@ devhub --tell escalation new --task T --event KIND [--pr URL] --title "…" --bo
 devhub --tell trouble new --title "…" --body - (--task T | --no-task) [--blocking]   # DevHub is wrong: a trouble, no draft, no screening
 devhub --tell trouble edit N [--title "…"] [--body -]           # revise a report's words, anyone
 devhub --tell escalation edit N [--title "…"] [--body -]
-devhub --tell escalation reraise N --title "…" --body -
+devhub --tell escalation reraise N
 devhub --tell task done T --body - [--title "…"] [--agent A] [--attach …] [--link …]
 ```
 
@@ -1903,37 +1903,46 @@ saying how to ask: nothing names a kind). `--replaces` is gone
 task's until answered or withdrawn.
 
 **`escalation reraise N`** raises again an escalation that was
-**withdrawn**, as **a new escalation complete on its own** (#204, #345) —
-a new draft carrying N's kind, step or event, buttons, recommendation,
-links, attachments and contact, with **its title and body written whole
-again**: both `--title` and `--body` are required (`ReraiseChanges`), the
-earlier information and what is asked now restated as one ask
-(`REWRITE_WHOLE` in `model/ruleCards.ts`, the one sentence the sent-back
-and withdrawn notices, `howToReword`, the skill, the charter and the help
-say). There is no `--add`: nothing is appended to an escalation's text
-(refused, saying so). _Why_ (statiolake/project-items#345): with `--add`
-re-raised escalations read as the old text with 「## 追記」 after it, and
-the master had to put the two together to see what was asked now (the
-owner: 「前のエスカレの内容に追記ではなく、新しいエスカレとして『前の情報と
-追加質問と合わせて改めて確認したいことをまとめ直したもの』を出す」). The
-screener judges the same: an earlier question with additions tacked on is
-not self-contained (`SCREENER_CRITERIA.selfContained`) and is sent back
-for one rewritten ask. The task's member or the leader may. DevHub keeps the last `CLOSED_KEPT` (50) closed escalations
+**withdrawn**, **as it was** — a new draft carrying N's title and body,
+kind, step or event, buttons, recommendation, links, attachments and
+contact (`reraiseRequest`). **It never rewords**: `--title` and `--body`
+are refused, saying that changed words are **a new escalation**
+(`escalation new`), and so is a reraise of one the screener sent back
+(`return`, or, the leader's own, `leader`): the same words would be
+judged the same, so its reason is said with the way on. _Why_ (the owner:
+「reraiseで本文が変わるの変では。それって別のescalationとして出せばいい」):
+an escalation is one question as it was asked; a different question is
+another escalation. The new one is written to stand on its own
+(`RAISE_NEW` in `model/ruleCards.ts`, the one sentence the sent-back and
+withdrawn notices, `howToReword`, the skill, the charter, the help and the
+refusals say): the earlier information and what is asked now restated as
+one ask, and, since `escalation new` carries nothing, what the old one
+named named again (`--step`, `--event`, `--option`, `--link`, `--attach`,
+`--agent`). There is no `--add`: nothing is appended to an escalation's
+text (refused, saying so). _Why_ (statiolake/project-items#345): with
+`--add` re-raised escalations read as the old text with 「## 追記」 after
+it, and the master had to put the two together to see what was asked now
+(the owner: 「前のエスカレの内容に追記ではなく、新しいエスカレとして『前の
+情報と追加質問と合わせて改めて確認したいことをまとめ直したもの』を出す」).
+The screener judges the same: an earlier question with additions tacked
+on is not self-contained (`SCREENER_CRITERIA.selfContained`) and is sent
+back to be written as one ask. The task's member or the leader may. DevHub keeps the last `CLOSED_KEPT` (50) closed escalations
 for this; `escalation show` reads older ones from the archive ("Tasks").
 
 **Which command changes the words is one fact, by state**
 (`howToReword`, `model/escalationRules.ts`; statiolake/project-items#346):
-a **draft** is amended in place (`escalation edit`); a **withdrawn** one —
-the screener's `return` among them — is asked again with its words amended
-(`escalation reraise`, its `--title` and `--body` written whole again); a **shown**
+a **draft** is amended in place (`escalation edit`); a **withdrawn** one is
+raised again as it was (`escalation reraise`), or, its words to change —
+the screener's `return` always — followed by a new one (`escalation
+new`); a **shown**
 one, in screening or on the board, is not amended (what was read stays what
 was read): it is withdrawn when its task's member runs, or by the leader's
 `escalation withdraw`, and then raised again; an **answered** one is
 followed by `escalation new`. Each of `edit` and `reraise` refuses the
 others' states with that sentence, naming the command that works now, and
-`sent_back` names `reraise` with `--title` (a title the screener asks to be
+`sent_back` names `escalation new` (a title the screener asks to be
 reworded is the commonest return): never `edit`, which a withdrawn one
-refuses. _Why_: the screener asked a member to fix a title, the member
+refuses, nor `reraise`, which rewords nothing. _Why_: the screener asked a member to fix a title, the member
 reached for `escalation edit` (its skill's way to fix words), and the
 refusal said 「いまはマスターが答えるもの」 of an escalation that was
 being screened or had been withdrawn — two places disagreeing about what is
@@ -2079,18 +2088,24 @@ withdrawn by a running member nor by the re-check ("困りごと").
 
 ### Screening: the screener, then the leader
 
-A member's escalation — every one but a step's approval and a completion
-(`screenedKind`) — is **read first by the screener**, a fresh session
-of its own (statiolake/project-items#271; the owner: 「過去経緯が
-なくても判断できるかどうかとかはむしろコンテキストを持ってないほうが得」), and
-only what it hands on reaches a leader turn — the leader spent most of its
-tokens screening.
+Every agent's escalation — every one but a step's approval and a completion
+(`screenedKind`) — is **read by the screener on its way up one level**, a
+fresh session of its own (statiolake/project-items#271; the owner: 「過去経緯が
+なくても判断できるかどうかとかはむしろコンテキストを持ってないほうが得」): a
+member's before the leader, and only what it hands on reaches a leader turn
+— the leader spent most of its tokens screening; the leader's own (an
+outside caller's among them, "The leader's own route to the person")
+before the master (statiolake/project-items#371; the owner: 「メンバ→
+screener→リーダー→screener→マスター」). One rule for every raiser; only
+where "one level up" is differs (`Escalation.origin`).
 
 - **It sees the escalation's text alone** (`model/screener.ts`): its kind
   (its event, for a mute), title, body, buttons, recommendation, links and
-  how many files are attached. No history, no transcript, no task, no
-  tools: whether a person could decide from this text alone is judged
-  best by something that knows nothing else.
+  how many files are attached, and who raised it (a member, or the
+  leader: then `leader` means "back to the leader to decide itself"). No
+  history, no transcript, no task, no tools: whether a person could decide
+  from this text alone is judged best by something that knows nothing
+  else.
 - **What it judges by** is the rule cards' (`SCREENER_CRITERIA` in
   `model/ruleCards.ts`, which its prompt, the leader's charter and the
   member's skill read): (1) **self-contained** — someone who knows
@@ -2157,9 +2172,9 @@ tokens screening.
 
 | verdict | shown as | when | what happens |
 | --- | --- | --- | --- |
-| `return` | 差し戻し | not self-contained (its subject not identifiable among them), not worth escalating, or a step's approval asked without the step (named in its reason, raised again with `escalation new --step`, which `reraise` cannot add) — first, even when it also asks what only the master can decide (`SCREENER_ORDER`) | withdrawn; its reason goes to the raiser (its `instruction`), which writes it again whole and raises it again (`escalation reraise N --title T --body -`: the earlier information and what is asked now in one ask, never the old text with something appended; never `escalation edit`, a draft's) or goes on by itself |
-| `master` | あなたへ | self-contained, worth escalating, and only the master can decide it | on the board as the member wrote it, past the leader (DevHub's pre-checks were in the screener's question, never a rule that sends it back) |
-| `leader` | リーダーへ | self-contained and worth escalating, and the leader can decide it for the master — everything but what only the master can decide, and whatever is in doubt | the leader's proxy turn, the screener's verdict and reason in its message (why it was handed this): it answers for the master (`answer`) by the master's past decisions, and releases it, with why, only when it must not answer it |
+| `return` | 差し戻し | not self-contained (its subject not identifiable among them), not worth escalating, or a step's approval asked without the step (named in its reason, raised again with `escalation new --step`, which `reraise` cannot add) — first, even when it also asks what only the master can decide (`SCREENER_ORDER`) | withdrawn; its reason goes to the raiser (a member's `instruction`, the leader's `report_withdrawn`), which writes it again whole as a new escalation (`escalation new`: the earlier information and what is asked now in one ask, never the old text with something appended; `escalation reraise` raises one again only as it was) or goes on by itself |
+| `master` | あなたへ | self-contained, worth escalating, and only the master can decide it | on the board as its raiser wrote it — a member's past the leader (DevHub's pre-checks were in the screener's question, never a rule that sends it back) |
+| `leader` | リーダーへ | self-contained and worth escalating, and the leader can decide it for the master — everything but what only the master can decide, and whatever is in doubt | a member's: the leader's proxy turn, the screener's verdict and reason in its message (why it was handed this): it answers for the master (`answer`) by the master's past decisions, and releases it, with why, only when it must not answer it. The leader's own: withdrawn and back with the leader, the reason told (`report_withdrawn`), to decide itself |
 
 <!-- prettier-ignore-end -->
 
@@ -2170,9 +2185,11 @@ tokens screening.
 - **A failure is never swallowed.** No usable `screener` or `quick_text` profile, a
   session that fails or does not answer within `QUICK_ASK_TIMEOUT_MS`, or
   a reply whose first line is not one verdict word or that gives no
-  reason or no summary: the escalation goes to the leader's screening as before, marked
+  reason or no summary: a member's escalation goes to the leader's screening as before, marked
   `failed` with why (「スクリーナー失敗 (リーダーへ): …」), said in the leader's
-  message and on the row.
+  message and on the row; the leader's own goes to the board as the
+  leader raised it — the leader judged it the master's — marked the same
+  way (「スクリーナー失敗 (あなたへ): …」, `SCREENER_FAILED_NOTE`).
 - **How it runs.** A one-shot step like the `quick_text` ones ("quick_text
   steps"), on its own purpose: the first usable profile of
   `[orchestrator.purposes] screener`, then of `quick_text` (unset: straight
@@ -2242,9 +2259,19 @@ read`, `agent show --transcript` and every verb that reads an agent's
   included ("Plan first is the skill's"). `task done`'s `done` and what
   DevHub raises by rule (`usage_limit`, `browser_handover`, a CLI's
   prompt or question) are not screened.
-- **No kind selection.** The leader never changes what a report is about
-  or rewrites it: the author of what the person reads is the member, and the
-  member gets the answer.
+- **No kind selection, no rewording.** The leader never changes what a
+  report is about or rewrites it: the author of what the person reads is
+  the member, and the member gets the answer (the owner: 「リーダー＝ユーザー
+  の代理なので、メンバーが出すエスカレをリーダーが修正するのが変」,
+  statiolake/project-items#368). What is to be fixed — a title, a missing
+  URL — goes back to the member, who fixes it and raises it anew: in the
+  screening turn, `escalation screen N answer --text "<what to fix; raise
+it again with escalation new>"`. `escalation edit` on a member's
+  escalation by anyone else is refused saying exactly that, whatever its
+  state: a draft (`editDraft`'s own refusal: tell the member, `agent
+  send`), in screening (`othersToReword`: the answer above), on the board
+  (`othersToReword`: `escalation withdraw`, then tell the member). There
+  is no `release --title`.
 - **A member's question** is the leader's notice `question` ("Notices to
   the leader"), answered with the CLI's own answer path: `agent answer A
 REQUEST` (the leader answers it) or `agent forward A REQUEST` (DevHub
@@ -2272,12 +2299,17 @@ devhub --tell escalation new --task T [--agent A] [--step S] --title "…" --bod
   the report as the member wrote it (or what stands of it now), then the
   leader's reason — what the effect outside is, or what is needed — ready
   for the board as any escalation is ("Release quality").
-- **A draft, then straight to the board** as the leader's (`origin:
-leader`): shown once the leader's turn has ended and the task's member
-  is not running ("Raising one: a draft"); it is not screened again. An
-  `approval` takes its buttons and its premise at raise, as a member's
-  does (refused while the pull request's head is unread: raise it again in a
-  moment).
+- **A draft, then the screener, then the board** as the leader's
+  (`origin: leader`): shown once the leader's turn has ended and the
+  task's member is not running ("Raising one: a draft"), it is read by
+  the screener on its way up, by the same criteria as a member's
+  (statiolake/project-items#371): only what the master alone can decide
+  reaches the board (`master`); what it sends back (`return`) or finds the
+  leader can decide (`leader`) is withdrawn, and its reason goes to the
+  leader (`report_withdrawn`) — to decide itself, or to write it again
+  and raise it anew. An `approval` goes straight to the board and takes
+  its buttons and its premise at raise, as a member's does (refused while
+  the pull request's head is unread: raise it again in a moment).
 - **One escalation per task**: while a member's is shown, the leader
   withdraws it (`escalation withdraw`) before its own can be shown; the
   answer comes to a leader turn, as any answer does.
@@ -2288,9 +2320,9 @@ leader`): shown once the leader's turn has ended and the task's member
 `escalation new` run outside any agent — the person's own terminal, a
 program DevHub did not start — is the leader's (`origin: leader`). It has
 no raiser whose turn it waits for, so it is shown as soon as the task's
-member is not running and the task shows no other; it is not screened
-(a send-back would have nobody to go back to), and a withdrawal is told to
-the leader (`report_withdrawn`). On a task with agents it may name none
+member is not running and the task shows no other; it is screened as
+the leader's own is (above: a send-back goes to the leader, whose it
+is), and a withdrawal is told to the leader (`report_withdrawn`). On a task with agents it may name none
 (`--agent` left out: no contact) — its answer goes to a leader turn, as
 every answer does, and the leader decides whom it concerns.
 
@@ -2300,7 +2332,8 @@ every answer does, and the leader decides whom it concerns.
 agent ──raise / task done / reraise──▶ draft ──(raiser stopped, member not running, slot empty)──▶
     member's: screening ──(the screener)──▶ return (withdrawn) │ master ──▶ open
                                          └─ leader │ failed ──(a leader turn)──▶ answer │ release ──▶ open
-    any other: open
+    leader's: screening ──(the screener)──▶ return │ leader (withdrawn, to the leader) │ master │ failed ──▶ open
+    an approval, a done: open
 DevHub ──raise──▶ open (on the task, its slot free and its member not busy; else on a tracking task, its condition naming the task)
 open ──▶ answered │ withdrawn (the person's re-check; its condition read false; its member running; the leader's `escalation withdraw`, its raiser's own)
 withdrawn ──escalation reraise N──▶ a new draft
@@ -2322,7 +2355,9 @@ withdrawn ──escalation reraise N──▶ a new draft
 
 ### The person's answer, and the leader's
 
-**Every answer goes to a leader turn.** About an open task: the task's
+**Every answer goes to a leader turn** — but a special button pressed
+alone whose rule settles all that follows it (`toLeader`, "What reaches
+the main leader"). About an open task: the task's
 `escalation_answer` (a list, given in order), taken by a leader turn
 about the task with the escalation, the answer and the task's context —
 never to the member. About no open task: the main
@@ -2582,8 +2617,9 @@ devhub --tell escalation new --event ci_failing --pr <the pull request's URL> --
   on the task now, is raised with a pre-check (`checks`) for whoever
   screens it; one raised while its event does not stand stands for no
   condition, so principle 1 does not withdraw it as gone.
-- **The task waits on it.** Raised by the task's member (screened by the
-  leader like any) or the leader (`--task`, straight to the board). While
+- **The task waits on it.** Raised by the task's member or the leader
+  (`--task`), screened on its way up like any (the leader's to the
+  master). While
   it is open the task waits on the master like any escalation's: nothing
   is told about it, but rows are still recorded, so nothing is lost. It
   stands for its event
@@ -2651,7 +2687,8 @@ it reaches the person wherever they are, as every escalation does:
   it, words alone too — declines that request (never a later one) with
   their words: the member's verb fails with them (「the person could not:
   …」) and it goes on at once. The answer goes to a leader turn like every
-  answer.
+  answer, but 「できない」 pressed alone: DevHub's rule is all of it
+  (`toLeader`).
 - **An agent on no task** — the person's own, or a managed one not bound
   to a task — raises nothing: its request is in its browser, as it always
   was. The request UI in the browser is the same for every agent; only a
@@ -4804,11 +4841,21 @@ reaches the main leader (the original session) is:
 - **Each answer of the master's to an escalation**, whoever it went to —
   a member's escalation answered through a fork, a CLI's prompt or
   question, one on a tracking task (the main leader acts on it) — but a
-  special button pressed alone, with no words, whose rule is all of it:
-  「完了」 on a `done` (DevHub closes the task by rule) reaches no leader
+  special button pressed alone, with no words, whose rule DevHub applied
+  and which settles all that follows it, reaches no leader, only the log
   (`SpecialButton.leaderActs`, `toLeader`; statiolake/project-items#376:
   「単に閉じるための完了のボタン押しただけのやつまでリーダーにわたすのは
-  邪魔」), only the log; its words, written beside it, do reach it:
+  邪魔」, then 「特殊なルールベースのアクションが確定するボタンは、別に
+  リーダーに渡らなくていい」): 「完了」 on a `done` (the task closed),
+  「上限回復まで待つ」 (DevHub resumes the member at the reset), 「閉じて
+  開き直す」 (the agent let go; the leader hears of the empty task by its
+  own notice, `start_member`) and 「できない」 on a `browser_handover`
+  (the member goes on at once). 「すすめてよい」 and 「通知を止めてよい」
+  only record a fact, and the member stopped on its question goes on only
+  when a leader tells it: those go. A button whose rule was not applied (a
+  premise that moved) goes too, the leader told what stood; pictures with
+  a button that reaches no one are refused. Its words, written beside it,
+  do reach it:
   **one message** (origin
   `event`), so the question is never read without its answer (the owner:
   「エスカレの内容要約＋その回答を一つのメッセージとしてメインリーダーに届けたい」,
@@ -5132,11 +5179,11 @@ at background work, every 10 minutes.
   when, whether the turn was interrupted), shown in `task show`, the
   task's popover and full page (「待機判定: BACKGROUND 10:12 — 番を中断」),
   and logged (`wait check …`).
-- **A check that fails is loud.** The question is a `quick_text` step: a
-  GUI session of its own on the `quick_text` profile ("quick_text steps",
-  below). A question that fails — its session could not start, broke, had
-  its message dropped, ended its turn other than completed, or gave no
-  answer within `QUICK_ASK_TIMEOUT_MS` (60 s) — or an interrupt that
+- **A check that fails is loud.** The question is a `quick_text` step ("quick_text steps", below: a one-shot CLI run on a
+  bare profile, a GUI session of its own on any other). A question that
+  fails — its run or session could not start, failed, had its message
+  dropped, ended its turn other than completed, or gave no answer within
+  `QUICK_ASK_TIMEOUT_MS` (60 s) — or an interrupt that
   fails, is the one mechanism for a long turn failing: a trouble beside
   the task (not blocking: a member is never held for DevHub's own
   failure; `wait_check <agent>`, 「メンバー … の長いターンを確かめられなかった」,
@@ -5156,30 +5203,66 @@ DevHub's short text steps — the open escalations a worded answer touches
 (`relatedPrompt`), the wait audit's judgment of a long turn (`waitPrompt`),
 the reading of a report DevHub raised by itself (`troubleReadingPrompt`,
 "困りごと", "A reading before the person is told"), the duplicate check of
-an agent's report (`samePrompt`, "困りごと", "One report per defect"), the reading of a
-leader turn's last words for the master (`wordsPrompt`, "The leader's
-words the master does not read"),
-and the screener's verdict on a member's escalation (`screenerPrompt`, on
-its own purpose `screener`: "Screening: the screener, then the
-leader") — each run as a **GUI session DevHub manages**, the same as every other
-agent (`main/orchestrator/quickAsk.ts`; the owner: 「そういったquicktext系も
-guiセッションとしてdevhubが管理できる形で管理してください。」). There is no
-second mechanism: no `claude -p`, no `codex exec`.
+an agent's report (`samePrompt`, "困りごと", "One report per defect"), the
+lesson read from the master's answer for the leader's memory
+(`#learnFrom`), the reading of a leader turn's last words for the master
+(`wordsPrompt`, "The leader's words the master does not read"), and the
+screener's verdict on a member's escalation (`screenerPrompt`, on its own
+purpose `screener`: "Screening: the screener, then the leader"). Each is one
+question, short-running, with nothing to keep between questions. How it runs
+is the picked profile's (statiolake/project-items#361; the owner:
+「ephemeral && bareのやつはshort-runningだしcodex exec or claude -p or ...の
+各CLIのone shotでよくて、tmuxだのサーバーだののオーバーヘッドが帰って邪魔かも」):
 
-- **One fresh session per question.** DevHub starts a GUI agent in the
-  orchestrator's Workspace on the step's purpose's first usable profile
-  (`PURPOSE_FALLBACK`: `quick_text` alone, no fallback; the screener's
-  `screener`, then `quick_text`), bare or not, run as that profile is, with the question as its first
+- **On a bare profile: the CLI's own one-shot mode** (`main/orchestrator/oneShot.ts`,
+  the argv and the reading of the output beside what a bare session is told,
+  `main/agent/conversation/bare.ts`'s `oneShotArgs` / `oneShotReply`). One
+  process per question, on this Mac (its CLI must be installed here, wherever
+  the orchestrator's Workspace is), in DevHub's own folder for these runs
+  (`<userData>/one-shot`): no pane, host, app-server handshake, row,
+  injection queue or close, so nothing is left behind and the
+  orchestrator's Workspace need not be open. The question goes in on stdin
+  (never argv), the answer comes out on stdout:
+  - Claude: `claude <profile args> <CLAUDE_BARE_FLAGS> -p --output-format json`
+    (no tools, no setting sources, no MCP servers, no skills or slash
+    commands, the one-line system prompt); the answer is the result
+    object's `result`.
+  - Codex: `codex <profile args> exec --skip-git-repo-check --ignore-user-config --json --sandbox read-only -c approval_policy="never" -c model_instructions_file=<the one-line prompt> -c <codexBareThread's overrides>… -`;
+    the answer is the last `agent_message` of a completed turn.
+  - OpenCode, Cursor and other ACP agents have no one-shot mode DevHub
+    runs; a profile of theirs cannot be bare (refused on load), and a step
+    that reached one would fail saying so.
+
+  The profile is resolved as a launch resolves it (its command looked up,
+  `[agents.<cli>]`'s defaults), with its environment and secrets as every
+  program of it gets them (`profileProcess`: a key from the secret store,
+  read by the launch script, never on the command line), and for a Claude
+  profile of `[claude] accounts` on the account a new session of it would
+  start on (`ClaudeAccounts.oneShotEnv`). Claude's API route (its key once
+  the plan is out) is the SDK backend's, which a one-shot run is not: a pick
+  that only has that route fails, saying so — add a profile with room to the
+  list. Every failure says why: it could not start, it did not answer within
+  `QUICK_ASK_TIMEOUT_MS` (60 s, the whole run; it is stopped), it wrote more
+  than a short answer, it exited non-zero, or its output said an error (the
+  CLI's own words and the tail of its stderr). Each run is logged with how
+  long it took and its session.
+
+- **On any other profile: a GUI session DevHub manages** (`main/orchestrator/quickAsk.ts`),
+  as every agent is, with the CLI's own prompt and tools (and DevHub's
+  skill) — slower and dearer. DevHub starts a GUI agent in the
+  orchestrator's Workspace on the profile, with the question as its first
   message (origin `orchestrator`), reads the answer as the final text of
   that turn off its conversation (`quickReplyOf`, `turnWordsAfter`), and
-  closes the agent. No question carries another's context. A session's
-  start is about what a one-shot run's was (the same CLI starting); with a
-  bare profile its whole system prompt is one line, so a kept-warm
-  session's cache would save almost nothing and its growing context would
-  cost on every question.
+  closes the agent; `QUICK_ASK_TIMEOUT_MS` covers its start and its answer.
+  It runs where the orchestrator's Workspace is open; with none open, the
+  question fails, saying so.
+- **One per question.** Either way, no question carries another's context.
+  The profile is the step's purpose's first usable one (`PURPOSE_FALLBACK`:
+  `quick_text` alone, no fallback; the screener's `screener`, then
+  `quick_text`).
 - **Always closed** (statiolake/project-items#311). Every session DevHub
-  starts for itself — a `quick_text` step, the screener, a gate check, a
-  delivery's fork — goes through one lifecycle
+  starts for itself — a `quick_text` step on a profile that is not bare,
+  the screener's likewise, a gate check, a delivery's fork — goes through one lifecycle
   (`main/orchestrator/ownSessions.ts`): marked `purpose=<role>`
   (`quick_text`, `screener`, `gate_checker`, `delivery`) as soon as its row
   exists; closed when a step after that (its name, its first message)
@@ -5192,14 +5275,14 @@ second mechanism: no `claude -p`, no `codex exec`.
   stop failed (the row's 「後片付けの処理が完了しませんでした」) is tried
   again (Retry Stop) until the row goes. The failure is said once per
   session and cause (with that it is being retried) and logged at each
-  try; a row whose stop is under way is left to it.
+  try; a row whose stop is under way is left to it. A one-shot run has no
+  row, so none of this is needed for it.
 - **Bare.** Mark the `quick_text` profile `bare = true` (`docs/agent-gui.md`,
   "Bare profiles"): no tools, a one-line system prompt, no settings,
-  CLAUDE.md, MCP servers, skills or hooks, none of DevHub's instructions —
-  the fastest and cheapest the profile's model answers. The prompts are the
-  question alone. A profile that is not bare still works, with the CLI's
-  own prompt and tools (and DevHub's skill), only slower and dearer; DevHub
-  ships no `quick_text` profile.
+  CLAUDE.md, MCP servers, skills or hooks, none of DevHub's instructions,
+  and no session to start — the fastest and cheapest the profile's model
+  answers. The prompts are the question alone. DevHub ships no
+  `quick_text` profile.
 - **Never a member's.** A bare profile has no `devhub` CLI, so an agent
   that works never runs on one: `profile list` marks it `member: no`, a
   start naming it for a task or from the orchestrator's side is refused
@@ -5208,25 +5291,23 @@ second mechanism: no `claude -p`, no `codex exec`.
   ones is as unset). For text-only members, the leader names a profile
   that is not bare and whose description says it suits such work
   (`docs/agent-gui.md`, "Bare profiles").
-- **Where it is seen.** While it runs, the session is a helper under the
-  Orchestrator row (as the gate checker is), named `quick_text`. Closed, its
-  session stays in its CLI's store with `purpose=quick_text` (and
-  `parent=<the orchestrator>`) in its metadata: `devhub --tell session list
---meta purpose=quick_text` finds it, New Agent's earlier sessions and
-  Reopen Closed open it (what was asked and answered), and the Token
-  Manager counts its tokens as any agent's (`docs/token-manager.md`, "Who
-  a session is": by the Agent seen running it, else by that metadata).
+- **Where it is seen.** A one-shot run's CLI keeps its session (Claude's
+  session file, Codex's rollout), and DevHub writes `purpose=<step>` (and
+  `parent=<the orchestrator>`) for it in `session-meta.json`:
+  it ran in `<userData>/one-shot`, not in a Workspace, so
+  `devhub --tell session list --all --meta purpose=quick_text` finds it, and
+  the Token Manager counts its tokens under its name (`quick_text`) by that
+  metadata (`docs/token-manager.md`, "Who a session is"). It is never a row. A GUI session on a profile that
+  is not bare is a helper under the Orchestrator row while it runs (as the
+  gate checker is), named `quick_text`, and found the same way once closed;
+  New Agent's earlier sessions and Reopen Closed open it.
 - **Failures** are each step's, as before: no usable profile, the step is
   skipped (the words kept as written, every escalation listed, no wait
-  check, the screener `failed`); a question that fails or times out
-  (`QUICK_ASK_TIMEOUT_MS`, 60 s, the session's start included) is logged
-  and skipped for the summary and the pick, is the blocking trouble
-  above for the wait audit, the screener's `failed` (the leader
-  screens it) for the screener, and for a report's reading the report
-  alerted as raised (logged, never a report of its own). A
-  session that does not answer is closed all the same.
-- It runs where the orchestrator's Workspace is open (it always is while
-  the orchestrator runs); with none open, the question fails, saying so.
+  check, the screener `failed`); a question that fails or times out is
+  logged and skipped for the summary and the pick, is the blocking trouble
+  above for the wait audit, the screener's `failed` (the leader screens it)
+  for the screener, and for a report's reading the report alerted as
+  raised (logged, never a report of its own).
 
 ### Purposes: `[orchestrator.purposes]`
 
@@ -5309,11 +5390,11 @@ out comes from `[agents.claude]` / `[agents.codex]`, as for every session
 DevHub starts (`docs/agent-gui.md`, "Settings in the composer"). The
 purposes (`PURPOSES`, `model/orchestratorSettings.ts`):
 
-| purpose        | used for                                                                                                                                                                                                          | when unset or exhausted (`PURPOSE_FALLBACK`)                                          |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
-| `quick_text`   | DevHub's short text steps, each a fresh GUI session ("quick_text steps", above; mark the profile `bare`): the escalations a worded answer touches, the wait audit's judgment, the reading of DevHub's own reports | that step is skipped (all listed, no check)                                           |
-| `screener`     | the screener: a fresh GUI session that reads a member's escalation first ("Screening: the screener, then the leader"); bare profiles are fine                                                                     | `quick_text`'s list; none there either: the leader screens it alone                   |
-| `gate_checker` | the gate checker: a short fresh session (not a fork) for a delivery made of `gate.check` only, that only says whether each gate is met; never a bare profile                                                      | unset: the orchestrator's own profile; exhausted: the delivery is held (`no_profile`) |
+| purpose        | used for                                                                                                                                                                                                                           | when unset or exhausted (`PURPOSE_FALLBACK`)                                          |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------- |
+| `quick_text`   | DevHub's short text steps, each a one-shot CLI run on a bare profile ("quick_text steps", above; mark the profile `bare`): the escalations a worded answer touches, the wait audit's judgment, the reading of DevHub's own reports | that step is skipped (all listed, no check)                                           |
+| `screener`     | the screener: a fresh GUI session that reads a member's escalation first ("Screening: the screener, then the leader"); bare profiles are fine                                                                                      | `quick_text`'s list; none there either: the leader screens it alone                   |
+| `gate_checker` | the gate checker: a short fresh session (not a fork) for a delivery made of `gate.check` only, that only says whether each gate is met; never a bare profile                                                                       | unset: the orchestrator's own profile; exhausted: the delivery is held (`no_profile`) |
 
 A purpose only chooses the profile: what the profile is (its model, tools,
 `bare`) is the profile's own setting, and no purpose changes it. There is
@@ -6866,13 +6947,13 @@ devhub --tell trouble new --title T [--body -|TEXT] [--blocking] [--task T]   # 
 devhub --tell trouble separate N [--reason WHY]                          # move a blocking report to a separate task (anyone)
 devhub --tell trouble edit N [--title T] [--body -|TEXT]                 # revise a report's words (anyone; the old words kept)
 devhub --tell trouble show N [--json] | trouble list [--task T] [--json]     # the open troubles (escalations are escalation list)
-devhub --tell escalation reraise ID --title T --body -|TEXT   # raise a withdrawn one again, as a draft: its words written whole again, the rest carried
+devhub --tell escalation reraise ID   # raise a withdrawn one again as it was, as a draft (changed words: escalation new)
 devhub --tell escalation edit ID [--title T] [--body -|TEXT]   # amend your own draft
 devhub --tell escalation show ID [--json] | escalation list [--state draft|screening|open] [--task T] [--kind K] [--cause TYPE] [--json]
 devhub --tell escalation screen ID answer --text T --reason WHY     # the leader's proxy turn answers for the master (the rule)
 devhub --tell escalation screen ID release --reason WHY             # what it must not answer (release --incomplete is a decoy)
 devhub --tell escalation withdraw ID [--note TEXT]
-devhub --tell escalation reraise ID --title "…" --body - < rewritten.md   # sent back: the earlier information and what is asked now, as one ask
+devhub --tell escalation new --task T --title "…" --body - < rewritten.md   # sent back, or words to change: a new one, the earlier information and what is asked now as one ask
 devhub --tell link agent A | workspace W | file PATH[:L[:C]] | task T | escalation ID | orchestrator | session S
 devhub --tell orchestrator start --root PATH [--prompt -|TEXT] | orchestrator status [--json] | orchestrator stop | restart
 devhub --tell orchestrator mode [full|saving|off] | orchestrator pause | resume | orchestrator recheck
@@ -6891,7 +6972,7 @@ escalation carries does — `--step`, `--event`; DevHub reads the head); `escala
 `escalation return` and `escalation screen … leader|return|release --as`
 (`escalation screen ID answer|release`); `escalation screen … send-back`
 (the screener returns; the leader answers); `escalation revise`
-(`escalation reraise`); `escalation answer` (`escalation screen ID
+(`escalation reraise` as it was, `escalation new` for changed words); `escalation answer` (`escalation screen ID
 answer`); `task done --note` (`--body`); `task link <issue>`,
 `--under` / `--not-under`, `task new --link`, `agent keep`, `memo …`,
 `orchestrator request`, `orchestrator timer`.

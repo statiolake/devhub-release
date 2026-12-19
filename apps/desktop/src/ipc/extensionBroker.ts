@@ -318,6 +318,25 @@ export interface PageBadgeParams {
 	readonly badge: number | string | null;
 }
 
+/** One of a page's notices (`page/notices`), as the broker checked it (`Page.setNotices`). */
+export interface PageNoticeWire {
+	readonly key: string;
+	readonly level: "error" | "info";
+	readonly summary: string;
+	readonly detail?: string;
+	readonly actions?: readonly {
+		readonly label: string;
+		readonly action: string;
+	}[];
+	readonly close?: string;
+}
+
+/** The page's whole set of notices (`page/notices`); `[]` resolves them. */
+export interface PageNoticesParams {
+	readonly pageId: string;
+	readonly notices: readonly PageNoticeWire[];
+}
+
 /** Show the page and move the focus (`page/reveal`); `target` is a `RevealTarget`. */
 export interface PageRevealParams {
 	readonly pageId: string;
@@ -789,6 +808,7 @@ export interface BrokerNotifications {
 	"page/event": PageEventParams;
 	"page/render": PageRenderParams;
 	"page/badge": PageBadgeParams;
+	"page/notices": PageNoticesParams;
 	"page/reveal": PageRevealParams;
 	/** A frame's `devhub.post`, from its surface. */
 	"frame/message": FrameMessageParams;

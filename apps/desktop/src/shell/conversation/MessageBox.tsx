@@ -4,8 +4,11 @@
  * attached over the field, the field, and under it a toolbar: what its owner
  * leads it with (a conversation's setting pickers), the microphone, the
  * picture button, what its owner puts before Send (Stop), and Send. A paste
- * or a drop of pictures attaches them; text pastes as text. A press on the
- * box's padding writes. ⌘Return sends (`messageKeys.ts`).
+ * of pictures attaches them; text pastes as text. It is its page's input for
+ * a drop of files (`pageDrops/registry.ts`): their paths typed into the
+ * field, or, as its page chooses, the pictures attached (an Agent's,
+ * `docs/page-drops.md`). A press on the box's padding writes. ⌘Return sends
+ * (`messageKeys.ts`).
  *
  * Its owners differ only in where the message goes and what surrounds the
  * box: an Agent's conversation (`Composer.tsx`: the draft, the history, the
@@ -32,7 +35,9 @@ import {
 } from "./FieldDictation";
 import { pressFocusesField } from "./fieldClick";
 import { PictureIcon, SendIcon } from "./icons";
-import { SEND_KEY, useMessageKeys } from "./messageKeys";
+import { useMessageKeys } from "./messageKeys";
+import { submitKeys } from "../../editor/page/personKeymap";
+import { DropRefusal, useDropInput } from "../pageDrops/registry";
 
 export function MessageBox({
   field,
@@ -115,21 +120,35 @@ export function MessageBox({
     onKey?.(event);
   });
   const picker = useRef<HTMLInputElement>(null);
+  const box = useRef<HTMLDivElement>(null);
+  useDropInput(box, {
+    quoting: "plain",
+    // At the field's selection, as dictated words go in, whether or not the
+    // field has the keys now (a question was just answered over it).
+    insert: (words) => {
+      const element = field.current;
+      if (element === null || refused)
+        throw new DropRefusal("いまはここに書き込めません");
+      const start = element.selectionStart;
+      const end = element.selectionEnd;
+      const caret = start + words.length;
+      setText(
+        (current) => current.slice(0, start) + words + current.slice(end),
+      );
+      requestAnimationFrame(() => {
+        element.focus();
+        element.setSelectionRange(caret, caret);
+      });
+    },
+    attach,
+  });
   const { onChange: changed, ...rest } = fieldProps ?? {};
   return (
     <div
-      className="conversation-composer-box"
+      ref={box}
+      className="mac-field-box conversation-composer-box"
       data-disabled={refused || undefined}
       data-dictating={dictation.analyser !== undefined || undefined}
-      onDragOver={(event) => {
-        if ([...event.dataTransfer.types].includes("Files"))
-          event.preventDefault();
-      }}
-      onDrop={(event) => {
-        if (event.dataTransfer.files.length === 0) return;
-        event.preventDefault();
-        attach([...event.dataTransfer.files]);
-      }}
       // A press on the box's padding, the field's wrapper or the toolbar's
       // empty stretch is a press on the field; one on a control is not.
       onMouseDown={(event) => {
@@ -217,7 +236,7 @@ export function MessageBox({
             className="mac-button conversation-send"
             data-kind={refused || !canSend ? undefined : "primary"}
             aria-label={sendLabel}
-            title={`${sendLabel} (${SEND_KEY})`}
+            title={`${sendLabel} (${submitKeys()})`}
             aria-busy={busy || undefined}
             data-busy={busy ? "" : undefined}
             disabled={refused || !canSend}

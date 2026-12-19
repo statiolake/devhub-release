@@ -147,7 +147,9 @@ describe("the screener's reply (statiolake/project-items#304)", () => {
       NO_STEPS,
     );
     expect(prompt).toContain("後から書き足した形");
-    expect(prompt).toContain("1 つの問いに書き直すよう書く");
+    expect(prompt).toContain(
+      "1 つの問いとして書き直し escalation new で新しく上げるよう書く",
+    );
   });
 
   it("may suggest options for a question without buttons, never as a send-back (statiolake/project-items#306)", () => {

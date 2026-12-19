@@ -933,6 +933,50 @@ describe("show: a page opened where the person is", () => {
 		expect(await browsers()).toEqual([]);
 	});
 
+	// #353: a link opened from the Orchestrator into a Workspace whose
+	// browser has a view already. The decision reads the tree and the web
+	// tabs the kind lists — a kept tab still coming back, or one behind the
+	// view's, is listed like any — never whether its page is made.
+	it("a web tab not drawn yet (kept from the last run, or behind the view's) goes to the pane that shows it or the view on screen, never a second view", async () => {
+		const browser = kind("browser");
+		for (const id of ["1", "2", "3"])
+			browser.pages.set(id, { id, label: `web ${id}` });
+		const { tree, layout } = setup(undefined, undefined, [browser.port]);
+		await started(tree);
+		const view = await tree.show(W, "browser", "1");
+		const views = () =>
+			leaves(layout()!)
+				.filter((pane) => pane.of === "browser")
+				.map((pane) => [pane.id, pane.page]);
+		// The view shows "1"; "2" is a tab of the strip no pane shows.
+		expect(await tree.show(W, "browser", "2")).toBe(view);
+		expect(views()).toEqual([[view, "2"]]);
+		// The person is on another layout tab, with no view in it.
+		await tree.newTab(W, {
+			focus: true,
+			what: { kind: "new", of: "terminal", terminal: SHELL },
+		});
+		expect(layout()!.active).toBe(1);
+		// The web tab the view in the other layout tab shows: that view, its
+		// tab brought on screen; nothing new.
+		expect(await tree.show(W, "browser", "2")).toBe(view);
+		expect(layout()!.active).toBe(0);
+		expect(views()).toEqual([[view, "2"]]);
+		// Back on the tab with no view: a web tab no pane shows is split in
+		// (the rule's step 3), and only then is there a second view.
+		await tree.selectTab(W, 2);
+		const second = await tree.show(W, "browser", "3");
+		expect(second).not.toBe(view);
+		expect(layout()!.active).toBe(1);
+		expect(views()).toEqual([
+			[view, "2"],
+			[second, "3"],
+		]);
+		// A web tab the browser does not list is refused, never split in.
+		await expect(tree.show(W, "browser", "9")).rejects.toThrow();
+		expect(views()).toHaveLength(2);
+	});
+
 	it("shown beside a pane: right of it, in its tab, without the keyboard", async () => {
 		const pages = kind("page");
 		pages.pages.set("me/pager", { id: "me/pager", label: "Pager" });
@@ -1260,35 +1304,6 @@ describe("a key is answered before the backend is", () => {
 		});
 		expect(server.listings).toBe(before);
 		expect(read).toEqual([files]);
-	});
-
-	it("puts a pane at its tab's edge, at its size, in one change of the tree", async () => {
-		const editor = kind("editor", { makes: true });
-		const { tree, layout, writes } = setup(new FakePtyServer(), undefined, [
-			editor.port,
-		]);
-		const first = await started(tree);
-		const below = await tree.split(W, first, "down", {
-			focus: true,
-			what: { kind: "new", of: "terminal", terminal: SHELL },
-		});
-		const before = writes.length;
-		const files = await tree.split(W, below, "left", {
-			focus: true,
-			what: { kind: "new", of: "editor" },
-			edge: { cells: 30 },
-		});
-		expect(writes.length).toBe(before + 1);
-		const panes = (await tree.list(W))!;
-		const at = (id: string) => panes.find((one) => one.id === id)!;
-		// Along the whole left edge, not beside the pane it was asked from.
-		expect([at(files).left, at(files).top, at(files).width]).toEqual([
-			0, 0, 30,
-		]);
-		expect(at(files).height).toBe(40);
-		expect(at(first).left).toBeGreaterThan(0);
-		expect(at(below).left).toBeGreaterThan(0);
-		expect(layout()!.tabs[0]!.focused).toBe(files);
 	});
 
 	it("says the panes as the tree has them without reading the pages, once they were read", async () => {

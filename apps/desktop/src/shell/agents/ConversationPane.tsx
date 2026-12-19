@@ -10,6 +10,12 @@
  */
 
 import { useStatusItems } from "../statusBar/registry";
+import { usePageNotices } from "../pageNotices/registry";
+import {
+  apiAskNotice,
+  apiBillingNotice,
+  limitResumeNotice,
+} from "./conversationNotices";
 import { startupMark } from "../startupMarks";
 import {
   useCallback,
@@ -87,6 +93,7 @@ export function ConversationPane({
   label,
   cli,
   hidden,
+  ownsNotices,
   apiBilling,
   apiAsk,
   filesHere = false,
@@ -99,8 +106,14 @@ export function ConversationPane({
   readonly cli: string;
   readonly hidden: boolean;
   /**
+   * Its pane is this Agent's page (`AgentPane`'s `page`), in view or not:
+   * it declares its page notices. Another Agent of the pane's pool withdraws
+   * them.
+   */
+  readonly ownsNotices: boolean;
+  /**
    * Its session is billed to an API key, and why (`AgentWire.billingVia`):
-   * said at the top for as long as it is, between turns too.
+   * its page's notice for as long as it is, between turns too.
    */
   readonly apiBilling?: AgentWire["billingVia"];
   /** Claude's 5-hour limit stopped it, and DevHub asks whether to go on with the API key. */
@@ -305,21 +318,36 @@ export function ConversationPane({
         ]
       : []),
   ]);
+  // What is wrong with this conversation, or stands about it: its page's
+  // notices (`conversationNotices.ts`), for as long as its pane is its page,
+  // in view or not. One of a pool whose page is another Agent's withdraws
+  // them; its page again, they return as they were, not as new.
+  const limitResume = transcript.limitResume;
+  usePageNotices(
+    `conversation:${agentId}`,
+    [
+      ...(apiBilling === undefined ? [] : [apiBillingNotice(apiBilling)]),
+      ...(apiAsk === undefined
+        ? []
+        : [
+            apiAskNotice(apiAsk, (choice) => {
+              shellBridge()
+                .conversation.answerApiAsk(agentId, choice)
+                .catch(reportFailure);
+            }),
+          ]),
+      ...(limitResume === undefined
+        ? []
+        : [
+            limitResumeNotice(limitResume, Date.now(), () => {
+              actions.cancelLimitResume().catch(reportFailure);
+            }),
+          ]),
+    ],
+    ownsNotices,
+  );
   return (
     <>
-      {apiAsk !== undefined && !hidden ? (
-        <ApiAskBanner
-          ask={apiAsk}
-          answer={(choice) =>
-            shellBridge()
-              .conversation.answerApiAsk(agentId, choice)
-              .catch(reportFailure)
-          }
-        />
-      ) : null}
-      {apiBilling !== undefined && !hidden ? (
-        <ApiBillingBand via={apiBilling} />
-      ) : null}
       <ComposerFooterExtra.Provider value={footer}>
         {surface}
       </ComposerFooterExtra.Provider>
@@ -539,100 +567,4 @@ function useConversation(
     };
   }, [agentId, reportFailure, attachments]);
   return { transcript, draft, clockLead };
-}
-
-/**
- * The one-line band over a conversation whose session is billed to an API
- * key (`AgentWire.billing`): there for as long as it is, whatever its turns
- * are doing, and saying why — DevHub's switch while the subscription is out,
- * or a key its profile hands the CLI.
- */
-export function ApiBillingBand({
-  via,
-}: {
-  readonly via: NonNullable<AgentWire["billingVia"]>;
-}) {
-  const [note, title] =
-    via === "api_switch"
-      ? [
-          "Claude のサブスクリプションがリセットされるまで API キーで実行中",
-          "Claude のサブスクリプションの枠が埋まっています: リセットされるまで、このエージェントは同じセッションのまま API キーを使う Agent SDK バックエンドで動きます。",
-        ]
-      : [
-          "プロファイルが渡す API キーで実行中",
-          "このエージェントのプロファイルは CLI に API キーを渡しています（プロファイルの secrets の ANTHROPIC_API_KEY）: このセッションのすべてのターンは Claude のサブスクリプションではなくそのキーに課金されます。",
-        ];
-  return (
-    <div className="conversation-billing" title={title}>
-      <span className="billing-tag">API</span>
-      <span className="billing-note">{note}</span>
-    </div>
-  );
-}
-
-/**
- * Claude's 5-hour limit stopped this Agent (`[claude] api_switch_five_hour =
- * "ask"`): go on with the API key now, or wait for the reset. One answer
- * covers every Agent stopped at that limit. Ordinary buttons, so Tab reaches
- * them and Return or Space presses them; unanswered, it goes at the reset.
- */
-export function ApiAskBanner({
-  ask,
-  answer,
-}: {
-  readonly ask: NonNullable<AgentWire["apiAsk"]>;
-  readonly answer: (choice: "api" | "wait") => void;
-}) {
-  const until =
-    ask.resetsAt === undefined
-      ? "リセット"
-      : new Date(ask.resetsAt).toLocaleTimeString([], {
-          hour: "2-digit",
-          minute: "2-digit",
-          hourCycle: "h23",
-        });
-  const others = ask.agents.length - 1;
-  return (
-    <div
-      className="conversation-billing conversation-api-ask"
-      role="group"
-      aria-label="Claude の 5 時間の上限"
-    >
-      <span>
-        Claude の 5 時間の上限: {until}まで
-        {others > 0
-          ? ` — この回答はほかのエージェント ${String(others)} 件にも適用`
-          : ""}
-        。
-      </span>
-      {ask.noKey === undefined ? (
-        <button
-          type="button"
-          className="mac-button"
-          title="この上限で止まったすべてのエージェントを API キー（Agent SDK）に切り替えて続ける"
-          onClick={() => answer("api")}
-        >
-          API で続ける
-        </button>
-      ) : (
-        <span className="conversation-api-no-key">
-          API キーが登録されていないため、リセットを待ちます。
-          {ask.noKey.hint === undefined ? null : (
-            <>
-              {" "}
-              追加するには: <code>{ask.noKey.hint}</code>
-            </>
-          )}
-        </span>
-      )}
-      <button
-        type="button"
-        className="mac-button"
-        title="リセットを待つ: その時点でサブスクリプションの再開が続く"
-        onClick={() => answer("wait")}
-      >
-        待つ
-      </button>
-    </div>
-  );
 }

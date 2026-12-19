@@ -45,6 +45,7 @@ import {
   isDraft,
   isPending,
   isYes,
+  OUTSIDE_RAISER,
   kindOptions,
   screenEscalation,
   specialOf,
@@ -55,7 +56,7 @@ import {
   type EscalationKind,
   type NewEscalation,
 } from "./escalations.js";
-import { REWRITE_WHOLE } from "./ruleCards.js";
+import { RAISE_NEW } from "./ruleCards.js";
 import type { TasksFile } from "./tasks.js";
 import { troubleRef } from "./troubles.js";
 import { overridingTrouble } from "./forMaster.js";
@@ -179,8 +180,9 @@ export function amendedWords(
  * by, so neither names a command the other refuses (statiolake/project-items#346):
  *
  * - a **draft** is its raiser's: amended in place (`editDraft`);
- * - a **withdrawn** one — a screener's `return` among them — is asked
- *   again with its words amended the same way (`reraiseRequest`);
+ * - a **withdrawn** one is raised again as it was (`reraiseRequest`), or,
+ *   its words to change, followed by a new one (`RAISE_NEW`): a reraise
+ *   never rewords;
  * - a **shown** one, in screening (the screener's and the leader's to read)
  *   or on the board (the master's), is no longer amended: what was read
  *   stays what was read. It is withdrawn when its member runs (the
@@ -197,13 +199,56 @@ export function howToReword(one: Escalation): string {
     case "draft":
       return `!${id} は下書き (draft) です。上げ直すのではなく escalation edit ${id} で直してください (${words})。`;
     case "withdrawn":
-      return `!${id} は取り下げられています (withdrawn${one.withdrawn?.note === undefined ? "" : `: ${one.withdrawn.note}`})。escalation edit で直せるのは下書きだけです。まだ要るなら escalation reraise ${id} --title "…" --body - で新しく上げ直してください: ${REWRITE_WHOLE} (種類・ボタン・リンク・添付などは引き継がれます)。`;
+      if (screenerSentBack(one))
+        return `!${id} はスクリーナーが${one.screener?.verdict === "return" ? "差し戻した" : "リーダーが決められるとした"}ものなので、同じ文面のままでは上げ直せません (${one.screener?.reason ?? ""})。escalation edit で直せるのは下書きだけです。${one.screener?.verdict === "leader" ? "自分で決めて進めるか、" : ""}理由を踏まえて書き直し、${RAISE_NEW}。`;
+      return `!${id} は取り下げられています (withdrawn${one.withdrawn?.note === undefined ? "" : `: ${one.withdrawn.note}`})。escalation edit で直せるのは下書きだけです。同じ文面のまま要るなら escalation reraise ${id} で上げ直せます (題・本文・種類・ボタン・リンク・添付などはそのまま)。文面を変えるなら、上げ直さず ${RAISE_NEW}。`;
     case "screening":
     case "open":
-      return `!${id} はもう下書きではないので直せません (${escalationState(one) === "screening" ? "screening: 審査中で、スクリーナーかリーダーが読んでいます" : "open: ボードに出ていて、マスターが読みます"})。読まれている文面は変えません。タスクのメンバーが動き出すと DevHub が取り下げて上げた者に伝えます (リーダーなら escalation withdraw ${id} で取り下げられます)。取り下げられてから escalation reraise ${id} --title "…" --body - で新しく上げ直してください: ${REWRITE_WHOLE}。`;
+      return `!${id} はもう下書きではないので直せません (${escalationState(one) === "screening" ? "screening: 審査中で、スクリーナーかリーダーが読んでいます" : "open: ボードに出ていて、マスターが読みます"})。読まれている文面は変えません (リーダーも直さず、直すべきなら上げた者に差し戻します)。タスクのメンバーが動き出すと DevHub が取り下げて上げた者に伝えます (リーダーなら escalation withdraw ${id} で取り下げられます)。差し戻されたり取り下げられたりしたら、文面を変えるものは ${RAISE_NEW}。`;
     case "answered":
-      return `!${id} には答えが出ています。続きの問いは escalation new で新しく上げてください: ${REWRITE_WHOLE} (答えに書かれたことも、要るなら本文に)。`;
+      return `!${id} には答えが出ています。続きの問いは ${RAISE_NEW} (答えに書かれたことも、要るなら本文に)。`;
   }
+}
+
+/**
+ * Who raised escalation `one`, when an agent did and it is known: its
+ * draft's raiser, its screening's, else a member's contact (the member
+ * asks for itself). Undefined: an outside caller's, or not known.
+ */
+function raiserOf(one: Escalation): string | undefined {
+  const by = one.draft?.by ?? one.screening?.by;
+  if (by !== undefined) return by === OUTSIDE_RAISER ? undefined : by;
+  return one.origin === "member" ? one.agentId : undefined;
+}
+
+/**
+ * Why `by` may not change escalation `one`'s words, which another raised
+ * (statiolake/project-items#368): the leader stands in for the master and
+ * never rewrites what a member wrote — the member is its author. What is to
+ * be fixed goes back to the member, who fixes it and raises it anew: in
+ * screening, by the leader's proxy answer (`escalation screen N answer`,
+ * its words the member's instruction); on the board, withdrawn and the
+ * member told (`agent send`). A draft's is `editDraft`'s own refusal.
+ */
+function othersToReword(one: Escalation): string {
+  const id = String(one.id);
+  const how =
+    escalationState(one) === "screening"
+      ? `代理判断の番なら escalation screen ${id} answer --text "<直すべき点。直して escalation new で新しく上げ直すこと>" --reason "<理由>" でメンバーに差し戻してください`
+      : `マスターが答える前に直すべきなら、escalation withdraw ${id} で取り下げ、agent send で上げた本人に直すべき点を伝えてください (本人が直して escalation new で新しく上げます)`;
+  return `!${id} はほかの者 (${raiserOf(one) ?? OUTSIDE_RAISER}) が上げたものなので、直せるのは上げた本人だけです。リーダーはマスターの代理で、メンバーのエスカレーションの文面を直しません: 直させるのはメンバーです。${how}。`;
+}
+
+/**
+ * Whether the screener sent withdrawn `one` back to its raiser: `return`,
+ * or, the leader's own, `leader` (the leader's to decide). The same words
+ * raised again would be judged the same: never reraised as they are.
+ */
+function screenerSentBack(one: Escalation): boolean {
+  const verdict = one.screener?.verdict;
+  return (
+    verdict === "return" || (verdict === "leader" && one.origin === "leader")
+  );
 }
 
 /** What `escalation edit N` changes of the draft (`WordsChanges`). */
@@ -224,14 +269,25 @@ export function editDraft(
     refuse(
       `!${String(id)} はありません。escalation list で番号を確かめてください。`,
     );
-  if (!isDraft(one)) refuse(howToReword(one));
+  const raiser = raiserOf(one);
+  if (!isDraft(one))
+    refuse(
+      // A member's, still being read, by another: back to its raiser,
+      // never rewritten.
+      one.origin === "member" &&
+        raiser !== undefined &&
+        raiser !== by &&
+        isPending(one)
+        ? othersToReword(one)
+        : howToReword(one),
+    );
   if (one.draft?.held !== undefined)
     refuse(
       `!${String(id)} は一度マスターに出て、いまは ${heldUnderRef(one.draft.held)} の下で待っているので直せません (マスターが読んだかもしれません)。それが済めば元のまま出ます。もう要ることを言っていなければ escalation withdraw ${String(id)} で取り下げ、新しく上げてください。`,
     );
   if (one.draft?.by !== by)
     refuse(
-      `!${String(id)} は ${one.draft?.by === undefined ? "外部の呼び出し元" : one.draft.by} の下書きです。直せるのは上げた本人だけです。`,
+      `!${String(id)} は ${one.draft?.by === undefined ? OUTSIDE_RAISER : one.draft.by} の下書きです。直せるのは上げた本人だけです。${one.origin === "member" ? `リーダーはメンバーのエスカレーションの文面を直しません: agent send で本人に直すべき点を伝えてください (本人が escalation edit ${String(id)} で直します)。` : ""}`,
     );
   if (changes.title === undefined && changes.markdown === undefined)
     refuse("escalation edit には --title か --body を付けてください。");
@@ -464,44 +520,33 @@ export function withdrawInFile(
 }
 
 /**
- * What `escalation reraise N` says: the title and the body written whole
- * again (`REWRITE_WHOLE`), never the withdrawn one's words carried or
- * appended to.
- */
-export interface ReraiseChanges {
-  readonly title: string;
-  readonly markdown: string;
-}
-
-/**
  * The escalation to raise again for withdrawn `id` (`escalation reraise`):
- * a new escalation complete on its own — its kind, step or event, buttons,
- * recommendation, links and contact carried, its title and body written
- * whole again (`ReraiseChanges`); refused when `id` was not withdrawn (an
- * answered one's follow-up is new).
- * Raising it is `raiseEscalation`'s; its attachments are copied by the
- * caller.
+ * a new escalation, the withdrawn one as it was — its title and body, kind,
+ * step or event, buttons, recommendation, links and contact. Never
+ * reworded: changed words are a new escalation (`RAISE_NEW`). Refused when
+ * `id` was not withdrawn (an answered one's follow-up is new), and when the
+ * screener sent it back (`return`, or, the leader's own, `leader`): the
+ * same words would be judged the same, so its reason is said and what to
+ * do instead. Raising it is `raiseEscalation`'s; its attachments are
+ * copied by the caller.
  */
-export function reraiseRequest(
-  file: TasksFile,
-  id: number,
-  changes: ReraiseChanges,
-): NewEscalation {
+export function reraiseRequest(file: TasksFile, id: number): NewEscalation {
   const old = file.escalations.find((one) => one.id === id);
   if (old === undefined)
     refuse(
-      `!${String(id)} はもう残っていません (閉じたものは最後の ${String(CLOSED_KEPT)} 件だけ残ります)。escalation new で新しく上げてください。`,
+      `!${String(id)} はもう残っていません (閉じたものは最後の ${String(CLOSED_KEPT)} 件だけ残ります)。${RAISE_NEW}。`,
     );
   if (old.condition !== undefined)
     refuse(
       `!${String(id)} は DevHub が上げたものです。上げた理由がまだマスターを要する間は、DevHub が自分で上げ直します。`,
     );
-  if (escalationState(old) !== "withdrawn") refuse(howToReword(old));
+  if (escalationState(old) !== "withdrawn" || screenerSentBack(old))
+    refuse(howToReword(old));
   const kind = old.kind;
   return {
     taskId: old.taskId,
-    title: checkTitle(changes.title),
-    markdown: checkMarkdown(changes.markdown),
+    title: old.title,
+    markdown: old.question.markdown,
     ...checkLinks(old.links, old.linkLabels),
     ...(old.recommendation === undefined
       ? {}

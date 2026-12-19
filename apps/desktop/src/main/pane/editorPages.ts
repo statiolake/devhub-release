@@ -6,7 +6,10 @@
  * are the tree's.
  *
  * Its pages are the windows the Workspace's page last said, else those
- * of its kept session (`EditorHost.windows`). A new pane asks the page for
+ * of its kept session (`EditorHost.windows`). The file tree is one of
+ * them, a window on the session's `files` buffer: made from the same
+ * picker as every other page (`variants`, its row ファイルツリー), and
+ * placed, moved, closed and kept as any window is. A new pane asks the page for
  * a window (made for it if the Workspace has none); a pane closed asks it
  * to let its window go, the buffer staying. A close is refused for the
  * last window on a modified buffer, as the page said it.
@@ -57,15 +60,24 @@ export function editorPages(ports: {
 		// Where the window's file lives.
 		context: (workspaceId, page) =>
 			ports.windows(workspaceId).find((one) => one.id === page.id)?.context,
-		// A window on a new empty buffer, and one on each buffer a window shows.
+		// A window on a new empty buffer, the file tree, and one on each
+		// buffer a window shows (the tree's is its own row).
 		variants: (workspaceId) => {
 			const shown = new Map<number, string>();
 			for (const one of ports.windows(workspaceId))
-				if (!shown.has(one.buffer)) shown.set(one.buffer, one.label);
+				if (one.files !== true && !shown.has(one.buffer))
+					shown.set(one.buffer, one.label);
 			return [
 				{
 					of: "editor",
 					what: { kind: "new", of: "editor", editor: { buffer: "new" } },
+				},
+				{
+					of: "editor",
+					id: "files",
+					label: "ファイルツリー",
+					english: "File Tree",
+					what: { kind: "new", of: "editor", editor: { buffer: "files" } },
 				},
 				...[...shown].map(([buffer, label]) => ({
 					of: "editor" as const,

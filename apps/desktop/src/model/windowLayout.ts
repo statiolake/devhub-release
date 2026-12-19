@@ -31,6 +31,7 @@ import {
   layOutPixels,
   renderings,
   pageOf,
+  PAGE_KINDS,
   type DividingShares,
   type PageKind,
   type WorkspaceLayout,
@@ -983,6 +984,30 @@ export function regionPage(
  * The key a region is mounted, registered and marked by
  * (`data-region-key`), and its status items are kept by (`statusPage`).
  */
+/**
+ * A page region's key read back (`regionKey`): its Workspace, its kind and
+ * what names it (a browser view's pane, any other page's id). Anything else
+ * (`agents`, a side page's `status:` card, a window's own page) is none.
+ */
+export function pageRegionOfKey(key: string):
+  | {
+      readonly workspaceId: string;
+      readonly of: PageKind;
+      readonly page: string;
+    }
+  | undefined {
+  const match = /^page:([^:]+):([^:]+):(.+)$/u.exec(key);
+  const of = match?.[2];
+  if (match === null || of === undefined) return undefined;
+  if (!(PAGE_KINDS as readonly string[]).includes(of))
+    throw new Error(`${key} is a page of no kind DevHub has`);
+  return {
+    workspaceId: match[1] ?? "",
+    of: of as PageKind,
+    page: match[3] ?? "",
+  };
+}
+
 export function regionKey(identity: ChildIdentity): string {
   switch (identity.kind) {
     case "tree":

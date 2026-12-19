@@ -14,10 +14,10 @@ const byId = (f: EditMenuFacts) =>
 describe("the right-click menu", () => {
   it("lists the clipboard's items, then the language server's, then the diagnostics'", () => {
     expect(editMenu(facts()).map((i) => [i.label, i.keys.join("")])).toEqual([
-      ["切り取り", "<D-x>"],
-      ["コピー", "<D-c>"],
-      ["貼り付け", "<D-v>"],
-      ["すべて選択", "<D-a>"],
+      ["切り取り", "<Cut>"],
+      ["コピー", "<Copy>"],
+      ["貼り付け", "<Paste>"],
+      ["すべて選択", "<SelectAll>"],
       ["定義へ移動", "<C-]>"],
       ["参照を検索", "gr"],
       ["名前の変更", "gR"],
@@ -63,7 +63,7 @@ describe("the right-click menu", () => {
       "<C-]>",
     ]);
     // The GUI keys are every mode's already.
-    expect(byId(facts({ mode: "insert" })).copy.keys).toEqual(["<D-c>"]);
+    expect(byId(facts({ mode: "insert" })).copy.keys).toEqual(["<Copy>"]);
   });
 
   it("puts an extension's items after a separator", () => {

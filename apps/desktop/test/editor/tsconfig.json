@@ -17,7 +17,6 @@
     "../../src/main/pane/paneService.ts",
     "../../src/main/pane/treeLayout.ts",
     "../../src/main/pane/editorPages.ts",
-    "../../src/main/pane/fileTreePane.ts",
     "../../src/main/pane/owners.ts",
     "../../src/main/editorHost/panes.ts"
   ]

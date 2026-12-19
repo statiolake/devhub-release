@@ -3,7 +3,7 @@
  * "The leader's memory"), the way Claude Code's `/memory` opens its file:
  * plain text, one lesson a line. 「リーダーの記憶…」 on the command line
  * shows the Orchestrator screen and opens this at the board's top, in the
- * request composer's box (`OrchestratorRequest.tsx`): ⌘Return (or its
+ * request composer's box (`OrchestratorRequest.tsx`): `field:submit` (or its
  * button) saves, Esc closes. Deleting a line forgets it; editing one
  * rewrites it. The text is the board's (`OrchestratorBoardWire.memory`) as
  * it stood when it opened; a save made on a list that changed meanwhile is
@@ -15,7 +15,7 @@
 import { BusyGlyph } from "../components/BusyGlyph";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { shellBridge } from "../window/bridge";
-import { displayKeys } from "../../model/keyNotation";
+import { submitsField, submitKeys } from "../../editor/page/personKeymap";
 import { Answers } from "../components/shell/Answers";
 import { clockTime } from "../../model/clockTime";
 import type { OrchestratorBoardWire } from "../../ipc/contract";
@@ -76,7 +76,7 @@ export function MemoryEditor({
       event.preventDefault();
       event.stopPropagation();
       close();
-    } else if (event.key === "Enter" && event.metaKey) {
+    } else if (submitsField(event.nativeEvent)) {
       event.preventDefault();
       save();
     }
@@ -99,7 +99,7 @@ export function MemoryEditor({
           {`前回の教訓の読み取りに失敗しました (${clockTime(memory.failure.at, Date.now())}、!${String(memory.failure.from)} の答え): ${memory.failure.reason}`}
         </p>
       )}
-      <div className="conversation-composer-box orchestrator-request-box">
+      <div className="mac-field-box conversation-composer-box orchestrator-request-box">
         <textarea
           ref={field}
           className="conversation-composer-input orchestrator-request-input"
@@ -120,7 +120,7 @@ export function MemoryEditor({
       )}
       <div className="orchestrator-request-actions">
         <span className="orchestrator-request-keys">
-          {displayKeys("⌘↩")} で保存 · Esc で閉じる
+          {submitKeys()} で保存 · Esc で閉じる
         </span>
         <Answers
           by={{

@@ -402,6 +402,19 @@
   outline-offset: -2px;
 }
 
+/* A box that is the field, a bare input inside it (`.mac-field-box`: the
+   composer, a browser's address, a question's Other row): the caret's mark
+   is on the box's own edge, and the input in it draws none, so no second
+   edge hugs the text inside the first. */
+.mac-field-box:focus-within {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+.mac-field-box :is(input, textarea) {
+  outline: none;
+}
+
 .mac-field::placeholder {
   color: var(--tertiary);
 }

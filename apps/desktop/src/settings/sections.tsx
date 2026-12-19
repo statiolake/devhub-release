@@ -40,7 +40,7 @@ import type {
   SettingsAgentActionWire,
   SettingsWorkspaceSourceWire,
 } from "../ipc/settings";
-import { displayKeys, hostKeyPlatform } from "../model/keyNotation";
+import { displayKeys, hostPlatform, type Platform } from "../model/keyNotation";
 import {
   COMMANDS,
   type CommandDefinition,
@@ -51,10 +51,11 @@ import {
   defaultBindings,
   describeKeys,
   MainKeymap,
+  rebindCommand,
+  resetCommand,
   type Binding,
-  type KeybindingSpec,
 } from "../model/keybindings";
-import { parseKeys, printKeys, readKey, type Key } from "../model/vimKeys";
+import { printKeys, readKey, type Key } from "../model/vimKeys";
 import { FONT_FAMILY_RULE, isValidFontFamily } from "../model/fontFamily";
 import { scratchDailyProblem } from "../model/scratchDay";
 import {
@@ -2472,8 +2473,10 @@ function listed(names: readonly string[]): string {
  * resolves (`model/keybindings.ts`), so this window cannot describe a
  * keyboard DevHub does not have.
  */
-function keyboardRows(keybindings: SettingsKeybindingsWire) {
-  const platform = hostKeyPlatform();
+function keyboardRows(
+  keybindings: SettingsKeybindingsWire,
+  platform: Platform,
+) {
   const keymap = new MainKeymap(keybindings, platform);
   const defaults = defaultBindings(platform);
   return COMMANDS.map((command) => ({
@@ -2497,82 +2500,6 @@ function isDefaultBinding(
     now.length === shipped.length &&
     now.every((one, index) => one === shipped[index])
   );
-}
-
-/** The person's entries with `place` taken out of entry `index` (gone when it had no other). */
-function withoutPlace(
-  specs: readonly KeybindingSpec[],
-  index: number,
-  place: string,
-): KeybindingSpec[] {
-  return specs.flatMap((spec, at) => {
-    if (at !== index) return [spec];
-    const left = spec.in.filter((p) => p !== place);
-    return left.length === 0 ? [] : [{ ...spec, in: left }];
-  });
-}
-
-/**
- * The person's entries with one command's keys replaced by new keys in
- * `global` (or by none).
- *
- * One intention, one edit: every binding that reached the command stops —
- * a default by an entry that removes it (`command = ""`), the person's own
- * by taking it out — and then the new keys are written.
- */
-function rebind(
-  keybindings: SettingsKeybindingsWire,
-  bindings: readonly Binding[],
-  command: CommandDefinition,
-  next: readonly Key[] | undefined,
-): SettingsKeybindingsWire {
-  let specs = [...keybindings];
-  // Back to front, so an index still names its entry.
-  const own = bindings
-    .filter((b) => b.source !== "default")
-    .map((b) => ({ b, index: Number(/\[(\d+)\]/u.exec(b.source)?.[1]) }))
-    .sort((x, y) => y.index - x.index);
-  for (const { b, index } of own) specs = withoutPlace(specs, index, b.place);
-  for (const b of bindings.filter((one) => one.source === "default"))
-    specs.push({
-      keys: printKeys(b.keys),
-      in: [b.place],
-      command: "",
-      args: [],
-    });
-  if (next !== undefined)
-    specs.push({
-      keys: printKeys(next),
-      in: ["global"],
-      command: command.id,
-      args: [],
-    });
-  return specs;
-}
-
-/**
- * The person's entries with everything about this command taken out: the
- * keys they gave it, and the entries that removed its defaults. What is
- * left is silence, and silence is the default.
- */
-function resetBinding(
-  keybindings: SettingsKeybindingsWire,
-  command: CommandDefinition,
-  defaults: readonly Binding[],
-): SettingsKeybindingsWire {
-  const shipped = new Set(defaults.map(bindingId));
-  return keybindings.flatMap((spec) => {
-    if (spec.command === command.id) return [];
-    if (spec.command !== "") return [spec];
-    const left = spec.in.filter((place) => {
-      try {
-        return !shipped.has(`${place}\u0000${printKeys(parseKeys(spec.keys))}`);
-      } catch {
-        return true;
-      }
-    });
-    return left.length === 0 ? [] : [{ ...spec, in: left }];
-  });
 }
 
 const NEEDS_NOTE: Readonly<Record<CommandNeeds, string>> = {
@@ -2715,7 +2642,8 @@ export function KeyboardSection({
   readonly update: Update;
 }) {
   const keybindings = config.keybindings;
-  const rows = keyboardRows(keybindings);
+  const platform = hostPlatform();
+  const rows = keyboardRows(keybindings, platform);
   const owners = new Map(
     rows.flatMap(({ command, bindings }) =>
       bindings
@@ -2723,7 +2651,7 @@ export function KeyboardSection({
         .map((b) => [printKeys(b.keys), command] as const),
     ),
   );
-  const problems = checkKeybindings(keybindings, hostKeyPlatform());
+  const problems = checkKeybindings(keybindings);
   const set = (next: SettingsKeybindingsWire) => {
     update({ ...config, keybindings: next });
   };
@@ -2758,13 +2686,29 @@ export function KeyboardSection({
             defaults={defaults}
             takenBy={(keys) => owners.get(printKeys(keys))}
             onRebind={(keys) => {
-              set(rebind(keybindings, bindings, command, keys));
+              set(
+                rebindCommand(
+                  keybindings,
+                  bindings,
+                  command.id,
+                  keys,
+                  platform,
+                ),
+              );
             }}
             onUnbind={() => {
-              set(rebind(keybindings, bindings, command, undefined));
+              set(
+                rebindCommand(
+                  keybindings,
+                  bindings,
+                  command.id,
+                  undefined,
+                  platform,
+                ),
+              );
             }}
             onReset={() => {
-              set(resetBinding(keybindings, command, defaults));
+              set(resetCommand(keybindings, command.id, defaults, platform));
             }}
           />
         ))}

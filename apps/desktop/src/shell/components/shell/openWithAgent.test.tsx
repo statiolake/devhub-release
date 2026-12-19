@@ -33,6 +33,10 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { PickerValue } from "../../picker/PickerContext";
 import { PickerContext } from "../../picker/PickerContext";
 import { WorkspacePicker } from "./WorkspacePicker";
+import { hostPlatform } from "../../../model/keyNotation";
+
+/** The platform's chord for the alternate choice (`picker:alternate`): Command on the Mac, Control off it. */
+const CHORD = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
 
 Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
@@ -105,7 +109,7 @@ describe("opening a workspace with an agent", () => {
     expect(screen.queryByText(/^ステップ/u)).toBeNull();
     fireEvent.keyDown(screen.getByRole("dialog"), {
       key: "Enter",
-      metaKey: true,
+      ...CHORD,
     });
     expect(await screen.findByText("新規エージェント")).toBeInTheDocument();
     expect(screen.getByText("ステップ 2")).toBeInTheDocument();
@@ -113,7 +117,7 @@ describe("opening a workspace with an agent", () => {
 
   it("declares no preview column: a Workspace not opened yet has no session", async () => {
     mount();
-    fireEvent.click(workspaceRow(), { metaKey: true });
+    fireEvent.click(workspaceRow(), CHORD);
     expect(await screen.findByText("新規エージェント")).toBeInTheDocument();
     expect(document.querySelector(".picker.has-preview")).toBeNull();
     expect(document.querySelector(".picker-aside")).toBeNull();
@@ -121,7 +125,7 @@ describe("opening a workspace with an agent", () => {
 
   it("asks the same question on Command-click", async () => {
     mount();
-    fireEvent.click(workspaceRow(), { metaKey: true });
+    fireEvent.click(workspaceRow(), CHORD);
     expect(await screen.findByText("新規エージェント")).toBeInTheDocument();
   });
 
@@ -143,7 +147,7 @@ describe("opening a workspace with an agent", () => {
 
   it("goes back to the list when the agent question is escaped", async () => {
     const { selectWorkspacePicker } = mount();
-    fireEvent.click(workspaceRow(), { metaKey: true });
+    fireEvent.click(workspaceRow(), CHORD);
     fireEvent.keyDown(await screen.findByRole("dialog"), { key: "Escape" });
     expect(await screen.findByText("ワークスペースを開く")).toBeInTheDocument();
     expect(screen.queryByText(/^ステップ/u)).toBeNull();
@@ -154,7 +158,7 @@ describe("opening a workspace with an agent", () => {
 
   it("carries the chosen profile into the opening", async () => {
     const { selectWorkspacePicker } = mount();
-    fireEvent.click(workspaceRow(), { metaKey: true });
+    fireEvent.click(workspaceRow(), CHORD);
     fireEvent.click(await screen.findByRole("option", { name: /Codex/u }));
     await waitFor(() => {
       expect(selectWorkspacePicker).toHaveBeenCalledWith(
@@ -168,7 +172,7 @@ describe("opening a workspace with an agent", () => {
   it("carries it into a project that does not exist yet", async () => {
     const { createProject } = mount();
     fireEvent.click(screen.getByRole("option", { name: /新規プロジェクト/u }), {
-      metaKey: true,
+      ...CHORD,
     });
     fireEvent.click(await screen.findByRole("option", { name: /Claude/u }));
     // The folder is asked about *after* the agent, so the sheet that makes it
@@ -187,9 +191,9 @@ describe("opening a workspace with an agent", () => {
 
   it("carries the same profile into the opening on Command: there is no other presentation", async () => {
     const { selectWorkspacePicker } = mount();
-    fireEvent.click(workspaceRow(), { metaKey: true });
+    fireEvent.click(workspaceRow(), CHORD);
     fireEvent.click(await screen.findByRole("option", { name: /Codex/u }), {
-      metaKey: true,
+      ...CHORD,
     });
     await waitFor(() => {
       expect(selectWorkspacePicker).toHaveBeenCalledWith(

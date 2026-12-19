@@ -63,6 +63,7 @@ import {
   setBrowserPages,
 } from "./keyboard";
 import { setPersonBindings } from "../../editor/page/personKeymap";
+import { listenPageDrops } from "../pageDrops/router";
 import { followCommandHistory } from "../../editor/page/commandHistory";
 import { inCommandLine, openCommandLine } from "../../editor/page/lineLayer";
 import { DocumentCommandLine } from "./DocumentCommandLine";
@@ -363,6 +364,12 @@ export function ShellDocument() {
   // The person's bindings in the Editor's modes, for every Editor and code
   // view of this document (`editor/page/personKeymap.ts`).
   useEffect(() => shellBridge().onEditorKeybindings(setPersonBindings), []);
+  // Every drag of paths in the document, handed to the page under the
+  // pointer (`pageDrops/router.ts`, `docs/page-drops.md`).
+  useEffect(() => {
+    const bridge = shellBridge();
+    return listenPageDrops({ pathForFile: (file) => bridge.pathForFile(file) });
+  }, []);
   // The Editor's theme and font, worn by the document: every Monaco it
   // draws (the Editors, a page host's code views, the command line) is drawn
   // as the Editor is (`editor/monaco/theme.ts`).

@@ -11,7 +11,7 @@
  */
 
 import { DIRECT_TALK, DIRECT_TALK_STATE } from "./directTalk.js";
-import { NO_PROXY_FOR_MASTERS_OWN, REWRITE_WHOLE } from "./ruleCards.js";
+import { NO_PROXY_FOR_MASTERS_OWN, RAISE_NEW } from "./ruleCards.js";
 
 export interface InjectedText {
   /** What it is, for the skill's list. */
@@ -79,21 +79,21 @@ export const INJECTED_TEXTS = {
   },
   sent_back: {
     about:
-      "メンバーへ: スクリーナーがそのエスカレーションを差し戻した (取り下げで、マスターには上げていない)",
+      "エスカレーションを上げた者 (メンバーかリーダー) へ: スクリーナーがそのエスカレーションを差し戻した (取り下げで、マスターには上げていない。リーダーが上げたものでリーダーが決められるとされたときも、{WHY} がそう言って届く)",
     placeholders: ["ID", "TITLE", "WHY"],
-    text: `!{ID}「{TITLE}」はまだマスターに上げていません: {WHY}\nまだマスターが要るなら escalation reraise {ID} --title '<題>' --body - で新しく上げ直してください: ${REWRITE_WHOLE} (種類・ボタン・リンク・添付は引き継がれます。取り下げ済みなので escalation edit では直せません)。工程の承認として上げ直すよう言われたなら、reraise ではなく escalation new --task <タスク> --step <工程> で上げてください (reraise は工程を付けられません。--step 付きはスクリーナーを通らずマスターのボードに出ます)。自分で決められることなら、決めて進めてください。`,
+    text: `!{ID}「{TITLE}」はまだマスターに上げていません: {WHY}\nまだマスターが要るなら、理由を踏まえて書き直し、${RAISE_NEW} (取り下げ済みなので escalation edit では直せず、同じ文面のままの escalation reraise は断られます)。工程の承認として上げるよう言われたなら --step <工程> を付けます (--step 付きはスクリーナーを通らずマスターのボードに出ます)。自分で決められることなら、決めて進めてください。`,
   },
   withdrawn_moved: {
     about:
       "エスカレーションを上げた者 (メンバーかリーダー) へ: タスクのメンバーが動き出したので DevHub が取り下げた ({ID}、{TITLE})",
     placeholders: ["ID", "TITLE"],
-    text: `作業が再開したので !{ID}「{TITLE}」を取り下げました。まだマスターの判断が要るときだけ escalation reraise {ID} --title '<題>' --body - で新しく上げ直してください: ${REWRITE_WHOLE}。`,
+    text: `作業が再開したので !{ID}「{TITLE}」を取り下げました。まだマスターの判断が要るときだけ上げ直してください: 同じ文面のままなら escalation reraise {ID}、文面を変えるなら上げ直さず ${RAISE_NEW}。`,
   },
   withdrawn_recheck: {
     about:
       "エスカレーションを上げた者 (メンバーかリーダー) へ: 作業に戻ったマスターがすべてのエスカレーションを確かめ直したので DevHub が取り下げた ({ID}、{TITLE})",
     placeholders: ["ID", "TITLE"],
-    text: `マスターが一括で確認し直したので !{ID}「{TITLE}」を取り下げました。状況を見直し、まだ要るときだけ escalation reraise {ID} --title '<題>' --body - で新しく上げ直してください: ${REWRITE_WHOLE}。`,
+    text: `マスターが一括で確認し直したので !{ID}「{TITLE}」を取り下げました。状況を見直し、まだ要るときだけ上げ直してください: 同じ文面のままなら escalation reraise {ID}、文面を変えるなら上げ直さず ${RAISE_NEW}。`,
   },
   no_progress: {
     about:

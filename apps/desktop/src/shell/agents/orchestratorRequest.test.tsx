@@ -22,6 +22,10 @@ import { OrchestratorBoard } from "./OrchestratorScreen";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
 import { taskWire } from "./taskFixture";
 import { agentsValue } from "./agentsFixture";
+import { hostPlatform } from "../../model/keyNotation";
+
+/** The platform's `field:submit` chord: Command on the Mac, Control off it. */
+const SUBMIT = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
 
 // jsdom lays nothing out, so there is nothing for a node's popover to watch
 // its pane's size by.
@@ -120,7 +124,7 @@ describe("the request composer", () => {
     );
     fireEvent.change(field, { target: { value: "  CSV を直して  " } });
     await act(async () => {
-      fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+      fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
       await Promise.resolve();
     });
     expect(sendOrchestratorRequest).toHaveBeenCalledWith("CSV を直して");
@@ -202,7 +206,7 @@ describe("the leader's memory editor", () => {
       Promise.reject(new Error("開いている間にリーダーの記憶が変わりました。")),
     );
     await act(async () => {
-      fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+      fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
       await Promise.resolve();
     });
     expect(saveOrchestratorMemory).toHaveBeenCalledWith(

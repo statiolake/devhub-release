@@ -94,6 +94,7 @@ import {
 	permissionRule,
 	screenedKind,
 	type EscalationKind,
+	type EscalationOrigin,
 	type EventSuppression,
 	type AskedKind,
 	type NewEscalation,
@@ -146,10 +147,7 @@ import type {
 	TokenReportWire,
 } from "../../../ipc/tokenUsage.js";
 import { ORCHESTRATOR_CANNOT_CLOSE } from "./windowActs.js";
-import type {
-	ReraiseChanges,
-	WordsChanges,
-} from "../../../model/escalationRules.js";
+import type { WordsChanges } from "../../../model/escalationRules.js";
 import {
 	ISSUE_LINK_KEY,
 	itemLinkKey,
@@ -991,8 +989,6 @@ export interface TellNewEscalation {
 	/** `--event E [--pr URL]`: a suppress_event's event and its subject. */
 	readonly suppress?: EventSuppression;
 	readonly options?: readonly string[];
-	/** A member's: held for the leader's screening, by that member. */
-	readonly screeningBy?: string;
 	/** Who raised it: a member, else the leader (or an outside caller). */
 	readonly origin: "member" | "leader";
 	readonly links: readonly string[];
@@ -1298,11 +1294,7 @@ export interface TellOrchestratorPorts {
 		by: string,
 	): Trouble;
 	/** `escalation reraise N`: a withdrawn one raised again (`OrchestratorService.reraiseEscalation`). */
-	reraiseEscalation(
-		id: number,
-		changes: ReraiseChanges,
-		raisedBy: string | undefined,
-	): EscalationWire;
+	reraiseEscalation(id: number, raisedBy: string | undefined): EscalationWire;
 	/**
 	 * `escalation edit ID`: `--agent A`, its contact agent (full id);
 	 * `--title`, `--body`, the draft amended by its raiser `by`.
@@ -3512,9 +3504,10 @@ export class TellService {
 	 * mute when it names an event — refused only for what cannot be an
 	 * escalation at all — an empty body, no task, an attachment that cannot
 	 * be read; what only looks wrong is raised with its pre-checks
-	 * (`Escalation.checks`). It goes to the leader's
-	 * screening turn; the leader's goes to the board as it is. A DevHub bug
-	 * is no escalation: `trouble` reports it.
+	 * (`Escalation.checks`). Whoever raised it, the screener reads it on
+	 * its way up one level (`screenedKind`): a member's to the leader, the
+	 * leader's own — an outside caller's among them — to the master. A
+	 * DevHub bug is no escalation: `trouble` reports it.
 	 */
 	private async raise(
 		command: Extract<TellCommand, { verb: "escalation-new" }>,
@@ -3538,9 +3531,7 @@ export class TellService {
 							one.state !== "done" &&
 							one.agents.some((agent) => agent.agentId === callerId),
 					));
-		// A leader's escalation goes to the person as it is: its own route,
-		// for what a screening wrongly held back (docs/orchestrator.md, "The
-		// leader's own route to the person").
+		// The contact by default: a member is asking for itself.
 		const memberId = member ? this.caller?.agentId : undefined;
 		const task = this.task(command.task);
 		const { links, dropped } = await this.checkedLinks(
@@ -3593,12 +3584,11 @@ export class TellService {
 			...(this.caller?.agentId === undefined
 				? {}
 				: { raisedBy: this.caller.agentId }),
-			...(memberId === undefined ? {} : { screeningBy: memberId }),
 			...(dropped.length === 0 ? {} : { checks: dropped }),
 		});
 		this.memory.markAnswerSeen(callerKey(this.caller), made.id);
 		return {
-			message: `!${String(made.id)}「${made.title}」(${made.kind}) を %${String(task.id)} の下書きとして上げました。${draftWords(made.id, made.origin === "member" && screenedKind(made.kind), this.caller?.agentId !== undefined)}${attachedWords(attachments)}${checksWords(made.checks)}`,
+			message: `!${String(made.id)}「${made.title}」(${made.kind}) を %${String(task.id)} の下書きとして上げました。${draftWords(made.id, made.origin, screenedKind(made.kind), this.caller?.agentId !== undefined)}${attachedWords(attachments)}${checksWords(made.checks)}`,
 			data: made,
 		};
 	}
@@ -3905,21 +3895,18 @@ export class TellService {
 
 	/**
 	 * `escalation reraise N` (`docs/orchestrator.md`, "Raising one: a draft"): a
-	 * withdrawn escalation raised again — the task's member or the leader.
+	 * withdrawn escalation raised again as it was — the task's member or the
+	 * leader. Changed words are a new escalation (`RAISE_NEW`).
 	 */
-	private async reraiseEscalation(
+	private reraiseEscalation(
 		command: Extract<TellCommand, { verb: "escalation-reraise" }>,
-	): Promise<TellAnswer> {
-		if (command.body.trim() === "")
-			throw new Error("本文が空です。書くことを --body に渡してください。");
-		await this.checkedLinks([], command.body);
+	): TellAnswer {
 		const raised = this.ports.orchestrator.reraiseEscalation(
 			command.id,
-			{ title: command.title, markdown: command.body },
 			this.caller?.agentId,
 		);
 		return {
-			message: `!${String(command.id)} を下書き !${String(raised.id)}「${raised.title}」(${raised.kind}) として上げ直しました。${draftWords(raised.id, raised.origin === "member" && screenedKind(raised.kind))}`,
+			message: `!${String(command.id)} を下書き !${String(raised.id)}「${raised.title}」(${raised.kind}) として上げ直しました。${draftWords(raised.id, raised.origin, screenedKind(raised.kind), this.caller?.agentId !== undefined)}`,
 			data: raised,
 		};
 	}
@@ -3953,7 +3940,7 @@ export class TellService {
 					: all
 							.map(
 								(one) =>
-									`!${String(one.id)}  ${one.state}  %${String(one.taskId)}  ${one.kind}  ${span(now - (one.answer?.at ?? one.withdrawn?.at ?? one.question.at))}  ${one.title}${one.screener === undefined ? "" : `  (スクリーナー: ${screenerLine(one.screener)})`}${one.cause === undefined ? "" : `  (起票のきっかけ: ${causeWords(one.cause)})`}`,
+									`!${String(one.id)}  ${one.state}  %${String(one.taskId)}  ${one.kind}  ${span(now - (one.answer?.at ?? one.withdrawn?.at ?? one.question.at))}  ${one.title}${one.screener === undefined ? "" : `  (スクリーナー: ${screenerLine(one.screener, one.origin)})`}${one.cause === undefined ? "" : `  (起票のきっかけ: ${causeWords(one.cause)})`}`,
 							)
 							.join("\n"),
 			data: { escalations: all },
@@ -9407,7 +9394,7 @@ function escalationLines(one: EscalationWire): string[] {
 			: [`起票のきっかけ: ${causeWords(one.cause)}`]),
 		...(one.screener === undefined
 			? []
-			: [`スクリーナー: ${screenerLine(one.screener)}`]),
+			: [`スクリーナー: ${screenerLine(one.screener, one.origin)}`]),
 		...(one.links.length === 0 ? [] : [`links: ${one.links.join(" ")}`]),
 		`--- the question, ${new Date(one.question.at).toISOString()}`,
 		one.question.markdown,
@@ -9919,10 +9906,21 @@ function personActs(verb: string): boolean {
  * agent raised it; one raised by no agent has no turn to wait for, nor
  * a raiser to amend it.
  */
-function draftWords(id: number, screened: boolean, byAgent = true): string {
+function draftWords(
+	id: number,
+	origin: EscalationOrigin,
+	screened: boolean,
+	byAgent: boolean,
+): string {
+	// Where the screener sends it on: one level up from whoever raised it.
+	const next = !screened
+		? "マスターのボードに出ます"
+		: origin === "member"
+			? "スクリーナーが読み、リーダーかマスターが答えます"
+			: "スクリーナーが読み、マスターにしか決められないものだけがマスターのボードに出ます (差し戻し、リーダーが決められるとされたものはリーダーに返ります)";
 	if (!byAgent)
-		return "タスクのメンバーが動いておらず、ほかのエスカレーションが出ていなければ、そのままマスターのボードに出ます (スクリーナーは通りません)。答えはリーダーに届き、リーダーが続きを決めます。";
-	return `下書きです。あなたの番が終わると${screened ? "スクリーナーが読み、リーダーかマスターが答えます" : "マスターのボードに出ます"}。それまでは escalation edit ${String(id)} --title <t> --body - で直せます。ほかの作業を続けてください (答えはリーダーに届きます)。`;
+		return `タスクのメンバーが動いておらず、ほかのエスカレーションが出ていなければ、${next}。答えはリーダーに届き、リーダーが続きを決めます。`;
+	return `下書きです。あなたの番が終わると${next}。それまでは escalation edit ${String(id)} --title <t> --body - で直せます。ほかの作業を続けてください (答えはリーダーに届きます)。`;
 }
 
 /**

@@ -248,7 +248,7 @@ function answerTheEditorPage() {
   ipcMain.handle(CHANNELS.writeClipboard, () => undefined);
   ipcMain.handle(CHANNELS.readEditorFile, async (_event, file, ...rest) => {
     const t0 = performance.now();
-    const read = await runtimes[on].read(file.path, rest[0] === true);
+    const read = await runtimes[on].read(file.path, rest[0], rest[1] === true);
     mainTime.read = performance.now() - t0;
     return read;
   });
@@ -313,7 +313,7 @@ const IN_PAGE = `
 function benchPreload() {
   const source = readFileSync(new URL("preload.cjs", import.meta.url), "utf8");
   const read =
-    /readEditorFile: \([^)]*\) =>\s*ipcRenderer\.invoke\(channels\.readEditorFile[^)]*\),/u;
+    /readEditorFile: \([^)]*\) =>\s*ipcRenderer\.invoke\(\s*channels\.readEditorFile[^)]*\),/u;
   if (!read.test(source))
     throw new Error("preload.cjs: no readEditorFile to time");
   const timed = source
@@ -321,7 +321,7 @@ function benchPreload() {
       read,
       `readEditorFile: async (...args) => {
     times.asked = performance.now();
-    const answer = await ipcRenderer.invoke(channels.readEditorFile, args[0], args[1] === true);
+    const answer = await ipcRenderer.invoke(channels.readEditorFile, args[0], args[1], args[2] === true);
     times.arrived = performance.now();
     return answer;
   },

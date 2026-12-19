@@ -1,11 +1,14 @@
 /**
- * The Editor's errors and warnings (`docs/editor.md` "The chrome"): every
- * one is DevHub's notice, raised in main's notice board as any other
- * (`main/shell/noticeBoard.ts`); the Editor draws none of its own.
+ * The Editor's errors and warnings that are not one page's (`docs/editor.md`
+ * "The chrome"): DevHub's notices, raised in main's notice board as any
+ * other (`main/shell/noticeBoard.ts`); the Editor draws none of its own.
+ * A buffer's file facts (a conflict with the disk, a file gone, a read or a
+ * write that failed) are the trouble of the page that shows it: its page
+ * notices (`EditorController.syncFileNotices`), never these.
  *
  * - **A fact** has a key: one notice while it holds, updated in place if
- *   said again, closed by `resolve` once it no longer holds (a buffer whose
- *   file changed on disk, until it is reloaded or written).
+ *   said again, closed by `resolve` once it no longer holds (the person's
+ *   bindings the Editor cannot use, said alike by every Editor).
  * - **An event** has none: a reply to what the person did that no widget
  *   of the Editor's can show (`:w other` that could not be written).
  * - **An action** is a closure kept here, in the page: main holds only its
@@ -27,9 +30,8 @@ export interface EditorNoticeAction {
 
 /** What `report` takes. */
 export interface EditorNotice {
+  /** A fact of the document's, said alike by every Editor (`EditorNoticeWire.key`). */
   readonly key?: string;
-  /** The fact is the document's, said alike by every Editor (`EditorNoticeWire.shared`). */
-  readonly shared?: boolean;
   readonly summary: string;
   /** Why, and what to do, in the person's terms. */
   readonly detail?: string;
@@ -76,7 +78,6 @@ export class EditorNotices {
     }
     this.port.report({
       ...(notice.key === undefined ? {} : { key: notice.key }),
-      ...(notice.shared === true ? { shared: true } : {}),
       summary: notice.summary,
       ...(notice.detail === undefined ? {} : { detail: notice.detail }),
       ...(notice.technical === undefined
@@ -93,16 +94,6 @@ export class EditorNotices {
   resolve(key: string): void {
     if (!this.open.delete(key)) return;
     this.port.resolve(key);
-  }
-
-  /** Whether the fact `key` is said now. */
-  holds(key: string): boolean {
-    return this.open.has(key);
-  }
-
-  /** The facts said now whose key starts with `prefix`. */
-  keys(prefix: string): readonly string[] {
-    return [...this.open.keys()].filter((key) => key.startsWith(prefix));
   }
 
   /** Main says a button was pressed: its closure runs. */

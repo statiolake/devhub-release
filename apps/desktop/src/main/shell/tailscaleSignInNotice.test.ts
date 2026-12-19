@@ -357,7 +357,7 @@ describe("the Tailscale sign-in notices, from the machines", () => {
 		// The timer never takes it.
 		board.hide(toast?.id ?? -1, "timeout");
 		expect(shown()).toHaveLength(1);
-		// The person does (the close every notice has, noticeBoard rule 8):
+		// The person does (the close every notice has, noticeBoard rule 9):
 		// away while it still waits, and not an entry of the history.
 		board.hide(toast?.id ?? -1, "person");
 		board.readAll();

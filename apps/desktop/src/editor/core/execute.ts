@@ -73,13 +73,13 @@ import {
   type SignaturePopup,
   noInlineSuggestions,
   noFloats,
-  noSymbolPicker,
+  noPickers,
   noPrompts,
   noLanguageFeatures,
   noWorkspaceEdits,
   type CompletionMenu,
   type Floats,
-  type SymbolPicker,
+  type Pickers,
   type Prompts,
   type InlineSuggestions,
   type Language,
@@ -289,8 +289,8 @@ export interface LanguagePorts {
   readonly features?: LanguageFeatures;
   /** The page's float (`CommandContext.floats`); default: none shown. */
   readonly floats?: Floats;
-  /** The page's symbol picker (`CommandContext.symbols`); default: none shown. */
-  readonly symbols?: SymbolPicker;
+  /** The page's pickers (`CommandContext.pickers`); default: none. */
+  readonly pickers?: Pickers;
   /** DevHub's quick pick (`CommandContext.prompts`); default: none (asking is an error). */
   readonly prompts?: Prompts;
   /** The page's edit applier (`ChangeContext.edits`); default: refused. */
@@ -494,8 +494,8 @@ class Run
   get prompts(): Prompts {
     return this.services.language?.prompts ?? noPrompts;
   }
-  get symbols(): SymbolPicker {
-    return this.services.language?.symbols ?? noSymbolPicker;
+  get pickers(): Pickers {
+    return this.services.language?.pickers ?? noPickers;
   }
   get edits(): WorkspaceEdits {
     return this.services.language?.edits ?? noWorkspaceEdits;

@@ -33,6 +33,10 @@ import {
   SCRATCH_ID,
   scratchWorkspace,
 } from "../components/sidebar/scratchFixture";
+import { hostPlatform } from "../../model/keyNotation";
+
+/** The platform's `field:submit` chord: Command on the Mac, Control off it. */
+const SUBMIT = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
 
 const AGENT_ID = "5d7fd0e2-2a0e-4a2b-9f3e-9a1a0a0b1c2d";
 const WORKSPACE_ID = "63752e9f-c93d-4d49-87f0-70f352eea8b0";
@@ -248,7 +252,7 @@ describe("reviewing what DevHub is about to say", () => {
     const field = screen.getByLabelText("送信するメッセージ");
     fireEvent.keyDown(field, { key: "Enter" });
     expect(confirmInjection).not.toHaveBeenCalled();
-    fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+    fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
     await waitFor(() => {
       expect(confirmInjection).toHaveBeenCalled();
     });

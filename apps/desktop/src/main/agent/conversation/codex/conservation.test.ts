@@ -176,7 +176,12 @@ class Walk {
 		});
 	}
 
-	/** app-server stopped and started again (Restart session), greeted and on the same thread. */
+	/**
+	 * app-server stopped and started again (Restart session), greeted and on
+	 * the same thread: resumed once a turn has run on it, else started anew
+	 * (Codex keeps no thread nothing was said in), the handshake's thread
+	 * either way.
+	 */
 	restart(): void {
 		this.running = undefined;
 		this.calls = [];
@@ -189,14 +194,14 @@ class Walk {
 				.map((each) =>
 					each.side === "sent" ? (JSON.parse(each.line) as Partial<Call>) : {},
 				)
-				.find((each) => each.method === method);
+				.find((each) => method.split("|").includes(each.method ?? ""));
 			if (asked?.id === undefined) return;
 			const result = ANSWERS[index] as { thread?: object };
 			this.received({ id: asked.id, result });
 		};
 		answer("initialize", 0);
 		answer("account/read", 1);
-		answer("thread/resume", 2);
+		answer("thread/resume|thread/start", 2);
 	}
 
 	problems(): string[] {

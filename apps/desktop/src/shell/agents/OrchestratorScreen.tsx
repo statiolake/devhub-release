@@ -2518,7 +2518,7 @@ function CauseLine({ escalation }: { readonly escalation: EscalationWire }) {
         data-cause="screener"
         data-verdict={escalation.screener.verdict}
       >
-        スクリーナー: {screenerLine(escalation.screener)}
+        スクリーナー: {screenerLine(escalation.screener, escalation.origin)}
       </p>
     );
   if (escalation.origin === "devhub") {

@@ -68,6 +68,9 @@ import {
 } from "./client";
 import { errorMessage, fileDiagnosticMessage } from "./errorMessage";
 import { TrustSection } from "./TrustSection";
+import { StatusPage } from "../shell/statusBar/registry";
+import { PageNoticesHere } from "../shell/pageNotices/PageNoticesHere";
+import { usePageNotices } from "../shell/pageNotices/registry";
 import {
   AdvancedSection,
   ActionsSection,
@@ -367,14 +370,30 @@ function sectionOf(hash: string): Section {
 /** How long the debounced save waits for a burst of changes to end. */
 export const SAVE_DELAY_MS = 400;
 
-export function SettingsApp({
-  client,
-  saveDelayMs = SAVE_DELAY_MS,
-}: {
+interface SettingsAppProps {
   readonly client?: SettingsClient;
   /** A test's shorter debounce; the window always runs on `SAVE_DELAY_MS`. */
   readonly saveDelayMs?: number;
-}) {
+}
+
+/**
+ * The Settings window: one page, keyed as the page `settings`, whose
+ * notices it says itself, at its top right (`PageNoticesHere`): the person
+ * is looking at this window, not at the notices of the one behind.
+ */
+export function SettingsApp(props: SettingsAppProps) {
+  return (
+    <StatusPage.Provider value="settings">
+      <SettingsWindow {...props} />
+      <PageNoticesHere />
+    </StatusPage.Provider>
+  );
+}
+
+function SettingsWindow({
+  client,
+  saveDelayMs = SAVE_DELAY_MS,
+}: SettingsAppProps) {
   const transportRef = useRef<SettingsClient>(null);
   transportRef.current ??= client ?? createSettingsClient();
   const transport = transportRef.current;
@@ -689,6 +708,53 @@ export function SettingsApp({
     };
   }, [transport]);
 
+  // What is wrong here, this window's page notices: a refused save
+  // — the person's to put away, the third of the three gestures that retire
+  // one, and the only one that works when the same refusal keeps being
+  // raised; a problem with the file itself — a fact about the file, gone
+  // when the file is read again and not before; and a request of this
+  // window's that did not happen — which carries no Reload, there being
+  // nothing about the file to read again.
+  const diagnostic = snapshot?.diagnostic;
+  usePageNotices(
+    "settings",
+    snapshot === undefined || draft === undefined
+      ? []
+      : [
+          ...(error
+            ? [
+                {
+                  key: "refused",
+                  level: "error" as const,
+                  summary: errorMessage(error),
+                  actions: [{ label: "再読み込み", run: reload }],
+                  close: dismissError,
+                },
+              ]
+            : []),
+          ...(diagnostic
+            ? [
+                {
+                  key: "file",
+                  level: "error" as const,
+                  summary: fileDiagnosticMessage(diagnostic),
+                  actions: [{ label: "再読み込み", run: reload }],
+                },
+              ]
+            : []),
+          ...(appFailure
+            ? [
+                {
+                  key: "failed",
+                  level: "error" as const,
+                  summary: appFailure.detail ?? appFailure.summary,
+                  close: dismissAppFailure,
+                },
+              ]
+            : []),
+        ],
+  );
+
   if (!snapshot || !draft) {
     return (
       <main className="mac settings-loading" aria-live="polite">
@@ -704,50 +770,6 @@ export function SettingsApp({
   return (
     <main className="mac settings-window">
       <Toolbar section={section} onSelect={setSection} />
-
-      {error || snapshot.diagnostic ? (
-        <div className="settings-notice" role="alert">
-          <span>
-            {error
-              ? errorMessage(error)
-              : snapshot.diagnostic
-                ? fileDiagnosticMessage(snapshot.diagnostic)
-                : ""}
-          </span>
-          {/* A refusal is the person's to put away — the third of the three
-              gestures that retire one, and the only one that works when the
-              same refusal keeps being raised. The file diagnostic beside it is
-              not a refusal but a fact about the file, so it goes when the file
-              is read again and not before. */}
-          {error ? (
-            <button type="button" className="mac-button" onClick={dismissError}>
-              閉じる
-            </button>
-          ) : null}
-          <button type="button" className="mac-button" onClick={reload}>
-            再読み込み
-          </button>
-        </div>
-      ) : null}
-
-      {/*
-        A failure that happened in this window, said in this window. Not a
-        refused save — that is the band above, about a field — but something
-        DevHub was doing here that did not happen, which is why it carries no
-        Reload: there is nothing about the file to read again.
-      */}
-      {appFailure ? (
-        <div className="settings-notice" role="alert">
-          <span>{appFailure.detail ?? appFailure.summary}</span>
-          <button
-            type="button"
-            className="mac-button"
-            onClick={dismissAppFailure}
-          >
-            閉じる
-          </button>
-        </div>
-      ) : null}
 
       <div
         className="settings-body"

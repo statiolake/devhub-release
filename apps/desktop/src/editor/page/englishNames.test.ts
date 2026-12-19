@@ -35,7 +35,7 @@ const table = () =>
       available: () => true,
       extensions: [{ repository: "o/r", title: "Review", palette: [] }],
     }),
-    { commands: editorCommandNames(builtinRegistry()), here: true },
+    { commands: editorCommandNames(builtinRegistry("mac")), here: true },
   );
 
 describe("English names", () => {
@@ -47,7 +47,7 @@ describe("English names", () => {
 
   it("every ex command of the Editor has one", () => {
     expect(
-      builtinRegistry()
+      builtinRegistry("mac")
         .exCommands()
         .filter((one) => one.name !== "" && !english(one.english))
         .map((one) => one.name),

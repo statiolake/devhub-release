@@ -138,8 +138,9 @@ export interface OrchestratorConfig {
  * DevHub's quick questions while the person tunes one use without moving
  * the others:
  *
- * - `quick_text`: DevHub's short natural-language steps, each a fresh GUI
- *   session on a (typically bare) profile (`quickAsk.ts`): the open
+ * - `quick_text`: DevHub's short natural-language steps, each a one-shot
+ *   CLI run on a bare profile (`oneShot.ts`; a fresh GUI session on one
+ *   that is not, `quickAsk.ts`): the open
  *   escalations a worded answer touches, the wait audit's judgment, the
  *   reading of a report DevHub raised by itself;
  * - `screener`: the screener (`model/screener.ts`), a `quick_text`-like step
@@ -190,8 +191,9 @@ export const PURPOSE_FALLBACK: Readonly<Record<Purpose, readonly Purpose[]>> = {
 };
 
 /**
- * DevHub's one-shot text steps (`main/orchestrator/quickAsk.ts`): one text
- * answer, no CLI, so a bare profile is fine for each (they pick from their
+ * DevHub's one-shot text steps (`main/orchestrator/oneShot.ts` on a bare
+ * profile, `quickAsk.ts` on any other): one text answer, no CLI, so a bare
+ * profile is fine for each (they pick from their
  * chain as configured; only the gate checker's leaves bare profiles out,
  * `workingPurposes`).
  */

@@ -50,6 +50,10 @@ vi.mock("./SmartButtons", () => ({ SmartButtons: () => null }));
 vi.mock("../components/shell/InjectionStatus", () => ({
   InjectionStatus: () => null,
 }));
+// The failure's notice reads its remedies' carrier; no Agent here fails.
+vi.mock("./AgentsContext", () => ({
+  useAgentsPart: () => vi.fn(),
+}));
 
 afterEach(() => {
   cleanup();

@@ -30,6 +30,7 @@ import type { InsertPrimitives } from "../core/view";
 import { listenInput, type InputTarget } from "../monaco/input";
 import { Chrome, type StatusPageCard } from "./Chrome";
 import { floatSlot } from "../../shell/window/floats";
+import { declarePageNotices } from "../../shell/pageNotices/registry";
 import { FLOAT_INPUT } from "./Float";
 import { EditorController } from "./controller";
 import { subscribeEditorTheme, wornEditorTheme } from "../monaco/theme";
@@ -45,7 +46,9 @@ import { isHtmlFile } from "../../model/fileOpeners";
 
 import { FileTreeWindows } from "./fileTree/FileTree";
 import { PAGE_INPUT } from "./extensionPage/List";
-import { listenDrops } from "./drops";
+import { editorWindowDrop } from "./drops";
+import { filesBuffer } from "../session/fileTree";
+import { declarePageDrop } from "../../shell/pageDrops/registry";
 import { MarkdownPreview } from "./markdownPreview/preview";
 import { LspTraceWindows } from "./lspTrace/TraceView";
 import {
@@ -101,8 +104,11 @@ export interface EditorMountOptions {
    * command's answer, whose reading the page may not have heard yet.
    */
   readonly readTree: () => Promise<void>;
-  /** The key a window's status items are registered under (`Chrome`). */
-  readonly statusKey?: (window: number) => string;
+  /**
+   * The key of a window's page: what its status items (`Chrome`) and its
+   * page notices (`declarePageNotices`) are registered under.
+   */
+  readonly statusKey: (window: number) => string;
   /** A server's extension's page as the card over its word (`Chrome`). */
   readonly pageCard?: StatusPageCard;
   /** Hear the slots of this Workspace's Editor windows (`watchSlots`). */
@@ -210,6 +216,9 @@ export async function mountEditor(
       resolve: (key) => {
         bridge.resolveEditorNotice(key);
       },
+      declareNotices: (window, notices) => {
+        declarePageNotices(options.statusKey(window), "editor:files", notices);
+      },
       saveSession: (session) => {
         bridge.saveEditorSession(session);
       },
@@ -231,10 +240,10 @@ export async function mountEditor(
       persistSetting: (key, value, language) =>
         bridge.persistEditorSetting(key, value, language),
       listDirectory: (path) => bridge.listEditorDirectory(path),
-      readFile: (file, large) =>
+      readFile: (file, decoding, large) =>
         readsHeld === undefined
-          ? bridge.readEditorFile(file, large)
-          : readsHeld.then(() => bridge.readEditorFile(file, large)),
+          ? bridge.readEditorFile(file, decoding, large)
+          : readsHeld.then(() => bridge.readEditorFile(file, decoding, large)),
       containerName: () => bridge.getEditorContainer(),
       ask: (request) => bridge.askEditor(request),
       writeFile: (request) => bridge.writeEditorFile(request),
@@ -312,7 +321,6 @@ export async function mountEditor(
         bridge.watchEditorDirectories(paths);
       },
       ask: (request) => bridge.askEditor(request),
-      pathForFile: (file) => bridge.pathForFile(file),
       remote: where.remote,
     },
     controller,
@@ -331,16 +339,26 @@ export async function mountEditor(
       bridge.cancelEditorSearch(id);
     },
     readFile: (path, atMost) =>
-      bridge.readEditorFile({ on: "machine", path }, false, atMost),
+      bridge.readEditorFile(
+        { on: "machine", path },
+        controller.decoding(),
+        false,
+        atMost,
+      ),
   };
   const pickers = new Pickers(controller, pickerPorts);
   bridge.onEditorSearch((event) => {
     pickers.searchEvent(event);
   });
   controller.keysElsewhere = () => pickers.open;
-  controller.symbolPicker = {
-    open: (symbols) => {
+  controller.pickers = {
+    symbols: (symbols) => {
       pickers.showSymbols(symbols);
+    },
+    open: (kind) => {
+      if (kind === "resume") pickers.resume();
+      else pickers.show(kind);
+      return true;
     },
   };
   // Whoever has the keys draws the filled caret (`controller.syncActive`);
@@ -355,11 +373,6 @@ export async function mountEditor(
   });
   bridge.onEditorFileChanged((change) => {
     controller.fileChanged(change);
-  });
-  // Files dropped from the OS onto a window or the tab strip (`drops.ts`).
-  listenDrops(page, controller, {
-    pathForFile: (file) => bridge.pathForFile(file),
-    remote: where.remote,
   });
   // The files main opens here, held until now (`opens.ts`): once the
   // page has read the tree, which says the window each opens in.
@@ -427,8 +440,30 @@ export async function mountEditor(
     controller.setTree(now);
     readTree();
   });
+  // What is dropped on a window drawn at its place (`drops.ts`): each is a
+  // page, its handling declared under its page's key while it is drawn.
+  const dropped = new Set<number>();
   const offSlots = options.slots((window, element) => {
     controller.setSlot(window, element);
+    const key = options.statusKey(window);
+    if (element === undefined) {
+      dropped.delete(window);
+      declarePageDrop(key, undefined);
+    } else {
+      dropped.add(window);
+      declarePageDrop(
+        key,
+        editorWindowDrop(
+          controller,
+          tree,
+          window,
+          () =>
+            controller.mountedWindows().get(window)?.buffer ===
+            filesBuffer(controller.session),
+          where.remote,
+        ),
+      );
+    }
     // The keyboard placed on its place before its frame was there
     // (`window/keyboard.ts`): it lands now, where the Editor may put it
     // (`EditorController.focus`).
@@ -489,8 +524,8 @@ export async function mountEditor(
     },
     cursors: () => controller.current().view.insert.cursors(),
   };
-  // The keys: the tree's while its window has the focus (DevHub's
-  // `<D-b>` shows it, `<D-q>h` goes to it like any pane).
+  // The keys: the tree's while its window has the focus (made from the
+  // new-page picker, `<D-q>h` goes to it like any pane).
   const editorIdle = () => {
     const engine = controller.currentMounted()?.engine;
     return (
@@ -531,7 +566,7 @@ export async function mountEditor(
       }
       // The Markdown preview's window: its scroll keys, the rest the engine's.
       if (preview.current && editorIdle() && preview.key(key)) return;
-      if (pickers.fromEditor(key) || pickers.resultKey(key)) return;
+      if (pickers.resultKey(key)) return;
       controller.target.handleKey(key);
     },
     handleCommit: (text) => {
@@ -693,7 +728,10 @@ export async function mountEditor(
   return () => {
     offTree();
     offSlots();
+    for (const window of dropped)
+      declarePageDrop(options.statusKey(window), undefined);
     for (const m of controller.mountedWindows().values()) m.host.remove();
+    controller.endFileNotices();
     chromeSlot.dispose();
   };
 }

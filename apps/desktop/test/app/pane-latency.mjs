@@ -9,7 +9,7 @@
 //
 // And what opens over the panes or beside them, by the same clock: a picker,
 // a dialog, the command line, the Sidebar folded and unfolded, the file tree
-// shown and taken away (`docs/design-language.md`, section 11: the motion
+// made from the picker and closed (`docs/design-language.md`, section 11: the motion
 // begins on the frame after the input).
 //
 // The bounds are two frames for what only changes the tree, and one reading
@@ -408,18 +408,19 @@ try {
     await sleep(700);
     took.unfold.push((await press("b")).ms);
     await sleep(700);
-    // The file tree: no key from a terminal (`<D-b>` is the Editor's), so
-    // the command line's, timed from its Return; then `<D-b>` from the
-    // tree, which has the keys.
+    // The file tree, made as any page: the new-page picker asked for on
+    // the command line, its row chosen, timed from that Return; then
+    // closed as any pane (`<D-q>x`) from the tree, which has the keys.
     await press("colon", undefined, "commandLine");
     await sleep(300);
-    xdotool("type", "--delay", "0", "toggle_file_tree");
+    xdotool("type", "--delay", "0", "pane split left --choose --focus");
+    xdotool("key", "Return");
+    await sleep(600);
+    xdotool("type", "--delay", "0", "File Tree");
     await sleep(300);
     took.tree.push((await press("Return", undefined, "tree", false)).ms);
     await sleep(900);
-    took.treeGone.push(
-      (await press("super+b", undefined, undefined, false)).ms,
-    );
+    took.treeGone.push((await press("x")).ms);
     await sleep(800);
   }
 

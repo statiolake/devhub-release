@@ -12,6 +12,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Dialog, type DialogProps } from "./Dialog";
+import { hostPlatform } from "../../../model/keyNotation";
+
+/** The platform's `field:submit` chord: Command on the Mac, Control off it. */
+const SUBMIT = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
 
 afterEach(() => {
   cleanup();
@@ -258,7 +262,7 @@ describe("a dialog's field and an answer that fails", () => {
     expect(field.selectionStart).toBe(field.value.length);
     fireEvent.keyDown(field, { key: "Enter" });
     expect(onChoose).not.toHaveBeenCalled();
-    fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+    fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
     expect(onChoose).toHaveBeenCalledWith("send", "one\ntwo");
   });
 

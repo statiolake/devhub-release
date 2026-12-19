@@ -169,9 +169,9 @@ describe("the command line's keys", () => {
     expect(registerAsLine("a\nb\n")).toBe("a b");
   });
 
-  it("<D-v> pastes the clipboard as one line; <Tab> completes nothing", () => {
+  it("<Paste> pastes the clipboard as one line; <Tab> completes nothing", () => {
     const e: CmdlineEnv = env({}, { "+": "one\ntwo\n" });
-    expect(line(":", "e |", e).keys("<D-v>").shown).toBe("e one two|");
+    expect(line(":", "e |", e).keys("<Paste>").shown).toBe("e one two|");
     expect(line(":", "e").keys("<Tab>").state.text).toBe("e");
   });
 
@@ -182,6 +182,7 @@ describe("the command line's keys", () => {
     expect(cmdlineKeyRoute(some, " ")).toBe("input");
     expect(cmdlineKeyRoute(some, "<Left>")).toBe("input");
     expect(cmdlineKeyRoute(some, "<D-v>")).toBe("input");
+    expect(cmdlineKeyRoute(some, "<C-v>")).toBe("input");
     expect(cmdlineKeyRoute(some, "<S-Space>")).toBe("input");
     expect(cmdlineKeyRoute(some, "<S-Insert>")).toBe("input");
     expect(cmdlineKeyRoute(some, "<BS>")).toBe("input");
@@ -189,7 +190,8 @@ describe("the command line's keys", () => {
     for (const k of ["<CR>", "<Esc>", "<Up>", "<C-r>", "<C-w>", "<Tab>"]) {
       expect(cmdlineKeyRoute(some, k)).toBe("reducer");
     }
-    expect(cmdlineKeyRoute(some, "<C-x>")).toBe("none");
+    // A key the line does not own is the input's, whatever it does there.
+    expect(cmdlineKeyRoute(some, "<C-x>")).toBe("input");
     expect(cmdlineKeyRoute({ ...some, awaitingRegister: true }, "a")).toBe(
       "reducer",
     );

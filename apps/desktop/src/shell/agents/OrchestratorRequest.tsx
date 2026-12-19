@@ -2,7 +2,7 @@
  * A task from the person, in their words (`docs/orchestrator.md`,
  * "Requests"). `Cmd+Q +` ("Orchestrator: New Request…" in the command
  * line and the palette) opens a small composer at the board's top — the
- * conversation composer's box — that sends with ⌘Return (or its button)
+ * conversation composer's box — that sends with `field:submit` (or its button)
  * and closes with Esc, giving the keyboard back to the board. Sent, it is
  * a 待機 task on the board at once (its title the first line, its words
  * kept with it), and the words go to the orchestrator as the person's own
@@ -12,7 +12,7 @@
 import { BusyGlyph } from "../components/BusyGlyph";
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { shellBridge } from "../window/bridge";
-import { displayKeys } from "../../model/keyNotation";
+import { submitsField, submitKeys } from "../../editor/page/personKeymap";
 import { Answers } from "../components/shell/Answers";
 
 export function RequestComposer({
@@ -66,7 +66,7 @@ export function RequestComposer({
       event.preventDefault();
       event.stopPropagation();
       close();
-    } else if (event.key === "Enter" && event.metaKey) {
+    } else if (submitsField(event.nativeEvent)) {
       event.preventDefault();
       send();
     }
@@ -82,7 +82,7 @@ export function RequestComposer({
       <p className="orchestrator-request-hint">
         リーダーへの依頼。送ると同時にタスクとして登録され、ボードに表示されて追跡できます。
       </p>
-      <div className="conversation-composer-box orchestrator-request-box">
+      <div className="mac-field-box conversation-composer-box orchestrator-request-box">
         <textarea
           ref={field}
           className="conversation-composer-input orchestrator-request-input"
@@ -103,7 +103,7 @@ export function RequestComposer({
       )}
       <div className="orchestrator-request-actions">
         <span className="orchestrator-request-keys">
-          {displayKeys("⌘↩")} で送信 · Esc で閉じる
+          {submitKeys()} で送信 · Esc で閉じる
         </span>
         <Answers
           by={{

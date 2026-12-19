@@ -129,6 +129,7 @@ import {
 	TITLE_LIMIT,
 	OPTIONS_MAX,
 	leaderTurnAnswerRefusal,
+	ownScreeningRefusal,
 	isOpen,
 	kindOptions,
 	APPROVE_YES,
@@ -138,6 +139,7 @@ import {
 	standsFor,
 	isDraft,
 	screenedKind,
+	OUTSIDE_RAISER,
 	isHeld,
 	standsForCondition,
 	specialOf,
@@ -259,6 +261,7 @@ import {
 import {
 	SCREENER_BY,
 	SCREENER_RELEASE_NOTE,
+	SCREENER_FAILED_NOTE,
 	screenerPrompt,
 	screenerReplyOf,
 	type ScreenerReply,
@@ -327,7 +330,6 @@ import type {
 	AnswerOutcome,
 	DevhubRaise,
 	DevhubRaised,
-	ReraiseChanges,
 	WordsChanges,
 } from "../../model/escalationRules.js";
 import {
@@ -1140,15 +1142,16 @@ export const INTERRUPT_GRACE_MS = 30_000;
 /**
  * The longest the person's alert to a report DevHub raised waits for its
  * reading (`#readThenAlert`), from the raise: the `quick_text` step's own
- * bound (`QUICK_ASK_TIMEOUT_MS`, its session's start included) and a
- * margin, so a start that hangs never holds the alert.
+ * bound (`QUICK_ASK_TIMEOUT_MS`: a bare profile's one-shot run whole, or a
+ * GUI session's start and answer) and a margin, so a run that hangs never
+ * holds the alert.
  */
 export const TROUBLE_READING_MS = QUICK_ASK_TIMEOUT_MS + 15_000;
 
 /**
  * The longest an agent's `trouble new` waits for the duplicate check
  * (`raiseTrouble`): the step's own bound and the same margin as a reading,
- * so a session start that hangs never holds the raiser.
+ * so a run that hangs never holds the raiser.
  */
 export const TROUBLE_SAME_MS = QUICK_ASK_TIMEOUT_MS + 15_000;
 
@@ -1163,7 +1166,7 @@ export type TroubleRaise =
 /**
  * The longest a lesson reading for the leader's memory (`#learnFrom`) is
  * waited for: the `quick_text` step's own bound and the same margin, so a
- * start that hangs never holds the next reading.
+ * run that hangs never holds the next reading.
  */
 export const LESSON_READING_MS = QUICK_ASK_TIMEOUT_MS + 15_000;
 
@@ -2025,19 +2028,21 @@ export class OrchestratorService {
 				text: `${task.startFailure.verb} が ${String(task.startFailure.count)} 回続けて失敗しました: ${task.startFailure.reason}`,
 			});
 		// A member's escalation waits for the leader's screening once the
-		// screener handed it on (`#runScreeners`; the loop's `screen` gives
+		// screener handed it on (the leader's own never does: `#screened`;
+		// `#runScreeners`; the loop's `screen` gives
 		// it, gated or not; not while off or in direct talk: its row stays
 		// due).
 		for (const one of this.#store().escalationsOf(task.id))
 			if (
 				escalationState(one) === "screening" &&
+				one.origin === "member" &&
 				(one.screener !== undefined || this.ports.screener === undefined)
 			)
 				out.push({
 					subject,
 					kind: "screening",
 					marks: `!${String(one.id)}`,
-					text: `!${String(one.id)}「${one.title}」(${one.kind}) をメンバー (${one.screening?.by ?? "member"}) が上げ、リーダーの代理判断 (escalation screen ${String(one.id)} …) を待っている${one.screener === undefined ? "" : ` (スクリーナー: ${screenerLine(one.screener)})`}`,
+					text: `!${String(one.id)}「${one.title}」(${one.kind}) をメンバー (${one.screening?.by ?? "member"}) が上げ、リーダーの代理判断 (escalation screen ${String(one.id)} …) を待っている${one.screener === undefined ? "" : ` (スクリーナー: ${screenerLine(one.screener, one.origin)})`}`,
 				});
 		// Its close or drop held at its worktrees' leftovers: the leader
 		// settles it (`task cleanup`). Said only once nobody works on the
@@ -5706,15 +5711,16 @@ export class OrchestratorService {
 	/**
 	 * An agent's raise (`escalation new`, `task done`): the task's draft,
 	 * shown once its raiser stops, the task's member is not running and the
-	 * task shows no other (`#promoteDrafts`) — a member's then held for
-	 * screening unless its kind goes straight to the board (`screenedKind`);
+	 * task shows no other (`#promoteDrafts`) — then held for screening on
+	 * its way up one level, whoever raised it, unless its kind goes straight
+	 * to the board (`screenedKind`);
 	 * never refused for another draft. An `approval`
 	 * names a step of the task's workflow (`#approvalStep`). On a task with
 	 * agents it names its contact agent, one of them: the agent it is from,
 	 * whose pill it shows, and whom the answer is for.
 	 */
 	raise(
-		request: NewEscalation & {
+		request: Omit<NewEscalation, "screeningBy"> & {
 			/** The agent that ran it: the draft's raiser, the only one that amends it. */
 			readonly raisedBy?: string;
 		},
@@ -5727,7 +5733,7 @@ export class OrchestratorService {
 			given.step === undefined
 				? undefined
 				: this.#approvalStep(taskId, given.step);
-		const { step: _given, suppress: _suppress, screeningBy, ...rest } = given;
+		const { step: _given, suppress: _suppress, ...rest } = given;
 		void _given;
 		void _suppress;
 		const kind = given.kind;
@@ -5744,10 +5750,11 @@ export class OrchestratorService {
 		const asked: NewEscalation = {
 			...rest,
 			kind,
-			// A member's is screened unless its kind goes straight to the
-			// board (`screenedKind`): a step's approval, the step checked.
-			...(screeningBy !== undefined && screenedKind(kind)
-				? { screeningBy }
+			// Screened on its way up, whoever raised it (a member, the leader,
+			// an outside caller), unless its kind goes straight to the board
+			// (`screenedKind`): a step's approval, the step checked.
+			...(screenedKind(kind)
+				? { screeningBy: raisedBy ?? OUTSIDE_RAISER }
 				: {}),
 			...(step === undefined ? {} : { step }),
 			...(suppressed === undefined ? {} : { suppress: suppressed.suppress }),
@@ -5881,7 +5888,7 @@ export class OrchestratorService {
 					SCREENER:
 						one.screener === undefined
 							? "スクリーナーなし"
-							: screenerLine(one.screener),
+							: screenerLine(one.screener, one.origin),
 				}),
 				// Outside the template: an override of its words never drops them.
 				this.#stepFacts(one.taskId),
@@ -5987,11 +5994,22 @@ export class OrchestratorService {
 	 */
 	#runScreeners(): void {
 		const ask = this.ports.screener;
-		if (ask === undefined || this.#mode.mode === "off") return;
+		if (this.#mode.mode === "off") return;
 		for (const one of this.#store().escalations()) {
 			if (escalationState(one) !== "screening") continue;
 			if (one.screener !== undefined || this.#screenerRunning.has(one.id))
 				continue;
+			// No screener at all (tests): a member's goes to the leader's
+			// screening as it is; the leader's own has no level between, and
+			// reads as a screener that gave no verdict.
+			if (ask === undefined) {
+				if (one.origin === "leader")
+					this.#screened(one.id, {
+						kind: "unreadable",
+						why: "スクリーナーがない",
+					});
+				continue;
+			}
 			this.#screenerRunning.add(one.id);
 			const prompt = screenerPrompt(
 				one,
@@ -6038,10 +6056,15 @@ export class OrchestratorService {
 	/**
 	 * The screener's reply on escalation `id`, carried out: recorded on it
 	 * (`Escalation.screener`), then sent back to its raiser (`return`),
-	 * released to the board past the leader (`master`), or left for the leader's screening (`leader`, and a
-	 * reply that gave no verdict: `failed`, with why). One no longer waiting
-	 * for screening (the leader judged it meanwhile, it was withdrawn or
-	 * held) is left as it is.
+	 * released to the board (`master`), or handed to the leader (`leader`,
+	 * and a reply that gave no verdict: `failed`, with why). Where `leader`
+	 * and `failed` go is one level up from its raiser
+	 * (statiolake/project-items#371): a member's waits for the leader's
+	 * screening; the leader's own is the leader's already, so `leader` sends
+	 * it back to the leader to decide itself, and `failed` puts it on the
+	 * board — the leader judged it the master's, and the failure is said on
+	 * its row. One no longer waiting for screening (the leader judged it
+	 * meanwhile, it was withdrawn or held) is left as it is.
 	 */
 	#screened(id: number, reply: ScreenerReply): void {
 		const store = this.#store();
@@ -6057,19 +6080,22 @@ export class OrchestratorService {
 			return;
 		}
 		const at = this.#now();
+		// The leader's own (an outside caller's among them): one level up is
+		// the master, and the leader is its raiser.
+		const leaders = one.origin === "leader";
 		if (reply.kind === "unreadable") {
 			store.setScreener(id, { at, verdict: "failed", reason: reply.why });
+			if (leaders) store.release(id, SCREENER_BY, SCREENER_FAILED_NOTE, at);
 			this.ports.log?.(
-				`[screener] !${String(id)} (%${String(one.taskId)}): failed, to the leader's screening: ${reply.why}`,
+				`[screener] !${String(id)} (%${String(one.taskId)}): failed, ${leaders ? "the leader's own, to the board" : "to the leader's screening"}: ${reply.why}`,
 			);
 			return;
 		}
 		const { verdict, reason, summary } = reply;
 		const sendBack = (why: string, note: string) => {
 			const done = store.withdraw(id, note, at).escalation;
-			// Its words go to the raiser as the task's instruction, sent by
-			// the loop: DevHub's notice.
-			this.#words(one.taskId, "devhub", returnedWords(id, done.title, why));
+			// Its words go to the raiser (`#tellRaiser`): DevHub's notice.
+			this.#tellRaiser(done, returnedWords(id, done.title, why));
 		};
 		switch (verdict) {
 			case "return":
@@ -6078,6 +6104,13 @@ export class OrchestratorService {
 				break;
 			case "leader":
 				store.setScreener(id, { at, verdict, reason }, summary);
+				// The leader raised it: what the leader can decide is back
+				// with it, to decide itself.
+				if (leaders)
+					sendBack(
+						`リーダーが自分で決められる (${reason})`,
+						`スクリーナー: リーダーが決められる: ${reason}`,
+					);
 				break;
 			case "master":
 				// The pre-checks went to the screener with the report
@@ -6409,6 +6442,8 @@ export class OrchestratorService {
 			throw new EscalationError(
 				`!${String(id)} は ${escalationState(asked)} で、代理判断待ちではありません。ボードにあるものに答えるのはマスターだけです。`,
 			);
+		const own = ownScreeningRefusal(asked);
+		if (own !== undefined) throw new EscalationError(own);
 		const why = given.reason.trim();
 		if (why === "")
 			throw new EscalationError(
@@ -6512,23 +6547,19 @@ export class OrchestratorService {
 
 	/**
 	 * `escalation reraise N` (docs/orchestrator.md, "Raising one: a draft"):
-	 * withdrawn escalation `id` raised again — its kind, step, links and
-	 * contact kept, its title and body written whole again (`changes`) — as
-	 * the task's draft, like any agent's raise (never refused for another): a
-	 * member's held for the leader's screening once shown, `done`
-	 * re-checked as `task done` is.
+	 * withdrawn escalation `id` raised again as it was — its title, body,
+	 * kind, step, links and contact (never reworded: changed words are a new
+	 * escalation, `RAISE_NEW`) — as the task's draft, like any agent's raise (never refused for another):
+	 * held for screening once shown (`screenedKind`), `done` re-checked as
+	 * `task done` is.
 	 */
-	reraiseEscalation(
-		id: number,
-		changes: ReraiseChanges,
-		raisedBy?: string,
-	): Escalation {
+	reraiseEscalation(id: number, raisedBy?: string): Escalation {
 		const store = this.#store();
 		const old = store.requireEscalation(id);
 		const taskId = old.taskId;
 		const kind = old.kind;
 		store.requireTask(taskId);
-		const screened = old.origin === "member" && screenedKind(kind);
+		const screened = screenedKind(kind);
 		// Raised again as it was: its step, its workflow state whatever it
 		// is now (a done in a state without done is the master's to weigh,
 		// as it was the first time) — a step its workflow no longer has
@@ -6544,9 +6575,11 @@ export class OrchestratorService {
 				);
 			}
 		})();
-		const raised = store.reraise(id, changes, this.#now(), raisedBy, {
+		const raised = store.reraise(id, this.#now(), raisedBy, {
 			...optionalCause(this.#causeOf(raisedBy)),
-			...(screened ? { screeningBy: old.agentId ?? raisedBy ?? "member" } : {}),
+			...(screened
+				? { screeningBy: raisedBy ?? old.agentId ?? OUTSIDE_RAISER }
+				: {}),
 			...(step === undefined ? {} : { step }),
 		});
 		this.ports.log?.(
@@ -7113,14 +7146,22 @@ export class OrchestratorService {
 		const effect =
 			outcome.kind === "accepted" ? specialOf(answered, pressed) : undefined;
 		// Whether a leader has anything to act on (`toLeader`): a special
-		// button pressed alone whose rule is all of it does not go
-		// (statiolake/project-items#376: 「完了」 only closes the task).
-		const told = toLeader(answered, {
-			...(answered.answer?.option === undefined
-				? {}
-				: { option: answered.answer.option }),
-			markdown: answered.answer?.markdown ?? markdown,
-		});
+		// button pressed alone whose rule DevHub applied and which settles
+		// all that follows does not go (statiolake/project-items#376).
+		const told = toLeader(
+			answered,
+			{
+				...(answered.answer?.option === undefined
+					? {}
+					: { option: answered.answer.option }),
+				markdown: answered.answer?.markdown ?? markdown,
+			},
+			effect !== undefined,
+		);
+		if (!told)
+			this.ports.log?.(
+				`[devhub] !${String(answered.id)}: 「${pressed}」 alone, with no words: DevHub's rule is all of it, no leader is told`,
+			);
 		// On a tracking task (not the person's work item: it closes with the
 		// escalation, `#closeTracking`) the answer is the main leader's.
 		const found = this.#store().task(answered.taskId);
@@ -7136,9 +7177,9 @@ export class OrchestratorService {
 		// What DevHub carries out by rule reaches no model: pictures with it
 		// would be read by no one. Refused before anything is kept (the
 		// transaction puts the answer back).
-		if (pictures.length > 0 && effect === "close" && task !== undefined)
+		if (pictures.length > 0 && !told)
 			throw new EscalationError(
-				`!${String(id)} の「完了」は DevHub が規則どおりにタスクを閉じ、画像はリーダーにも渡らない: 誰にも読まれないので付けられない。画像を外すか、「直してほしい」や言葉で答える。`,
+				`!${String(id)} の「${pressed}」は DevHub が規則どおりに済ませ、画像はリーダーにも渡らない: 誰にも読まれないので付けられない。画像を外すか、ほかのボタンや言葉で答える。`,
 			);
 		this.#personActs += 1;
 		// 「すすめてよい」 on an approval, its premise unchanged: its step is
@@ -7170,10 +7211,6 @@ export class OrchestratorService {
 						},
 					],
 					`%${String(task.id)} の完了の報告への答えです。DevHub が規則どおりタスクを閉じます。`,
-				);
-			else
-				this.ports.log?.(
-					`[devhub] !${String(answered.id)}: 「${pressed}」 alone, with no words: DevHub's rule is all of it, no leader is told`,
 				);
 			// Decided with the answer, in its transaction: the task is ended,
 			// and the pass (`observe`, below) closes it with the cleanup — as
@@ -7243,12 +7280,9 @@ export class OrchestratorService {
 		// it — instructs the member, answers its CLI (`agent answer`),
 		// starts another, re-plans; on a tracking task, to
 		// the main leader.
-		if (!told)
-			this.ports.log?.(
-				`[devhub] !${String(answered.id)}: 「${pressed}」 alone, with no words: DevHub's rule is all of it, no leader is told`,
-			);
-		else if (task === undefined) this.#toMainLeader(answered, answer);
-		else {
+		// (DevHub's rule all of it: logged above, nobody told.)
+		if (told && task === undefined) this.#toMainLeader(answered, answer);
+		else if (told && task !== undefined) {
 			// After any answer before it still on its way: each goes, in order.
 			this.#store().setLoopFields(task.id, (now) => ({
 				escalationAnswers: [...(now.escalationAnswers ?? []), answer],
@@ -8530,7 +8564,7 @@ export class OrchestratorService {
 		// held is shown: never shown while false.
 		this.#closeGone(agents, now);
 		this.#promoteDrafts(agents, now);
-		// What a member raised is read by the screener before the leader.
+		// What an agent raised is read by the screener on its way up.
 		this.#runScreeners();
 		// An orchestrator restored with DevHub picks up the requests kept.
 		this.#releaseRequests();
@@ -8712,16 +8746,27 @@ export class OrchestratorService {
 			`[escalation] !${String(one.id)} (%${String(task.id)}) withdrawn${isHeld(one) ? " (held)" : ""}: ${why === "running" ? "its member runs" : "the person re-checks"}`,
 		);
 		if (one.origin === "devhub") return;
-		const words = injected(
-			why === "running" ? "withdrawn_moved" : "withdrawn_recheck",
-			{
+		this.#tellRaiser(
+			one,
+			injected(why === "running" ? "withdrawn_moved" : "withdrawn_recheck", {
 				ID: String(one.id),
 				TITLE: one.title,
-			},
+			}),
 		);
+	}
+
+	/**
+	 * `words` to whoever raised escalation `one`, durably: a member by its
+	 * task's `instruction` (`#words`, sent by the loop like any), the leader
+	 * — an outside caller's is the leader's too — by a one-off
+	 * (`report_withdrawn`). DevHub's own is told to nobody: its rule raises
+	 * it again while its condition holds.
+	 */
+	#tellRaiser(one: Escalation, words: string): void {
+		if (one.origin === "devhub") return;
 		if (one.origin === "leader")
-			this.#recordOnce(task.id, "report_withdrawn", words);
-		else this.#words(task.id, "devhub", words);
+			this.#recordOnce(one.taskId, "report_withdrawn", words);
+		else this.#words(one.taskId, "devhub", words);
 	}
 
 	/**

@@ -212,6 +212,7 @@ export const API_MEMBERS = {
 	"page.onDidHide": m("subscribe", "page"),
 	"page.onDidClose": m("subscribe", "page"),
 	"page.setBadge": m("notify", "page"),
+	"page.setNotices": m("notify", "page"),
 	"page.reveal": m("notify", "page"),
 	"page.frame": m("local", null),
 	"frame.post": m("notify", "page"),

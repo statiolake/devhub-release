@@ -1,7 +1,7 @@
 /**
- * The words a failure about one Agent is said in, wherever it is said: the
- * toast main raises for it (`main/shell/agentFailureNotices.ts`), the line on
- * its stopped pane, and its Sidebar row. One vocabulary, in one place.
+ * The words a failure about one Agent is said in, wherever it is said: its
+ * page's notice (`agentFailureNotice.ts`) and its Sidebar row. One
+ * vocabulary, in one place.
  */
 
 import type {
@@ -25,7 +25,7 @@ export const HOST_NOT_REPLACED_ADVICE =
   "このエージェントを閉じて、新しいエージェントの「セッションを再開」から同じ会話を続けられます。";
 
 /**
- * The failure's name, as its toast and its pane's line head it: a few words
+ * The failure's name, as its page's notice heads it: a few words
  * for what failed, before the sentence (`agentFailureSummary`) and the
  * detail say what happened and what to do.
  */
@@ -96,7 +96,7 @@ export function agentFailureSummary(code: AgentFailureWire): string {
  * What this Agent's Sidebar row says about the last refusal.
  *
  * One sentence, built in one place, for the same reason `closeFailureLabel`
- * is: the row and the toast must not describe one failure two ways.
+ * is: the row and the page's notice must not describe one failure two ways.
  *
  * The two tmux codes are the one case where the detail *replaces* the summary
  * rather than following it. Their summaries say the runtime refused or fell

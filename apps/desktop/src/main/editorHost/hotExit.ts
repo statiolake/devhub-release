@@ -8,7 +8,7 @@
  * the buffer's number. A file is a header line, the JSON of what the buffer
  * is (`Header`: the Workspace's key, so a file is only ever read back for
  * its own Workspace; the buffer's number, kind and path; the hash of the disk
- * version it was read at; its BOM; its cursor; the text's length, so a file
+ * version it was read at; its encoding and BOM; its cursor; the text's length, so a file
  * cut short is told; when it was written), then the text itself.
  *
  * The page sends a buffer when it changed (`backup`, its text as the
@@ -48,6 +48,7 @@ import type {
 	EditorBackupWire,
 	EditorHotExitBufferWire,
 } from "../../ipc/contract.js";
+import { isTextEncoding, type TextEncoding } from "../../model/textEncoding.js";
 
 export const HOT_EXIT_DIRECTORY = "editor-hot-exit";
 const SUFFIX = ".backup";
@@ -56,9 +57,11 @@ const SUFFIX = ".backup";
  * A backup's first line. Version 3 may say `on` (a container file's);
  * a version-2 backup is read (it has none), and an older DevHub sets a
  * version-3 one aside rather than restore a container's path on the machine.
+ * Version 4 says the buffer's encoding; one of 2 or 3 was written when the
+ * Editor read UTF-8 alone, and is read as UTF-8.
  */
 interface Header {
-	readonly version: 2 | 3;
+	readonly version: 2 | 3 | 4;
 	/** The Workspace's `sessionKey`. */
 	readonly key: string;
 	readonly number: number;
@@ -67,6 +70,8 @@ interface Header {
 	readonly on?: "toolchain";
 	readonly base: string | null;
 	readonly bom: boolean;
+	/** Version 4's. */
+	readonly encoding?: TextEncoding;
 	readonly cursor: { readonly lineNumber: number; readonly column: number };
 	/** The text's length, in UTF-16 code units: a file cut short is not one. */
 	readonly length: number;
@@ -159,7 +164,7 @@ export class EditorHotExit {
 		const folder = this.folderOf(key);
 		mkdirSync(folder, { recursive: true, mode: 0o700 });
 		const header: Header = {
-			version: 3,
+			version: 4,
 			key,
 			number: record.number,
 			kind: record.kind,
@@ -167,6 +172,7 @@ export class EditorHotExit {
 			...(record.on === undefined ? {} : { on: record.on }),
 			base: record.base,
 			bom: record.bom,
+			encoding: record.encoding,
 			cursor: record.cursor,
 			length: chunks.reduce((n, chunk) => n + chunk.length, 0),
 			savedAt: Date.now(),
@@ -294,16 +300,19 @@ function parseBackup(raw: string): {
 	if (
 		typeof h !== "object" ||
 		h === null ||
-		(h.version !== 2 && h.version !== 3) ||
+		(h.version !== 2 && h.version !== 3 && h.version !== 4) ||
 		(h.version === 2 && h.on !== undefined) ||
+		(h.version !== 4 && h.encoding !== undefined) ||
 		typeof h.key !== "string" ||
 		typeof h.length !== "number"
 	)
-		throw new Error("it is not version 2 or 3 of an Editor backup");
+		throw new Error("it is not version 2, 3 or 4 of an Editor backup");
 	const text = raw.slice(end + 1);
 	if (text.length !== h.length)
 		throw new Error("its text is not as long as its header says");
-	const [checked] = hotExitBuffers([{ ...h, text }]);
+	const [checked] = hotExitBuffers([
+		{ ...h, ...(h.version === 4 ? {} : { encoding: "utf-8" }), text },
+	]);
 	const { text: _text, ...record } = checked;
 	return { key: h.key, record, text };
 }
@@ -330,7 +339,18 @@ function parseFirstFormat(raw: string): FirstFormat {
 		!Array.isArray(v.buffers)
 	)
 		throw new Error("it is not version 1 of the Editor's unsaved buffers");
-	return { version: 1, key: v.key, buffers: hotExitBuffers(v.buffers) };
+	// The first format was written when the Editor read UTF-8 alone.
+	return {
+		version: 1,
+		key: v.key,
+		buffers: hotExitBuffers(
+			v.buffers.map((one: unknown) =>
+				typeof one === "object" && one !== null
+					? { ...one, encoding: "utf-8" }
+					: one,
+			),
+		),
+	};
 }
 
 /** A backup the page sent, checked: what `hotExitBuffers` checks, the chunks strings. */
@@ -372,6 +392,7 @@ export function hotExitBuffers(value: unknown): EditorHotExitBufferWire[] {
 			typeof r.text !== "string" ||
 			(r.base !== null && typeof r.base !== "string") ||
 			typeof r.bom !== "boolean" ||
+			!isTextEncoding(r.encoding) ||
 			typeof cursor !== "object" ||
 			cursor === null ||
 			!positive(cursor.lineNumber) ||
@@ -388,6 +409,7 @@ export function hotExitBuffers(value: unknown): EditorHotExitBufferWire[] {
 			text: r.text,
 			base: r.base,
 			bom: r.bom,
+			encoding: r.encoding,
 			cursor: { lineNumber: cursor.lineNumber, column: cursor.column },
 		};
 	});

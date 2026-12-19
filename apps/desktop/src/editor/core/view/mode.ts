@@ -31,7 +31,9 @@ import { parseKeys, printKeys } from "../keys";
 import { RESERVED } from "../parser";
 import {
   defineAction,
+  defineAlias,
   defineState,
+  keyNotation,
   Registry,
   type ActionEntry,
   type Entry,
@@ -123,8 +125,6 @@ const DROP_ACTIONS = new Set([
   "foldOpenEverything",
   "foldCloseEverything",
   "guiWrite",
-  // `<D-c>` is the page's: the mouse's selection or the visual one, as drawn.
-  "guiCopy",
   "hover",
   "macroRecord",
   "macroExecute",
@@ -175,7 +175,13 @@ const DROP_ACTIONS = new Set([
   "setWidth",
   "writeQuit",
   "quitDiscard",
+  "pickFiles",
+  "pickBuffers",
+  "pickResume",
 ]);
+
+/** A view has no pickers: live grep's keys search the view (`/`), as a browser's find does. */
+const VIEW_GREP = "pickGrep";
 
 const KEEP_ALIASES = new Set([
   "nextLine",
@@ -249,7 +255,12 @@ export interface ViewSelection {
 export interface ViewPort {
   action(name: string, selection: ViewSelection): void;
   help(): void;
+  /** The Editor's copy (`guiCopy`'s keys): the view's selection as drawn, the mouse's or the visual one. */
+  copy(): void;
 }
+
+/** The Editor's copy, which in a view copies what the page draws selected (`ViewPort.copy`). */
+const COPY_ACTION = "guiCopy";
 
 /** The engine's view port (`createViewEngine` sets it). */
 export const viewPort = defineState<ViewPort | undefined>({
@@ -311,7 +322,10 @@ function baseOf(builtins: Registry): Base {
   const known = bases.get(builtins);
   if (known) return known;
   const entries = builtins.entries.flatMap((entry) => classify(entry));
-  const kept = new Registry(entries.filter((e) => !isStub(e)));
+  const kept = new Registry(
+    entries.filter((e) => !isStub(e)),
+    builtins.platform,
+  );
   const of = (table: ActionMode) =>
     kept
       .bindings()
@@ -437,13 +451,21 @@ function classify(entry: Entry): Entry[] {
         ),
       ];
     case "action":
+      if (entry.id === COPY_ACTION)
+        return [{ ...entry, run: (ctx: ChangeContext) => portOf(ctx).copy() }];
       if (KEEP_ACTIONS.has(entry.id)) {
-        const keys = entry.keys.filter((k) => !PAGE_KEYS.includes(k as Key));
+        const keys = entry.keys.filter(
+          (k) => !PAGE_KEYS.includes(keyNotation(k)),
+        );
         const run =
           entry.id === "visualYankLines" ? toClipboard(entry.run) : entry.run;
         return [{ ...entry, keys, run }];
       }
       if (DROP_ACTIONS.has(entry.id)) return [];
+      if (entry.id === VIEW_GREP)
+        return [
+          defineAlias({ id: `view.${entry.id}`, keys: entry.keys, to: "/" }),
+        ];
       if (CHANGE_ACTIONS.has(entry.id)) {
         return [
           Object.assign(
@@ -507,8 +529,8 @@ export function viewRegistry(
       continue;
     }
     const stub = isStub(entry);
-    const keys = entry.keys.filter((notation) => {
-      const k = parseKeys(notation);
+    const keys = entry.keys.filter((one) => {
+      const k = parseKeys(keyNotation(one));
       if (stub) return !taken.some((t) => clash(t, k));
       return !overridden.has(keyId(k));
     });
@@ -545,7 +567,7 @@ export function viewRegistry(
       }),
     ),
   );
-  const registry = new Registry(entries);
+  const registry = new Registry(entries, builtins.platform);
   memo.set(memoKey, registry);
   return registry;
 }

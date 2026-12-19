@@ -307,7 +307,7 @@ link copied — is one entry in main's notice board
   in place, so a sweep that fails on every pass is one toast while it fails
   (level-triggered). `resolve(key)` closes it; the next report under that key
   is a new toast — it recurred. `sweep:<machine>`, `settings_refused`,
-  `state_not_saved`, `agent-failure:<agent>:<code>`, `inject:<agent>`,
+  `state_not_saved`, `inject:<agent>`,
   `tailscale-sign-in-…:<machine>` and the rest are keys.
 - **No `key` is an event**: always a new toast, closed once it leaves the
   screen or its action was pressed.
@@ -333,23 +333,44 @@ it was given to say and could not say itself — a terminal's own failures
 `failure`, while tmux's own `%message` stays at the bottom of the terminal),
 the Editor's failures (a read of a file that failed, a language server's or
 an extension's error, a command that could not run). Main reports it as an
-event. The Editor also reports the states of its files that hold (a
-conflict with the disk, a file deleted under its buffer, a write that
-failed) as facts under keys it names: `EditorPagePorts.report` /
-`resolve`, which main namespaces to the page (`editor:<page>:<key>`) and
-resolves when the page is gone; a button on one is a closure kept in the
-page, which main runs back by the notice's handle (`editorNoticeAction`).
+event. The Editor reports a fact that holds for every Editor (the person's
+bindings it cannot use) under a key it names: `EditorPagePorts.report` /
+`resolve`, which main namespaces (`editor:<key>`) and resolves when the
+page is gone; a button on one is a closure kept in the page, which main
+runs back by the notice's handle (`editorNoticeAction`). The states of a
+buffer's file that hold (a conflict with the disk, a file deleted under it,
+a read or a write that failed) are not DevHub's: they are the page notices
+of the window showing the buffer (`docs/editor.md`, Feedback).
 What the person typed and the Editor answers where it was typed (the
 search field's count, the command line's note, a float at the cursor) is
 not a notice at all (`docs/editor.md`, Feedback). **What arrived is drawn and never raised again; what
 began here is raised and never drawn here.**
 
 A failure about one Agent is the Agent's own state (`AgentWire.failure`),
-which main reports under that Agent's key while the snapshot says it
-(`main/shell/agentFailureNotices.ts`), with its 再試行 and its way out to a
-terminal as closures; the pane keeps one line saying why it stopped. A
-message DevHub queued for an Agent that it could not send is said the same
-way (`inject:<agent>`), while the corner of the pane says what still waits.
+the trouble of that Agent's page: its page notice, with its 再試行 and its
+way out to a terminal, carried out in main (`model/agentFailureNotice.ts`,
+`answerAgentFailure`); its Sidebar row marks it too. A message DevHub
+queued for an Agent that it could not send is main's toast
+(`inject:<agent>`, `main/shell/agentFailureNotices.ts`), while the corner of
+the pane says what still waits.
+
+What is wrong with one page — not with DevHub — is that page's **page
+notice** (`shell/pageNotices/`, `docs/page-notices.md`): the page declares
+its whole set by key (`usePageNotices`), and the document tells it to main
+(`ShellBridge.tellPageNotices`), where each is a notice on the board like
+any other, naming its page, with 「そのページを表示」 first
+(`main/shell/pageNoticeRelay.ts`); nothing is drawn in the pane. A
+conversation's API billing, its 5-hour limit's question and its resume
+after a usage limit, a browser's Agent asking and its downloads, an
+extension page that could not start or binds keys it cannot use, a
+terminal's answer that a link will not open: page notices, never a band
+of the page's own.
+
+What is dragged onto a page — files from the OS, rows of the file tree —
+is that page's to take, by the same shape: the page declares how under its
+key (`usePageDrop`, `shell/pageDrops/`), the document's one router hands
+it the drop under the pointer, and what could not be done is its page
+notice ([page-drops.md](page-drops.md)).
 
 The toasts are main's notice board (`main/shell/noticeBoard.ts`), sent whole
 to the window's document whenever they change (`notices`, `ToastWire`) and
@@ -366,8 +387,9 @@ and the toasts are in the shell window behind them: a report about the window
 the person is looking at, drawn on a window they are not, is a report nobody
 reads. So they do not raise what their root handler catches — a request of
 theirs that was refused and that nothing answered in place, a listener that
-threw. They draw it themselves, in their own band or footer, and main sends
-nothing back to them. Only a crash of one of their pages (`PageBoundary`) is
+threw. They draw it themselves, as their page notices
+(`PageNoticesHere`): a stack of the window's own at its top right, the
+toast's parts on the float's ground — and main sends nothing back to them. Only a crash of one of their pages (`PageBoundary`) is
 raised, and it is drawn on the window's toasts like any other failure.
 
 ## The notices hide themselves into the notification history
@@ -747,10 +769,19 @@ nothing when it has nothing to put away.
 A Workspace's pages are **panes of its one layout tree**
 ([decisions/layout.md](decisions/layout.md)): its terminals, its Agents,
 each of its browser's tabs ([browser.md](browser.md)), its Editor, its
-group chat and extensions' pages (レビュー is the Review extension's,
-[review.md](review.md)). There is one strip of tabs — the tree's — and one
-set of pane commands; there is no second area beside an Agent. Selecting
-the Workspace shows its tree; nothing needs an Agent to show a page.
+file tree, its group chat and extensions' pages (レビュー is the Review
+extension's, [review.md](review.md)). There is one strip of tabs — the
+tree's — and one set of pane commands; there is no second area beside an
+Agent, and no fixed area for the file tree. Selecting the Workspace shows
+its tree; nothing needs an Agent to show a page.
+
+**A new page is made one way**: the new-page picker (`pane split --choose`,
+`pane tab new --choose`; `<D-q>v`, `<D-q>s`, `<D-q>c`), a row for each
+thing a kind can make (`PageKindPort.variants`: a terminal, an Agent of
+each profile, an Editor window, the file tree — ファイルツリー, a window on
+the Editor's `files` buffer — a browser tab, …) and then the Workspace's
+pages a pane may show again. What is made lands where the picker was asked
+for, and is placed, moved, closed and kept across a restart as any pane is.
 
 **Each subject is a region of its own, at its live place.** The tree's
 own region (`tree`, `shell/pane/PaneApp.tsx`) draws only the tree's UI —

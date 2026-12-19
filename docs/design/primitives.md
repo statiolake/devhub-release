@@ -65,7 +65,8 @@ and adds no header, body or footer of its own.
   opens the dialog again with what was typed and says the failure in the
   note's place. Any other rejection is thrown on.
 - **A field** (`field`): one line, where Return answers; or `multiline`,
-  where Return is a newline and Cmd+Return answers. `required`: nothing
+  where Return is a newline and `field:submit` (⌘Return on the Mac,
+  Ctrl+Enter off it) answers. `required`: nothing
   typed is no answer. `error`: what is wrong with what was typed, on the
   field (`aria-invalid`) and under it (`.mac-field-note[data-tone="error"]`).
   A question asked through `QuickPickRequestWire` gives it as

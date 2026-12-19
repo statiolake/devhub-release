@@ -92,3 +92,21 @@ describe("<D-M-Down> <D-M-Up>", () => {
     vim("a\n|a").keys("<D-M-Down>").is("a\n|a");
   });
 });
+
+describe("the chords by platform", () => {
+  it("Windows and Linux: Control-Shift-L is gB; Control-D stays Vim's", () => {
+    for (const platform of ["windows", "linux"] as const) {
+      vim("|a a", { platform }).keys("<C-S-l>").is("|a |a");
+      vim("|a a", { platform }).keys("<D-d>").is("|a a");
+    }
+  });
+
+  it("a line below: Control-Alt on Windows, Alt-Shift on Linux", () => {
+    vim("a|bc\nabc", { platform: "windows" })
+      .keys("<C-M-Down>")
+      .is("a|bc\na‖bc");
+    vim("a|bc\nabc", { platform: "linux" }).keys("<M-S-Down>").is("a|bc\na‖bc");
+    vim("abc\na|bc", { platform: "linux" }).keys("<M-S-Up>").is("a‖bc\na|bc");
+    vim("a|bc\nabc", { platform: "linux" }).keys("<D-M-Down>").is("a|bc\nabc");
+  });
+});

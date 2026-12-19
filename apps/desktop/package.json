@@ -29,6 +29,7 @@
     "@marp-team/marp-core": "5.0.2",
     "hast-util-to-jsx-runtime": "2.3.6",
     "html-url-attributes": "3.0.1",
+    "iconv-lite": "0.7.3",
     "katex": "0.16.22",
     "mermaid": "11.17.2",
     "minimist": "1.2.8",

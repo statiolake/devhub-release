@@ -23,6 +23,7 @@ import type { ResumeObstacle } from "../model/resumeObstacle.js";
 import type { IssueContext } from "../model/issueReferences.js";
 import type { IssueReference } from "../model/github.js";
 import type { BrowserOpener } from "../model/fileOpeners.js";
+import type { FallbackEncoding, TextEncoding } from "../model/textEncoding.js";
 import type { LessonFailure } from "../model/leaderMemory.js";
 import type { GroupEntry } from "../model/group.js";
 import type {
@@ -33,6 +34,8 @@ import type {
 import type { EscalationKind } from "../model/escalations.js";
 import type { EditorTheme } from "../model/themes/monacoTheme.js";
 import type { EditorMode } from "../model/keybindings.js";
+import type { PagePlaceName } from "../model/pagePlaces.js";
+import type { AgentFailureRemedy } from "../model/agentFailureNotice.js";
 import type { TransferWay } from "../model/fileTreeCommands.js";
 import type { FileTreeCommandsWire } from "./extensionManifest.js";
 import type { LineAnswer } from "../model/commandLine.js";
@@ -2260,6 +2263,36 @@ export interface PageBridge {
 }
 
 /**
+ * A page's notice as its document tells it (`ShellBridge.tellPageNotices`):
+ * its words and its buttons' labels; what they do stays in the document.
+ */
+export interface PageNoticeSaidWire {
+	/** The page's key (`StatusPage`): `page:<workspace>:<kind>:<page>`, `settings`, ... */
+	readonly page: string;
+	/** The trouble, unique within the page. */
+	readonly key: string;
+	readonly level: NoticeLevel;
+	readonly summary: string;
+	readonly detail?: string;
+	/** The page's own buttons, in reading order. */
+	readonly actions: readonly string[];
+	/** The person may put it away (`PageNotice.close`). */
+	readonly closable: boolean;
+	/**
+	 * Declared again as it was when its part was withdrawn (unmounted, or
+	 * not shown): the same notice returning, seen already.
+	 */
+	readonly again?: true;
+}
+
+/** What was pressed on a page notice: button `press` of its own, or its close. */
+export interface PageNoticePressWire {
+	readonly page: string;
+	readonly key: string;
+	readonly press: number | "close";
+}
+
+/**
  * The model as main projects it, and the one way to ask for a change.
  *
  * Four members and not three: a page reads the snapshot once, replays whatever
@@ -2329,6 +2362,15 @@ export interface AgentActionsBridge {
 	 * rather than into the middle of its output.
 	 */
 	runAgentAction(agentId: string, actionId: string): Promise<AppOutcome>;
+	/**
+	 * A remedy pressed on an Agent's failure notice, in its page
+	 * (`model/agentFailureNotice.ts`): carried out in main while the
+	 * failure still offers it. Its own failure rejects.
+	 */
+	answerAgentFailure(
+		agentId: string,
+		remedy: AgentFailureRemedy,
+	): Promise<void>;
 }
 
 /**
@@ -3145,6 +3187,15 @@ export interface ShellBridge
 		CommandLineBridge {
 	/** The notices (`NoticesBridge`). */
 	readonly notices: NoticesBridge;
+	/**
+	 * The document's page notices, its whole set, whenever it moves
+	 * (`shell/pageNotices/registry.ts`, `docs/page-notices.md`): said as
+	 * DevHub's notices, each naming its page. One way: a press comes back
+	 * on `onPageNoticePress`.
+	 */
+	tellPageNotices(notices: readonly PageNoticeSaidWire[]): void;
+	/** A page notice's button, or its close, was pressed: the document runs it. */
+	onPageNoticePress(listener: (press: PageNoticePressWire) => void): () => void;
 	/** One page host's requests and pushes, bound to its instance. */
 	pageHost(instance: number): PageHostBridge;
 	/** One Editor's requests and pushes, bound to its instance. */
@@ -3165,6 +3216,33 @@ export interface ShellBridge
 	 * failure rejects, and the engine says it.
 	 */
 	runBoundCommand(command: string, args: readonly string[]): Promise<void>;
+	/**
+	 * The system clipboard's text: what the command line the document owns
+	 * keeps as its `"+` (`shell/window/documentLine.ts`), as an Editor's
+	 * `readClipboard` is its.
+	 */
+	readClipboard(): Promise<string>;
+
+	/**
+	 * The path on this machine of a file dropped from the OS
+	 * (`shell/pageDrops/router.ts`): Electron's `webUtils.getPathForFile`,
+	 * which only a preload can call; `""` for a `File` not backed by one on
+	 * disk.
+	 */
+	pathForFile(file: File): string;
+	/**
+	 * Files from the OS dropped on an Agent's page (`docs/page-drops.md`):
+	 * the person chooses, in the quick pick, how they go in — their paths as
+	 * they are, copied into the Workspace's folder (`DROPPED_FILES`, each
+	 * under a free name, never over a file; refused for a Workspace on
+	 * another machine, with why), or, with `canAttach`, attached as
+	 * pictures. Resolves to what was chosen and, for a copy, what it made.
+	 */
+	placeDroppedFiles(
+		workspaceId: string,
+		paths: readonly string[],
+		canAttach: boolean,
+	): Promise<DropPlacementWire>;
 
 	/**
 	 * The Editor's theme and font, as main publishes it, then each change:
@@ -3538,22 +3616,17 @@ export type GroupAction =
 	/** The tab is on screen: what came is read. */
 	| { readonly kind: "read" };
 
-/** Something the person did in a page host's page. */
+/**
+ * Something the person did in a page host's page that acts on what was
+ * pressed (a tab, a prompt, a comment) or answers what is in front of it
+ * (the Agent's driving). A browser pane's acts on its page — Back, reload,
+ * a new tab, … — are commands (`BrowserCommandId`), which its buttons run
+ * as its keys do.
+ */
 export type PageHostAction =
 	| { readonly kind: "navigate"; readonly url: string }
-	| { readonly kind: "back" }
-	| { readonly kind: "forward" }
-	| { readonly kind: "reload" }
-	| { readonly kind: "stop" }
 	| { readonly kind: "select-tab"; readonly id: number }
 	| { readonly kind: "close-tab"; readonly id: number }
-	| {
-			readonly kind: "new-tab";
-			/** A new secret container, with this tab its first. */
-			readonly incognito: boolean;
-			/** An existing container's number (0 the full session), a new tab in it. */
-			readonly container?: number;
-	  }
 	| { readonly kind: "browser-file-sending"; readonly sending: "ask" | "agent" }
 	| { readonly kind: "move-tab"; readonly id: number; readonly index: number }
 	| { readonly kind: "take-over" }
@@ -3567,9 +3640,6 @@ export type PageHostAction =
 	  }
 	| { readonly kind: "show-download"; readonly id: number }
 	| { readonly kind: "focus-page" }
-	| { readonly kind: "open-in-system-browser" }
-	/** Pick mode on or off: an element of the tab in front to comment on. */
-	| { readonly kind: "comment-pick"; readonly on: boolean }
 	| {
 			readonly kind: "comment-edit";
 			readonly id: string;
@@ -3802,6 +3872,18 @@ export interface EditorTreeDoneWire {
 }
 
 /**
+ * How files dropped on an Agent's page went in (`placeDroppedFiles`):
+ * their paths as they are, copied into the Workspace's folder (each copy
+ * made, with where it came from, and each that could not be, with why),
+ * attached as pictures, or not at all (the question cancelled).
+ */
+export type DropPlacementWire =
+	| { readonly kind: "as-is" }
+	| { readonly kind: "attach" }
+	| { readonly kind: "cancelled" }
+	| ({ readonly kind: "copied" } & EditorTreeDoneWire);
+
+/**
  * A modified buffer as hot exit keeps it (`docs/editor.md` "Hot exit"):
  * its text, which buffer it was (its number, a file's path or untitled),
  * the hash of the disk version it was read at and its cursors.
@@ -3818,6 +3900,8 @@ export interface EditorHotExitBufferWire {
 	/** The hash the buffer was read or last written at; `null`: not on disk then. */
 	readonly base: string | null;
 	readonly bom: boolean;
+	/** The encoding it is written in (`editor.encoding`). */
+	readonly encoding: TextEncoding;
 	/** The primary cursor's place, a fallback for a buffer the session does not show. */
 	readonly cursor: { readonly lineNumber: number; readonly column: number };
 }
@@ -3887,12 +3971,17 @@ export interface EditorKeybindingsWire {
 		readonly command: string;
 		readonly source: string;
 	}[];
-	/** The file tree's table (`files`): DevHub's defaults after the person's word. */
-	readonly files: readonly {
-		readonly keys: string;
-		readonly command: string;
-		readonly source: string;
-	}[];
+	/** Each page place's table (`model/pagePlaces.ts`): DevHub's defaults after the person's word. */
+	readonly places: Readonly<
+		Record<
+			PagePlaceName,
+			readonly {
+				readonly keys: string;
+				readonly command: string;
+				readonly source: string;
+			}[]
+		>
+	>;
 }
 
 /** The Editor's theme (`model/themes/monacoTheme.ts`) and DevHub's monospace font. */
@@ -3917,13 +4006,26 @@ export interface FileRef {
 	readonly path: string;
 }
 
+/**
+ * How a read takes a file's bytes as text (`main/editorHost/textEncoding.ts`):
+ * in `encoding` (`:reopen`), or in the one found, with `fallback`
+ * (`editor.fallback_encoding`) when Shift_JIS and EUC-JP both read it.
+ */
+export interface EditorDecodingWire {
+	readonly encoding?: TextEncoding;
+	readonly fallback: FallbackEncoding;
+}
+
 /** A file as the Editor reads it (`main/editorHost/files.ts`). */
 export type EditorFileReadWire =
 	| {
 			readonly kind: "text";
 			/** Without the BOM; line ends as the file has them. */
 			readonly text: string;
+			readonly encoding: TextEncoding;
 			readonly bom: boolean;
+			/** The other encoding it reads in, when the fallback chose (`EditorDecodingWire`). */
+			readonly ambiguous?: TextEncoding;
 			/** sha256 of the file's bytes. */
 			readonly hash: string;
 	  }
@@ -3951,6 +4053,8 @@ export interface EditorFileWriteWire {
 	readonly file: FileRef;
 	/** Without the BOM; its line ends are written as they are. */
 	readonly text: string;
+	/** What it is written in: a character the encoding has not refuses the write. */
+	readonly encoding: TextEncoding;
 	readonly bom: boolean;
 	readonly hash: string | null;
 	/** `:w!`: write whatever is on disk now. */
@@ -4160,17 +4264,14 @@ export interface PageSaidWire {
 
 export interface EditorNoticeWire {
 	/**
-	 * A fact of the page's (a buffer whose file changed on disk), one toast
-	 * while it holds, until `resolveEditorNotice(key)`; absent, an event
-	 * (a search that found nothing).
+	 * A fact of the document's, the same in every Editor (the person's
+	 * bindings against the Editor's commands): one notice for all of them,
+	 * held while any page says it, until `resolveEditorNotice(key)`; absent,
+	 * an event (a search that found nothing). A fact of one page's (a
+	 * buffer whose file changed on disk) is never one: it is that page's
+	 * notice (`docs/page-notices.md`).
 	 */
 	readonly key?: string;
-	/**
-	 * The fact under `key` is not the page's but the document's, the same
-	 * in every Editor (the person's bindings against the Editor's
-	 * commands): one notice for all of them, held while any page says it.
-	 */
-	readonly shared?: boolean;
 	readonly summary: string;
 	readonly detail?: string;
 	/** The program's own words about it (`Notice.technical`): never drawn. */
@@ -4260,12 +4361,6 @@ export interface EditorBridge {
 	 */
 	showContextMenu(request: ContextMenuRequestWire): Promise<string | undefined>;
 	/**
-	 * The path on this Mac of a file dropped onto the page from the OS
-	 * (`editor/page/drops.ts`): Electron's `webUtils.getPathForFile`, which
-	 * only a preload can call; `""` for a `File` not backed by one on disk.
-	 */
-	pathForFile(file: File): string;
-	/**
 	 * `:!` and its kin: run each request as `sh -c` on the Workspace's
 	 * machine, in its folder (`main/editorHost/shell.ts`). `id` is the
 	 * page's, for `cancelShell`.
@@ -4288,10 +4383,12 @@ export interface EditorBridge {
 	 * a container file through its toolchain (refused without a
 	 * container). `large`: read it even past the large-file confirmation
 	 * limit (the person said so). `atMost`: a file of more bytes is said to
-	 * be large, not read (the picker's preview).
+	 * be large, not read (the picker's preview). `decoding`: how its bytes
+	 * are taken as text.
 	 */
 	readEditorFile(
 		file: FileRef,
+		decoding: EditorDecodingWire,
 		large?: boolean,
 		atMost?: number,
 	): Promise<EditorFileReadWire>;
@@ -4523,6 +4620,7 @@ export const CHANNELS = {
 	answerCookieImport: "devhub:answer-cookie-import",
 	closeWorkspace: "devhub:close-workspace",
 	runAgentAction: "devhub:run-agent-action",
+	answerAgentFailure: "devhub:answer-agent-failure",
 	confirmInjection: "devhub:confirm-injection",
 	cancelInjection: "devhub:cancel-injection",
 	agentActions: "devhub:agent-actions",
@@ -4694,11 +4792,16 @@ export const CHANNELS = {
 	extensionHostPort: "devhub:editor:extension-host-port",
 	extensionHostState: "devhub:editor:extension-host-state",
 	readClipboard: "devhub:read-clipboard",
+	placeDroppedFiles: "devhub:place-dropped-files",
 	runShell: "devhub:editor:run-shell",
 	cancelShell: "devhub:editor:cancel-shell",
 	openEditorLink: "devhub:editor:open-link",
 	/** The `toasts` page: a button pressed on toast `id`. */
 	noticeAct: "devhub:notice-act",
+	/** The window's document: its page notices, whole (`ShellBridge.tellPageNotices`). */
+	pageNotices: "devhub:page-notices",
+	/** To that document: a page notice's button pressed. */
+	pageNoticePress: "devhub:page-notice-press",
 	/** The `toasts` page: toast `id` put away, or its time up. */
 	noticeHide: "devhub:notice-hide",
 	/** The `toasts` page: toast `id` reached by the pointer or the keyboard. */
@@ -4754,8 +4857,8 @@ export interface ChordHelpRowWire {
  */
 export interface CommandLineBridge {
 	/**
-	 * What the line names now besides an Editor's own: DevHub's commands
-	 * that would do something (`model/commandLineEntries.ts`), and the
+	 * What the line names now besides an Editor's own: DevHub's commands,
+	 * those that would do nothing now disabled (`model/commandLineEntries.ts`), and the
 	 * enabled extensions' Editor commands (named where there is no Editor).
 	 */
 	commandLineNow(): Promise<CommandLineNowWire>;
@@ -4799,6 +4902,12 @@ export interface CommandLineEntryWire {
 	readonly keys: readonly string[];
 	/** It takes the words after its name (an extension's or the person's command). */
 	readonly words: boolean;
+	/**
+	 * It would do nothing now (the chord resolver has nothing for it to act
+	 * on): listed all the same, drawn disabled, and refused, saying so, if
+	 * its name is run.
+	 */
+	readonly disabled?: true;
 }
 
 /** One row of a quick pick a page asked for (the Editor's file tree). */

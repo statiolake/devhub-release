@@ -28,7 +28,8 @@ import { useConversationActions } from "./ConversationContext";
 import { ImageView } from "./EntryParts";
 import { PersonBubble } from "./EntryView";
 import { ClockIcon, CloseIcon, EditIcon, SendIcon } from "./icons";
-import { SEND_KEY, useMessageKeys } from "./messageKeys";
+import { useMessageKeys } from "./messageKeys";
+import { submitKeys } from "../../editor/page/personKeymap";
 import { SkillText } from "./skillTokens";
 
 /**
@@ -350,7 +351,7 @@ function PendingItem({
             type="button"
             className="mac-button conversation-pending-save"
             data-kind="primary"
-            title={`保存 (${SEND_KEY})`}
+            title={`保存 (${submitKeys()})`}
             onClick={save}
           >
             保存

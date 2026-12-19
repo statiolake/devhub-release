@@ -53,6 +53,7 @@ const CHANNEL_CALLS: Readonly<Record<string, string>> = {
 	agentActions: CHANNELS.agentActions,
 	dispatch: CHANNELS.dispatch,
 	runAgentAction: CHANNELS.runAgentAction,
+	answerAgentFailure: CHANNELS.answerAgentFailure,
 	openModal: CHANNELS.openModal,
 	closeWorkspace: CHANNELS.closeWorkspace,
 	continueAgent: CHANNELS.continueAgent,

@@ -280,7 +280,6 @@ describe("every text a '-' can stand for reads what is piped in (#185)", () => {
 		],
 		[["trouble", "separate", "3", "--reason", "-"], "reason"],
 		[["escalation", "edit", "4", "--body", "-"], "body"],
-		[["escalation", "reraise", "4", "--title", "t", "--body", "-"], "body"],
 		[["escalation", "withdraw", "4", "--note", "-"], "note"],
 		[["escalation", "screen", "4", "release", "--reason", "-"], "reason"],
 		[

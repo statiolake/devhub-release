@@ -14,6 +14,7 @@ A **binding** is keys, in a place, to a command with arguments:
 [[keybindings]]
 keys = "<D-q><D-j>"       # Vim notation, a sequence
 in = ["global"]           # one or more places
+on = ["mac"]              # the platforms it is for; none: every one
 command = "show_terminal" # a command's name
 args = []                 # its arguments, if it takes any
 ```
@@ -23,6 +24,33 @@ args = []                 # its arguments, if it takes any
   keys in the same place **replaces** the default; `command = ""`
   **removes** it. Nothing else is special: no precedence, no `when`
   clauses, no per-surface keymap files.
+- **Platforms are a value of the row.** `on` names the platforms a row
+  is for (`mac`, `windows`, `linux`; one or a list, as `in`; none: every
+  one). Every default DevHub ships is a row of the same shape
+  (`defaultRows` in `model/keybindings.ts`: each command's `defaultKeys` in
+  `model/commands.ts`, the `pane` lines' `PANE_DEFAULT_KEYS`, the page
+  places' `PAGE_PLACES`), read by the reader of yours, so any of them
+  may say `on` (a browser's `Cmd+R` is `on = "mac"`, its `Ctrl+R`
+  `on = ["windows", "linux"]`), and on each platform the one rule above
+  merges the rows for it: a row of yours on the same keys in the same
+  place replaces the default there, and only on the platforms both are
+  for. There is no keymap per platform and no second table. The Editor's
+  grammar (its registry's entries' `keys`, `editor/core/registry.ts`) is
+  keys of the same shape: a key alone is for every platform and every mode
+  of its entry, `{ keys, on, in }` for the platforms `on` names (tested by
+  the same `appliesOn`) and the entry's modes `in` names (the Mac's `<D-s>`
+  writes in visual mode and is the last picker in normal mode), so the Editor's
+  defaults in its modes differ by platform as the others do (its GUI keys
+  are Command's on the Mac and Control's on Windows and Linux where Vim has
+  no Control key there: `docs/editor.md` "GUI keys the editor owns"), and a
+  row of yours in its modes, with or without `on`, replaces the default on
+  the same keys there. Settings edits a key on the platform it runs on: when a
+  command's keys differ by platform, the edit is for that platform alone
+  and leaves the others' rows as they were. A platform
+  DevHub does not know is refused at `keybindings[i].on`; every row is
+  checked whatever platform it is for, and the conflicts on every
+  platform (one on some platforms only names them), so one
+  `settings.toml` reads the same on each machine it goes to.
 - **Layers, outermost first.** A key passes main's layer (in front of every
   web contents, `main/shell/keyboard.ts`), which takes the `global`
   bindings and the focused region's; then, in the Editor, its engine, which
@@ -48,17 +76,47 @@ character (`<S-Tab>`). `D` is Command, `M` Option (or Alt), `C` Control.
 | --------------------------------------------------------------------------------- | ------------------------------------------------------------- |
 | `global`                                                                          | anywhere in DevHub's window, a browser tab's page included    |
 | `shell` `sidebar` `agents` `conversations` `terminal` `pageHost` `editor` `modal` | that region of the window (`main/shell/keySurface.ts`)        |
+| `browser`                                                                         | a browser tab's page                                          |
 | `normal` `visual` `operator` `insert` `replace`                                   | the Editor, in that mode (`operator`: after `d`, `c`, `y`, …) |
 | `completion`                                                                      | the Editor in insert mode while its completion menu shows     |
 | `files`                                                                           | the Editor's file tree, with the keys                         |
+| `picker`                                                                          | the one picker (`shell/components/shell/Picker.tsx`)          |
+| `field`                                                                           | a text field DevHub draws (a composer, a dialog's field)      |
 
-`files` holds the file tree's file operations (`files:copy`,
-`files:trash`, … : `docs/editor.md` "Files: what the tree does with
-them") and only them; a `files:` command is bound nowhere else. The tree
-looks a key up there before its own list keys (`j` `k` `l` `<CR>` …,
-nvim-tree's, which are the list's, as a picker's arrows are); main's layer
-has taken `global`'s and the `editor` region's first, so a key bound there
-is said as a conflict.
+`files`, `picker` and `field` are the **page places**
+(`model/pagePlaces.ts`): a page looks a key up there itself, after main's
+layer has taken `global`'s and its region's (so a key bound there is said
+as a conflict). Each holds its own commands, `<place>:<id>`, and only
+them; such a command is bound nowhere else. One mechanism reads, checks,
+sends (`EditorKeybindingsWire.places`) and looks them up (`lookupPlace`);
+what differs is only which page reads which.
+
+- `files` holds the file tree's file operations (`files:copy`,
+  `files:trash`, … : `docs/editor.md` "Files: what the tree does with
+  them"). The tree looks a key up there before its own list keys (`j` `k`
+  `l` `<CR>` …, nvim-tree's, which are the list's).
+- `picker` holds the one picker's: `picker:down` `picker:up`
+  (`<Down>` `<C-n>`, `<Up>` `<C-p>`), `picker:pageDown` `picker:pageUp`,
+  `picker:choose` (`<CR>`), `picker:alternate` (the other way the entry
+  names: `<D-CR>` on the Mac, `<C-CR>` on Windows and Linux),
+  `picker:split` (`<D-S-CR>`, `<C-S-CR>`), `picker:cancel` (`<Esc>`
+  `<C-c>`), `picker:send` (the query on, where the picker has somewhere to
+  send it: `<D-l>`, `<C-l>`). A click chooses the other ways with the
+  same chord's modifiers held.
+- `field` holds `field:submit` (`<D-CR>` on the Mac, `<C-CR>` on Windows
+  and Linux): every text field DevHub draws submits by it — a
+  conversation's composer and the other fields a GUI Agent sends, saves
+  or answers from, a dialog's field of several lines, the Orchestrator's
+  request and memory, a group's and a browser tab's comments, and an
+  extension page's composer (beside the submit key the extension
+  declares). Each field's hint and button title name its keys from the
+  same binding.
+
+`picker` and `field` take one key at a time: a sequence there is refused
+(`invalid_key`). A key a page place leaves is the page's own: a picker's
+field edits as the command line's input does, and any key that line does
+not own is the field's (the platform's paste and cursor keys: Command's on
+the Mac, Control's on Windows and Linux).
 
 `completion` is looked up before `insert` while the menu shows, so a key
 bound there is the menu's and keeps its `insert` binding without the menu
@@ -77,8 +135,9 @@ A command is a name, and its shape says whose it is:
 - **An extension's**: `ext:<owner/repo>:<id>`, run by the extension
   broker, with `args`.
 - **Your own**: `user:<id>`, a command of your `commands.ts` (below).
-- **The file tree's**: `files:<id>` (`model/fileTreeCommands.ts`), bound
-  in `files` only.
+- **A page place's**: `files:<id>` (`model/fileTreeCommands.ts`),
+  `picker:<id>`, `field:<id>` (`model/pagePlaces.ts`), bound in that place
+  only.
 - **The Editor's**: `<kind>:<id>` (`motion:wordForward`, `operator:delete`,
   `action:…`, `textObject:…`, `insert:…`, `alias:…`), its registry's
   entries, bound in its modes only.
@@ -101,9 +160,10 @@ pane has the keyboard (an Editor window, a terminal, an Agent, a browser
 view, an extension's page). A kind binds no key of its own for these: the
 Editor has no `<C-w>` keys, no `gt` / `gT` and no `<C-b>` by default
 (`<C-w>` in normal mode is free; its Ex commands `:sp`, `:vs`, `:tabnew`,
-`:q`, `:tabnext`… stay, the rule is about keys). One key is an editor's
-own and stays one: `<D-b>` in the Editor shows or hides the file tree
-(`toggle_file_tree`), as an editor's explorer key does. A `<D-q>`
+`:q`, `:tabnext`… stay, the rule is about keys). The file tree has no
+key of its own either: it is a page like any other, a row (ファイルツリー)
+of the new-page picker that `<D-q>c`, `<D-q>v` and `<D-q>s` put up
+(`docs/editor.md`, "The file tree"). A `<D-q>`
 sequence typed in a terminal is main's: no key of it reaches the program
 (`<D-q><D-q>` sends the prefix).
 
@@ -122,16 +182,15 @@ convenience"; one place's binding may not be a prefix of another's
 
 What DevHub binds without the prefix, every one of them, and why:
 
-| Key                                                                                                    | Where                                              | Does                                                                                     | Why it is not after the prefix                                                   |
-| ------------------------------------------------------------------------------------------------------ | -------------------------------------------------- | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| `<D-b>`                                                                                                | the Editor                                         | the file tree (`toggle_file_tree`)                                                       | the Editor's own explorer key, as every editor's                                 |
-| `<D-->` `<D-=>` `<D-_>` `<D-+>` / `<D-0>` `<D-)>`                                                      | a terminal, the Agents, the conversations          | the terminal text smaller / larger / back (`terminal_zoom_*`)                            | that page's own text size, as a terminal app's `Cmd+-` / `Cmd+=` / `Cmd+0`       |
-| the Editor's modes (`docs/editor.md`)                                                                  | the Editor                                         | its Vim, its pickers (`<D-e>` `<D-t>` `<D-f>` `<D-s>`)                                   | the Editor page's own keys                                                       |
-| `Cmd+[` `Cmd+]`, `Cmd+L`, `Cmd+R`, `Cmd+T`, `Cmd+W`, `Cmd+Shift+N`, `Cmd+Shift+O`, `Cmd+Shift+C`, zoom | a browser tab and its pane's chrome                | the tab's own Back, address, reload, tabs, … (`model/browserKeys.ts`, `docs/browser.md`) | the browser page's own keys, as a browser's                                      |
-| `Cmd+C` `Cmd+X` `Cmd+V` `Cmd+A` `Cmd+Z`                                                                | a field of DevHub's own chrome                     | edit (`main/shell/editingCommands.ts`)                                                   | the field's own, the Mac's editing keys                                          |
-| `Cmd+F`, `F3`, `Cmd+Shift+M`, `Cmd+Return`, `Esc` / `Ctrl+C`                                           | a conversation                                     | find in it, dictate, send, stop the Agent                                                | the conversation page's own                                                      |
-| `Esc`, arrows, `Return`, `Tab`                                                                         | a picker, a dialog, a menu, the Sidebar, a popover | close, move, choose                                                                      | only while that thing has the keyboard: its own keys, never a page's             |
-| `<D-q>`                                                                                                | everywhere                                         | the prefix                                                                               | `Cmd+Q` is the Mac's Quit: no page can have it anyway (`<D-q><D-q>` sends it on) |
+| Key                                                                                                                                                                             | Where                                              | Does                                                                                                        | Why it is not after the prefix                                                   |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| `<D-->` `<D-=>` `<D-_>` `<D-+>` / `<D-0>` `<D-)>`                                                                                                                               | a terminal, the Agents, the conversations          | the terminal text smaller / larger / back (`terminal_zoom_*`)                                               | that page's own text size, as a terminal app's `Cmd+-` / `Cmd+=` / `Cmd+0`       |
+| the Editor's modes (`docs/editor.md`)                                                                                                                                           | the Editor                                         | its Vim, its pickers (`<D-e>` `<D-t>` `<D-f>` `<D-s>`; off the Mac `<C-S-e>` `<C-S-t>` `<C-S-f>` `<C-S-s>`) | the Editor page's own keys                                                       |
+| `Cmd+[` `Cmd+]`, `Cmd+L`, `Cmd+R`, `Cmd+T`, `Cmd+W`, `Cmd+Shift+N`, `Cmd+Shift+O`, `Cmd+Shift+C`, zoom; on Windows and Linux `Ctrl` with the key and `Alt+←` `Alt+→` (the page) | a browser tab and its pane's chrome                | the tab's own Back, address, reload, tabs, … (`browser_*`, `docs/browser.md`)                               | the browser page's own keys, as a browser's on that platform                     |
+| `Cmd+C` `Cmd+X` `Cmd+V` `Cmd+A` `Cmd+Z`                                                                                                                                         | a field of DevHub's own chrome                     | edit (`main/shell/editingCommands.ts`)                                                                      | the field's own, the Mac's editing keys                                          |
+| `Cmd+F`, `F3`, `Cmd+Shift+M`, `Cmd+Return`, `Esc` / `Ctrl+C`                                                                                                                    | a conversation                                     | find in it, dictate, send, stop the Agent                                                                   | the conversation page's own                                                      |
+| `Esc`, arrows, `Return`, `Tab`                                                                                                                                                  | a picker, a dialog, a menu, the Sidebar, a popover | close, move, choose                                                                                         | only while that thing has the keyboard: its own keys, never a page's             |
+| `<D-q>`                                                                                                                                                                         | everywhere                                         | the prefix                                                                                                  | `Cmd+Q` is the Mac's Quit: no page can have it anyway (`<D-q><D-q>` sends it on) |
 
 The mouse's side buttons and the trackpad's swipe walk Back and Forward
 (`main/shell/historyKeys.ts`); they are not keys and take none from a page.
@@ -139,7 +198,8 @@ The table's own defaults are held to this by `commands.test.ts` ("takes no
 key without the prefix but a page's own"), which names each one with its
 reason: a new unprefixed default fails until it is written there, and only
 a page's region (`editor`, `terminal`, `agents`, `conversations`,
-`pageHost`) may carry one.
+`pageHost`, `browser`) or a page place (`files`, `picker`, `field`) may
+carry one.
 
 The defaults are rows of the one table (`PANE_DEFAULT_KEYS` in
 `model/paneCommands.ts` and `defaultKeys` in `model/commands.ts`, in
@@ -166,7 +226,7 @@ The defaults are rows of the one table (`PANE_DEFAULT_KEYS` in
 | `D`                                | put the newest alert away                                                                                                                                                                                   | `dismiss_alert`                                                                      |
 | `[`                                | read back through the focused terminal and copy from it (below)                                                                                                                                             | `terminal_scroll_mode`                                                               |
 | `=`                                | make the tab's panes equal                                                                                                                                                                                  | `pane equalize`                                                                      |
-| `F`                                | fix the pane's size, or free it: fixed, it keeps its width (its height, stacked) when other panes come, go or are resized, until it is resized itself (the file tree comes fixed)                           | `pane fix toggle`                                                                    |
+| `F`                                | fix the pane's size, or free it: fixed, it keeps its width (its height, stacked) when other panes come, go or are resized, until it is resized itself                                                       | `pane fix toggle`                                                                    |
 | `<Left>` `<Right>` `<Up>` `<Down>` | narrower, wider / taller, shorter, by five cells                                                                                                                                                            | `pane resize focused --width`, `--height`                                            |
 | `<D-x>`                            | swap the pane with the next in its split                                                                                                                                                                    | `pane swap focused`                                                                  |
 | `<D-o>` / `<M-o>`                  | rotate its split on / back                                                                                                                                                                                  | `pane rotate` (`--reverse`)                                                          |
@@ -262,7 +322,7 @@ No old key is kept beside its new one.
 | `v` `s` `c` (the same)        | `V` `S` `C`                                                 | "the same" right / below / in a new tab           |
 | `V` `S` `C` (choosing)        | `v` `s` `c`                                                 | choose what opens right / below / in a new tab    |
 | `r`                           | `<D-r>`                                                     | refresh branches, pull requests and issues        |
-| `<C-b>` (Editor, normal mode) | none: `<D-b>` in the Editor, no prefix                      | the file tree                                     |
+| `<C-b>` (Editor, normal mode) | none: the new-page picker's ファイルツリー (`v` `s` `c`)    | the file tree                                     |
 | `c`                           | `A`                                                         | a new Agent in this Workspace                     |
 | `J`                           | `<D-S-j>`                                                   | Scratch and back                                  |
 | `T`                           | `<D-S-t>`                                                   | reopen what was closed                            |
@@ -281,7 +341,7 @@ keys above do the same for every pane; each is still an entry a
 `[[keybindings]]` row can name, `action:splitVertically` …): every key
 that begins with `<C-w>` (Vim's window keys, `<C-w>]` and `<C-w>d`
 among them, and their control forms), `gt`, `gT`, and `<C-b>` (the file
-tree: `<D-b>` in the Editor). The Editor's `:sp` and `:vs`
+tree: a row of the new-page picker). The Editor's `:sp` and `:vs`
 open below and to the right, as `s` and `v` do. The diagnostics at the cursor,
 which `<C-w>d` showed, are `:diagnostic` (the Editor's menu runs it).
 
@@ -292,24 +352,24 @@ configuration. Where one sits on a key Vim gives another command, that
 command has no default key (it is still an entry a `[[keybindings]]` row
 can name).
 
-| Key (mode)                                    | Does                                          | Command                                              | Vim's on that key, now unbound                  |
-| --------------------------------------------- | --------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------- |
-| `<D-e>` / `<D-t>` (normal)                    | the files / the buffers, in the picker        | the page's                                           |                                                 |
-| `<D-f>` (normal)                              | live grep, in the picker                      | the page's                                           | `/` (still `<D-f>` in visual, insert)           |
-| `<D-s>` (normal)                              | the last picker again, as it was closed       | the page's                                           | `:w` (still `<D-s>` in visual, insert)          |
-| `gh`, `K` (normal)                            | hover                                         | `action:hover`                                       |                                                 |
-| `go`, `<C-]>` (normal)                        | go to the definition                          | `action:definitionJump`                              |                                                 |
-| `gy` (normal)                                 | go to the type's definition                   | `action:typeDefinition`                              |                                                 |
-| `gI` (normal)                                 | go to the implementation                      | `action:implementation`                              | `action:insertColumnOne`                        |
-| `gr` (normal)                                 | the references, in a result list              | `action:references`                                  |                                                 |
-| `gR` (normal)                                 | rename                                        | `action:rename`                                      |                                                 |
-| `g.` (normal, visual)                         | code actions                                  | `action:codeAction`                                  |                                                 |
-| `gd`, `g;` (normal)                           | the diagnostics at the cursor, in a float     | `action:diagnosticFloat`                             | `motion:localDeclaration`, `motion:changeOlder` |
-| `gp` (normal)                                 | the Workspace's diagnostics, in a result list | `action:diagnosticsList` (what `:diagnostics` runs)  | `action:putCursorEnd`                           |
-| `<M-n>` `<C-n>`, `]d` / `<M-p>` `<C-p>`, `[d` | the next / previous diagnostic                | `motion:nextDiagnostic`, `motion:previousDiagnostic` | `nextLine`, `previousLine` (`j`, `k`)           |
-| `gq`, `gw` (normal, visual)                   | format, the cursor staying where it was       | `operator:formatKeep`                                | `operator:format`                               |
-| `<M-i>`, `<C-s>` (insert)                     | signature help                                | `insert:signatureHelp`                               |                                                 |
-| `<Tab>` (completion)                          | accept the selected item, or the first        | `insert:acceptCompletion`                            |                                                 |
+| Key (mode)                                                    | Does                                          | Command                                              | Vim's on that key, now unbound                  |
+| ------------------------------------------------------------- | --------------------------------------------- | ---------------------------------------------------- | ----------------------------------------------- |
+| `<D-e>` / `<D-t>` (normal; `<C-S-e>` / `<C-S-t>` off the Mac) | the files / the buffers, in the picker        | `action:pickFiles` / `action:pickBuffers`            |                                                 |
+| `<D-f>` (normal; `<C-S-f>` off the Mac)                       | live grep, in the picker                      | `action:pickGrep`                                    | `/` (still `<D-f>` in visual, insert)           |
+| `<D-s>` (normal; `<C-S-s>` off the Mac)                       | the last picker again, as it was closed       | `action:pickResume`                                  | `:w` (still `<D-s>` in visual, insert)          |
+| `gh`, `K` (normal)                                            | hover                                         | `action:hover`                                       |                                                 |
+| `go`, `<C-]>` (normal)                                        | go to the definition                          | `action:definitionJump`                              |                                                 |
+| `gy` (normal)                                                 | go to the type's definition                   | `action:typeDefinition`                              |                                                 |
+| `gI` (normal)                                                 | go to the implementation                      | `action:implementation`                              | `action:insertColumnOne`                        |
+| `gr` (normal)                                                 | the references, in a result list              | `action:references`                                  |                                                 |
+| `gR` (normal)                                                 | rename                                        | `action:rename`                                      |                                                 |
+| `g.` (normal, visual)                                         | code actions                                  | `action:codeAction`                                  |                                                 |
+| `gd`, `g;` (normal)                                           | the diagnostics at the cursor, in a float     | `action:diagnosticFloat`                             | `motion:localDeclaration`, `motion:changeOlder` |
+| `gp` (normal)                                                 | the Workspace's diagnostics, in a result list | `action:diagnosticsList` (what `:diagnostics` runs)  | `action:putCursorEnd`                           |
+| `<M-n>` `<C-n>`, `]d` / `<M-p>` `<C-p>`, `[d`                 | the next / previous diagnostic                | `motion:nextDiagnostic`, `motion:previousDiagnostic` | `nextLine`, `previousLine` (`j`, `k`)           |
+| `gq`, `gw` (normal, visual)                                   | format, the cursor staying where it was       | `operator:formatKeep`                                | `operator:format`                               |
+| `<M-i>`, `<C-s>` (insert, on the Mac)                         | signature help                                | `insert:signatureHelp`                               |                                                 |
+| `<Tab>` (completion)                                          | accept the selected item, or the first        | `insert:acceptCompletion`                            |                                                 |
 
 `grr` `grn` `gra` `gri` `grt` are no keys: `gr` is a command, not a
 prefix. After the prefix, `<D-b>` shows the Workspace's browser
@@ -561,8 +621,8 @@ key it was. The rest follows from two facts, each in one place:
   mode. The lines of its kind typed before are the lines above it, as in
   Vim's command-line window, so `<Up>` and `k` reach them, `<Esc>` is
   normal mode and `<Esc>` there leaves, `<C-r>` puts a register.
-- **One table** names every command, wherever the line is: DevHub's that
-  would do something now (`new_workspace`; a page's `show_page:<owner/repo>`,
+- **One table** names every command, wherever the line is: DevHub's
+  (`new_workspace`; a page's `show_page:<owner/repo>`,
   which opens it as a pane; an extension's `ext:<owner/repo>:<id>` and its
   `extension_info:` and `extension_log:`, and for an extension the settings
   name that does not run (not installed at its version, not allowed,
@@ -574,6 +634,16 @@ key it was. The rest follows from two facts, each in one place:
   `needs: "editor"`). An extension's or your command takes the words after
   its name, as a binding's `args`. One set of ports reaches main for every
   line (`CommandLineBridge`).
+- **A command that would do nothing here now is a disabled item**, never
+  left out and never a row of its own kind: one of DevHub's whose key
+  would be a no-op (the chord resolver has nothing for it to act on: no
+  Agent to rename, no history to go back through), and the Editor's where
+  there is no Editor. Its item is the one completion menu's disabled state
+  (`CompletionItem.disabled`: `--tertiary` ink, no hover; `<C-n>` and the
+  cursor keys pass over it, it is never the selection `<CR>` or `<Tab>`
+  takes, and a press on it does nothing). Typed out and run, it is refused
+  where it runs, saying why: `{name}: 今は何もできません` for DevHub's, the
+  Editor's refusal below for the Editor's.
 - **Who runs a line is its head's** (`whoRuns`). In an Editor every line
   it is given is the Editor's to read, however it came — typed, `@:`, a
   mapping, `:normal` — and one naming DevHub's command it hands to main
@@ -595,7 +665,15 @@ key it was. The rest follows from two facts, each in one place:
   it opens the menu with its first item selected, and while the menu shows
   it takes the selected item (the first when none is selected) and closes
   the menu, as `<Tab>` does in a buffer (`insert:acceptCompletion`). It
-  never goes through the items. A paste is one line.
+  never goes through the items. A paste is one line, however it comes:
+  the clipboard's event and every key bound to the paste act (`<Paste>`;
+  the Mac's `<D-v>`, insert mode's `<C-v>` on Windows and Linux, a key of
+  yours bound to `insert:guiPasteInsert` or `alias:guiPaste`) reach the
+  line's own paste entries (`page/linePaste.ts`), which put the event's
+  text, or the clipboard, as one line, in normal mode before the cursor
+  as `P` would. The line the document opens with no Editor (`<D-q>:`)
+  keeps the clipboard as an Editor does: read again as it opens, when the
+  window gets the focus, after each write.
 - **Completion is the Editor's**: its one completion menu (Monaco's suggest
   widget, `page/completion.ts`, drawn by the same rules as in a buffer)
   over the line's language features (`lineFeatures.ts`), which answer from
@@ -641,8 +719,10 @@ setting's own validation.
 
 ## What is not in the table
 
-- The keys of a widget's own list or field (↑/↓ in a picker, Return in a
-  form): they are the widget's, as a text field's typing is.
+- The keys of a widget's own list or field (Return in a form, a list's
+  `j` `k`): they are the widget's, as a text field's typing is. The one
+  picker's keys and a DevHub-drawn field's submit are rows of the table
+  (the `picker` and `field` page places, above), the person's to change.
 - The keys a terminal program reads: DevHub does not bind into the
   terminal except by `Cmd` chords, which a tmux pane never receives.
 ```

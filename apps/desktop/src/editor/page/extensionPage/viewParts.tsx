@@ -9,7 +9,7 @@
  * Monaco never takes a key here: the page's listener has them (the Editor
  * page's capture listener, the page host's `PageHostPage`), and a zone's
  * composer is a `PAGE_INPUT` those listeners leave alone. A mouse drag
- * selects in Monaco, and `<D-c>` copies that selection's text: the numbers
+ * selects in Monaco, and the Editor's copy copies that selection's text: the numbers
  * are the gutter's, never the text's.
  *
  * The keys of a view are its engine's in read-only view mode (
@@ -35,6 +35,7 @@ import type {
 } from "../../../../../../packages/extension-api/devhub";
 import type { EditorThemeWire } from "../../../ipc/contract";
 import { readKey } from "../../monaco/keys";
+import { usePageNotices } from "../../../shell/pageNotices/registry";
 import { languageForPath } from "../../monaco/languageConfig";
 import { monaco } from "../../monaco/load";
 import { editorOptions, fontOptions } from "../../monaco/options";
@@ -45,6 +46,7 @@ import {
 } from "../../monaco/theme";
 import { MarkdownView } from "./Display";
 import { displayKeys } from "../../../model/keyNotation";
+import { submitsField } from "../personKeymap";
 import { PAGE_INPUT } from "./List";
 import type { ExtensionPage } from "./surface";
 import type { ViewKeys } from "./viewKeys";
@@ -210,7 +212,7 @@ export function hoverMarks(
   });
 }
 
-/** The editor's selected text (`<D-c>`), the model's alone. */
+/** The editor's selected text (the Editor's copy), the model's alone. */
 export function selected(editor: monaco.editor.ICodeEditor): string {
   const model = editor.getModel();
   const selection = editor.getSelection();
@@ -453,8 +455,9 @@ export function revealZone(
 /**
  * The comment being written. Its text is the person's until they leave it
  * (`<Esc>`, a click elsewhere): then the change is reported, as a form
- * field's is. `<D-CR>` and the submit's key submit; the cancel's
- * key cancels.
+ * field's is. The `field` place's `field:submit` (`model/pagePlaces.ts`:
+ * `<D-CR>` on the Mac, `<C-CR>` on Windows and Linux) and the submit's key
+ * submit; the cancel's key cancels.
  */
 export function ComposerView({
   page,
@@ -499,7 +502,7 @@ export function ComposerView({
       if (read.kind !== "key") return;
       const { draft: value, composer: now } = latest.current;
       const submit =
-        read.key === "<D-CR>" ||
+        submitsField(event) ||
         (now.submit.key !== undefined && read.key === now.submit.key);
       if (submit) {
         event.preventDefault();
@@ -630,18 +633,33 @@ export function ViewLine({ keys }: { readonly keys: ViewKeys | undefined }) {
   );
 }
 
-/** The node's actions this view refuses (taken keys, unknown overrides), said, not bound. */
-export function ViewRefused({ keys }: { readonly keys: ViewKeys | undefined }) {
+/**
+ * The node's actions this view refuses (taken keys, unknown overrides),
+ * said as the page's notice (`usePageNotices`), not bound.
+ */
+export function ViewRefused({
+  region,
+  keys,
+}: {
+  /** The view's region: what its notice is told apart by. */
+  readonly region: string;
+  readonly keys: ViewKeys | undefined;
+}) {
   useViewKeys(keys);
   const refused = keys?.refused() ?? [];
-  if (refused.length === 0) return null;
-  return (
-    <div
-      className="devhub-extension-page-status"
-      data-kind="failed"
-      role="alert"
-    >
-      このビューの割り当てられていないキー: {refused.join("; ")}
-    </div>
+  usePageNotices(
+    `view:${region}`,
+    refused.length === 0
+      ? []
+      : [
+          {
+            key: `view-refused:${region}`,
+            level: "error",
+            summary:
+              "このビューのアクションに割り当てられていないキーがあります。",
+            detail: refused.join("; "),
+          },
+        ],
   );
+  return null;
 }

@@ -16,7 +16,7 @@
  * Editor's pickers (`<C-e>` files, `<C-t>` buffers, `<C-f>` live grep, `gO`
  * symbols: `editor/page/picker/`) are all this control over one candidate
  * pipeline (`model/picker.ts`: the one scorer, the one search-text rule, the
- * one order of rows, the one selection), with one key table (`PICKER_KEYS`)
+ * one order of rows, the one selection), with one key table (the `picker` place)
  * and one row. What differs is only the edge: where the candidates come
  * from, what choosing one does, what the row's glyph and second line say,
  * and where the list is mounted (the window's modal layer, a popover under
@@ -32,15 +32,18 @@
  * are re-ranked in the same frame as the keystroke, and a search still running
  * can only add to them, never blank them.
  *
- * **The keys** are one table (`PICKER_KEYS`), read as the Editor reads a
+ * **The keys** are the one table's `picker` place (`model/pagePlaces.ts`,
+ * the person's word over DevHub's defaults), read as the Editor reads a
  * key (`model/vimKeys.ts`): Down / Ctrl-N and Up / Ctrl-P move (wrapping
- * round), PageDown / PageUp move a page, Return chooses, Command-Return
- * chooses the other way the entry names (`alternate`), Command-Shift-Return
- * the second one (`split`), Escape or Ctrl-C cancels, Command-L sends the query on
- * (`onSend`, where a caller has somewhere to send it). The field
- * edits as the command line's input does (`editor/core/cmdline.ts`):
- * Ctrl-W deletes a word, Ctrl-U the line, Ctrl-B and Ctrl-E go to its ends,
- * Ctrl-R puts a register (the Editor's, in the Editor).
+ * round), PageDown / PageUp move a page, Return chooses, the platform's
+ * Return chord (Command's on the Mac, Control's off it) chooses the other
+ * way the entry names (`alternate`), with Shift the second one (`split`),
+ * Escape or Ctrl-C cancels, the platform's L sends the query on (`onSend`,
+ * where a caller has somewhere to send it). The field edits as the command
+ * line's input does (`editor/core/cmdline.ts`): Ctrl-W deletes a word,
+ * Ctrl-U the line, Ctrl-B and Ctrl-E go to its ends, Ctrl-R puts a
+ * register (the Editor's, in the Editor); any other key is the field's
+ * own (the platform's paste, its cursor keys).
  *
  * Focus lives in the field for as long as the sheet stands. Rows do not take
  * it — they refuse it on mousedown — and anything that manages to steal it is
@@ -103,6 +106,12 @@ import {
   type PickerState,
 } from "../../../model/picker";
 import { readKey } from "../../../model/vimKeys";
+import {
+  pageCommandId,
+  pageCommandName,
+  type PickerCommandId,
+} from "../../../model/pagePlaces";
+import { lookupPlace, placeBindings } from "../../../editor/page/personKeymap";
 import { BaseKeys } from "../../surfaces/baseKeys";
 import {
   cmdlineKey,
@@ -487,24 +496,54 @@ type PickerAction =
   | "send"
   | { readonly split: boolean; readonly alternate: boolean };
 
-/** The keys a list takes for itself; any other edits the query (see above). */
-export const PICKER_KEYS: ReadonlyMap<Key, PickerAction> = new Map<
-  Key,
-  PickerAction
->([
-  ["<Down>", "down"],
-  ["<C-n>", "down"],
-  ["<Up>", "up"],
-  ["<C-p>", "up"],
-  ["<PageDown>", "pageDown"],
-  ["<PageUp>", "pageUp"],
-  ["<CR>", { split: false, alternate: false }],
-  ["<D-CR>", { split: false, alternate: true }],
-  ["<D-S-CR>", { split: true, alternate: false }],
-  ["<Esc>", "cancel"],
-  ["<C-c>", "cancel"],
-  ["<D-l>", "send"],
-]);
+/** What each of the `picker` place's commands does (`model/pagePlaces.ts`). */
+const PICKER_ACTIONS: Readonly<Record<PickerCommandId, PickerAction>> = {
+  down: "down",
+  up: "up",
+  pageDown: "pageDown",
+  pageUp: "pageUp",
+  choose: { split: false, alternate: false },
+  alternate: { split: false, alternate: true },
+  split: { split: true, alternate: false },
+  cancel: "cancel",
+  send: "send",
+};
+
+/** The list's own action on `key`: the `picker` place's binding, or none (the field's). */
+function pickerAction(key: Key): PickerAction | undefined {
+  const found = lookupPlace("picker", [key]);
+  if (found === undefined || found === "prefix") return undefined;
+  const id = pageCommandId("picker", found.command);
+  return id === undefined ? undefined : PICKER_ACTIONS[id];
+}
+
+/**
+ * Whether the modifiers of a choice's key in the table (`alternate`:
+ * Command on the Mac, Control off it; `split`: with Shift) are the ones
+ * held: a click chooses so, and the rows' accessories say what that choice
+ * would do.
+ */
+function chordHeld(
+  id: "alternate" | "split",
+  event: {
+    readonly metaKey: boolean;
+    readonly ctrlKey: boolean;
+    readonly altKey: boolean;
+    readonly shiftKey: boolean;
+  },
+): boolean {
+  const key = placeBindings("picker").find(
+    (b) => b.command === pageCommandName("picker", id),
+  )?.keys[0];
+  const held = (key === undefined ? null : /^<((?:[DCMS]-)+)/u.exec(key))?.[1];
+  if (held === undefined) return false;
+  return (
+    held.includes("D-") === event.metaKey &&
+    held.includes("C-") === event.ctrlKey &&
+    held.includes("M-") === event.altKey &&
+    held.includes("S-") === event.shiftKey
+  );
+}
 
 /** Keys the command line's input has (history, completion) that mean nothing in a list's field. */
 const SWALLOWED = new Set<Key>(["<Tab>", "<S-Tab>", "<S-Up>", "<S-Down>"]);
@@ -798,7 +837,7 @@ export function Picker({
   const [taken, setTaken] = useState<string>();
 
   /**
-   * Whether Command is down, for the rows' accessories.
+   * Whether the alternate choice's modifiers are down (`chordHeld`), for the rows' accessories.
    *
    * Read off every key event the sheet sees, and let go when the window loses
    * focus: a key released while another app had the keyboard is a keyup this
@@ -869,7 +908,7 @@ export function Picker({
   };
 
   const onKeyDown = (event: React.KeyboardEvent) => {
-    setAlternate(event.metaKey && !event.shiftKey);
+    setAlternate(chordHeld("alternate", event));
     // Answered. The keyboard is no longer this sheet's to act on — including
     // Escape, which would otherwise cancel a clone that is already running.
     if (taken !== undefined) {
@@ -887,7 +926,7 @@ export function Picker({
     // The list's own keys, Option read as a modifier.
     const chord = readKey(native, true, layout.current);
     if (chord.kind === "key") {
-      const action = PICKER_KEYS.get(chord.key);
+      const action = pickerAction(chord.key);
       if (action !== undefined) {
         event.preventDefault();
         event.stopPropagation();
@@ -919,7 +958,6 @@ export function Picker({
     if (route === "input") return;
     event.preventDefault();
     event.stopPropagation();
-    if (route === "none") return;
     const result = cmdlineKey(now, key, lineEnv);
     if (result.done === "submit") {
       act({ split: false, alternate: false });
@@ -1013,7 +1051,7 @@ export function Picker({
         aria-describedby={question === undefined ? undefined : questionId}
         onKeyDown={onKeyDown}
         onKeyUp={(event) => {
-          setAlternate(event.metaKey && !event.shiftKey);
+          setAlternate(chordHeld("alternate", event));
         }}
         // A click inside the sheet acts, it does not move the keyboard. The
         // field keeps it whatever was pressed, which is what makes the sheet
@@ -1138,8 +1176,8 @@ export function Picker({
                           update((now) => selectRow(now, index));
                           choose(
                             item.id,
-                            event.metaKey && event.shiftKey,
-                            event.metaKey && !event.shiftKey,
+                            chordHeld("split", event),
+                            chordHeld("alternate", event),
                           );
                         }}
                       >

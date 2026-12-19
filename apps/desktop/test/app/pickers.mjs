@@ -35,6 +35,8 @@ const xdotool = (...args) =>
   execFileSync("xdotool", args, { env: process.env }).toString();
 const type = (text) => xdotool("type", "--delay", "40", text);
 const key = (...keys) => xdotool("key", "--delay", "60", ...keys);
+/** The Editor's files picker in normal mode: `<D-e>` on the Mac, `<C-S-e>` off it (`core/actions/pickers.ts`). */
+const FILES_KEY = process.platform === "darwin" ? "super+e" : "ctrl+shift+e";
 
 /** One CDP call on a target. */
 async function cdp(url, method, params) {
@@ -261,7 +263,7 @@ try {
       ),
     );
     key("Escape");
-    key("super+e");
+    key(FILES_KEY);
     files = await answers("editor-files", true);
   });
 

@@ -34,7 +34,7 @@ import { mentionsIn, type GroupEntry } from "../../model/group";
 import { toAppError } from "../failure";
 import { shellBridge } from "../window/bridge";
 import { usePageHost } from "./pageHostBridge";
-import { SEND_KEY } from "../conversation/messageKeys";
+import { submitKeys, submitsField } from "../../editor/page/personKeymap";
 
 const REMARK = [remarkGfm];
 
@@ -408,6 +408,11 @@ function Input({
     setCaret(0);
   };
   const onKey = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (submitsField(event.nativeEvent)) {
+      event.preventDefault();
+      send();
+      return;
+    }
     if (offers.length > 0) {
       if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
@@ -415,15 +420,13 @@ function Input({
         setPick((pick + by) % offers.length);
         return;
       }
-      if (event.key === "Tab" || (event.key === "Enter" && !event.metaKey)) {
+      const plain =
+        !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey;
+      if ((event.key === "Tab" || event.key === "Enter") && plain) {
         event.preventDefault();
         complete(offers[Math.min(pick, offers.length - 1)]!.handle);
         return;
       }
-    }
-    if (event.key === "Enter" && event.metaKey) {
-      event.preventDefault();
-      send();
     }
   };
   return (
@@ -452,7 +455,7 @@ function Input({
         placeholder={
           group.members.length === 0
             ? "メンバーがいません"
-            : `@ でメンバーを指定 (なければ全員)。${SEND_KEY} で送信`
+            : `@ でメンバーを指定 (なければ全員)。${submitKeys()} で送信`
         }
         disabled={group.members.length === 0}
         value={text}

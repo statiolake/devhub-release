@@ -69,24 +69,33 @@ describe("an Editor window as a page", () => {
 		expect(made.refusal("w1", page("3"), ["1", "2", "3"])).toBeUndefined();
 	});
 
-	it("offers a window on a new buffer and one on each buffer a window shows, each a row", () => {
+	it("offers a window on a new buffer, the file tree, and one on each buffer a window shows, each a row", () => {
 		const { made } = port([
 			{ id: "1", label: "a.ts", buffer: 1 },
 			{ id: "2", label: "a.ts", buffer: 1 },
 			{ id: "3", label: "b.ts", buffer: 2 },
+			// The tree shown already: its row is the tree's own, not its buffer's.
+			{ id: "4", label: "ファイル", buffer: 3, files: true },
 		]);
 		const variants = made.variants?.("w1") ?? [];
 		expect(variants.map(variantWord)).toEqual([
 			"new:editor",
+			"new:editor:files",
 			"new:editor:buffer-1",
 			"new:editor:buffer-2",
 		]);
 		expect(variants.map((one) => one.label)).toEqual([
 			undefined,
+			"ファイルツリー",
 			"新しいエディタウィンドウ: a.ts",
 			"新しいエディタウィンドウ: b.ts",
 		]);
-		expect(variants[2]?.what).toEqual({
+		expect(variants[1]?.what).toEqual({
+			kind: "new",
+			of: "editor",
+			editor: { buffer: "files" },
+		});
+		expect(variants[3]?.what).toEqual({
 			kind: "new",
 			of: "editor",
 			editor: { buffer: 2 },

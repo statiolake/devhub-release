@@ -61,36 +61,6 @@ export function zoomSite(url: string): string | undefined {
 	}
 }
 
-/**
- * Which key over a page zooms, as a browser's do: Cmd (Ctrl off the Mac)
- * with `=`/`+` or Shift and `-` in, `-` out, `0` back to 100 %. Matched by
- * the physical key, as the Agent panes' zoom keys are
- * (`main/shell/terminalZoom.ts`): Shift and `-` is `=` on a JIS keyboard,
- * so it zooms in on both.
- */
-export function browserZoomKey(
-	input: {
-		readonly type: string;
-		readonly code: string;
-		readonly meta: boolean;
-		readonly control: boolean;
-		readonly alt: boolean;
-		readonly shift: boolean;
-	},
-	mac: boolean,
-): BrowserZoomStep | undefined {
-	if (input.type !== "keyDown" || input.alt) return undefined;
-	const command = mac
-		? input.meta && !input.control
-		: input.control && !input.meta;
-	if (!command) return undefined;
-	if (input.code === "Equal" || input.code === "NumpadAdd") return "in";
-	if (input.code === "Minus") return input.shift ? "in" : "out";
-	if (input.code === "NumpadSubtract") return "out";
-	if (input.code === "Digit0" || input.code === "Numpad0") return "reset";
-	return undefined;
-}
-
 /** Each Workspace's zoomed sites, as kept in `browser.json`: factors on the ladder, never 1. */
 export type KeptZoom = Record<string, Record<string, number>>;
 

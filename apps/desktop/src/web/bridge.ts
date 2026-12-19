@@ -529,6 +529,8 @@ export function createWebBridge(options: {
       );
       return { ...outcome, snapshot: mine(outcome.snapshot) };
     },
+    answerAgentFailure: (agentId, remedy) =>
+      call("answerAgentFailure", agentId, remedy),
 
     // Pictures go as their bytes: `{ "$bytes": … }` on the wire (`webWire.ts`).
     answerEscalation: (id, markdown, choice, pictures) =>

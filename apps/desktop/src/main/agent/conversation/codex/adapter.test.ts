@@ -3187,6 +3187,12 @@ describe("going on with another thread (/resume)", () => {
 		expect(outline(harness.transcript).at(-1)).toBe(
 			`notice(error): ${NOTICE_WORDS.threadOpenElsewhere("Codex").text} ⟦codex 0.156.1 did not go on with the thread: thread ${OTHER} already has an active writer⟧`,
 		);
+		// The thread drawn had no turn, so Codex keeps nothing of it to go
+		// back to: the new server starts a thread of its own.
+		expect(harness.lastWrite()).toMatchObject({
+			method: "thread/start",
+			params: { cwd: CWD },
+		});
 		expect(openElsewhere("already has an active writer")).toMatch(
 			/別の Codex プロセスがこのスレッドを開いています/,
 		);
@@ -3542,6 +3548,110 @@ describe("restarting the session", () => {
 		expect(harness.lastWrite()).toMatchObject({
 			method: "turn/start",
 			params: { threadId: MAIN },
+		});
+	});
+
+	/**
+	 * The new server greeted up to the thread it is asked to open, which is
+	 * handed back (`harness.lastWrite()`).
+	 */
+	function greetedAgain(harness: Harness): { id: number; params: unknown } {
+		const before = harness.written.length;
+		harness.receive(RESTART_MARK);
+		const handshake = fixture("handshake.handwritten.ndjson").map(
+			(line) => JSON.parse(line) as { id?: number },
+		);
+		const [initialize] = harness.writesSince(before) as { id: number }[];
+		harness.receive({ ...handshake[0], id: initialize!.id });
+		const account = harness.lastWrite() as { id: number; method: string };
+		expect(account.method).toBe("account/read");
+		harness.receive({ ...handshake[1], id: account.id });
+		return harness.lastWrite() as { id: number; params: unknown };
+	}
+
+	it("starts a thread anew when nothing was said in the one drawn: Codex keeps no such thread to resume", () => {
+		// The report: Restart session on a Codex GUI Agent nothing had been
+		// said to yet stopped it as "the CLI refused to start" — app-server
+		// was asked to resume a thread it never wrote ("no rollout found for
+		// thread id").
+		const harness = ready();
+		harness.adapter.restart();
+		const asked = greetedAgain(harness);
+		expect(asked).toEqual({
+			id: asked.id,
+			method: "thread/start",
+			params: { cwd: CWD },
+		});
+		const NEW = "00000000-0000-7000-8000-0000000000aa";
+		const opened = JSON.parse(fixture("handshake.handwritten.ndjson")[2]!) as {
+			result: { thread: object };
+		};
+		harness.receive({
+			id: asked.id,
+			result: {
+				...opened.result,
+				thread: { ...opened.result.thread, id: NEW },
+			},
+		});
+		expect(harness.transcript.state).toEqual({ phase: "ready", turn: "none" });
+		expect(harness.transcript.session.sessionId).toBe(NEW);
+		harness.command({
+			kind: "send",
+			text: "hello",
+			images: [],
+			origin: "person",
+		});
+		expect(harness.lastWrite()).toMatchObject({
+			method: "turn/start",
+			params: { threadId: NEW },
+		});
+	});
+
+	it("resumes the thread once Codex has taken a turn on it", () => {
+		const harness = ready();
+		harness.command({
+			kind: "send",
+			text: "here",
+			images: [],
+			origin: "person",
+		});
+		harness.receive({
+			id: (harness.lastWrite() as { id: number }).id,
+			result: {
+				turn: {
+					id: "t-1",
+					items: [],
+					itemsView: "full",
+					status: "inProgress",
+					error: null,
+					startedAt: null,
+					completedAt: null,
+					durationMs: null,
+				},
+			},
+		});
+		harness.adapter.restart();
+		expect(greetedAgain(harness)).toMatchObject({
+			method: "thread/resume",
+			params: { threadId: MAIN, cwd: CWD },
+		});
+	});
+
+	it("still stops, saying why, when a thread Codex keeps cannot be resumed", () => {
+		const harness = running();
+		harness.adapter.restart();
+		const asked = greetedAgain(harness);
+		expect(asked).toMatchObject({ method: "thread/resume" });
+		harness.receive({
+			id: asked.id,
+			error: { code: -32600, message: "no rollout found for thread id" },
+		});
+		expect(harness.transcript.state).toEqual({
+			phase: "broken",
+			failure: {
+				code: "refused",
+				detail: "thread/resume failed: no rollout found for thread id (-32600)",
+			},
 		});
 	});
 

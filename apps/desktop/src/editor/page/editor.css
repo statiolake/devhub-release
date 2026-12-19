@@ -164,21 +164,6 @@
   --font-mono: var(--devhub-editor-font);
 }
 
-/* Files dragged from the OS (`drops.ts`): the window that would take them, outlined in the accent over a faint wash of it.
-   It never takes the pointer, so the drag goes on reading what is under it. */
-.devhub-editor-drop {
-  position: absolute;
-  z-index: var(--z-chrome);
-  box-sizing: border-box;
-  pointer-events: none;
-  border: 1px solid var(--accent);
-  background: color-mix(in srgb, var(--accent) 8%, transparent);
-}
-
-.devhub-editor-drop[hidden] {
-  display: none;
-}
-
 /* ---- the command line: one place for every line (`lineLayer.ts`) ----------
    The top of the window, where its sheets drop, over everything but a
    notice, with nothing dimmed: what a line previews (`:s`, a search's
@@ -842,6 +827,23 @@
   font-size: var(--text-small);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A disabled item (`CompletionItem.disabled`, marked on its row by
+   `monaco/load.ts` `markDisabledRows`: offered, but it would do nothing
+   now): the state's one treatment (`docs/design-language.md` "States"),
+   `--tertiary` ink on every part of the row, its kind's mark included,
+   as a disabled list row's (`macos.css` `.mac-list-row[aria-disabled]`);
+   its grounds are the list's, said by no second rule here. Selected, it
+   keeps the selection's ground: where the keys are is said whatever it
+   is on. */
+.devhub-editor-page
+  .monaco-editor
+  .suggest-widget
+  .monaco-list
+  .monaco-list-row[data-disabled]
+  :is(.suggest-icon, .monaco-icon-label, .details-label) {
+  color: var(--tertiary) !important;
 }
 
 /* The details panel (VS Code's suggest details), one for every source

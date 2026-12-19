@@ -39,6 +39,8 @@ import {
   RETIRED_STOP_CONDITIONS,
   RETIRED_STOP_NOTE,
   screenedKind,
+  escalationState,
+  OUTSIDE_RAISER,
   isDraft,
   isPending,
   withdrawEscalation,
@@ -1992,10 +1994,15 @@ export function readTasksFile(
   // A step's approval held for screening, stored before it went straight
   // to the master (`screenedKind`): on the board, as one raised now is.
   const unscreened = unscreenApprovals(stops.file, now);
+  // The leader's own drafts (an outside caller's among them), stored
+  // before every agent's escalation was screened on its way up
+  // (`screenedKind`, statiolake/project-items#371): held for screening
+  // when shown, as one raised now is.
+  const leaders = screenLeaderDrafts(unscreened.file);
   const converted = {
     ...read,
-    file: unscreened.file,
-    said: [...read.said, ...stops.said, ...unscreened.said],
+    file: leaders.file,
+    said: [...read.said, ...stops.said, ...unscreened.said, ...leaders.said],
   };
   // A task holding two things standing (an escalation and a trouble,
   // or two escalations: stored before the owner's ruling,
@@ -2082,6 +2089,39 @@ function unscreenApprovals(
     void _screener;
     void _premise;
     return onTheBoard(file, rest, now);
+  });
+  return said.length === 0
+    ? { file, said }
+    : { file: { ...file, escalations }, said };
+}
+
+/**
+ * `file` with each of the leader's drafts never shown yet (not held: a held
+ * one was on the board, or past its screening, before) of a kind screened
+ * now (`screenedKind`) and not held for screening marked so
+ * (`Escalation.screening`): shown, the screener reads it on its way to the
+ * master, as one raised now. DevHub's (a condition) are no agent's. Each said.
+ */
+function screenLeaderDrafts(file: TasksFile): {
+  readonly file: TasksFile;
+  readonly said: readonly string[];
+} {
+  const said: string[] = [];
+  const escalations = file.escalations.map((one) => {
+    if (
+      one.origin !== "leader" ||
+      one.condition !== undefined ||
+      one.draft === undefined ||
+      one.draft.held !== undefined ||
+      one.screening !== undefined ||
+      escalationState(one) !== "draft" ||
+      !screenedKind(one.kind)
+    )
+      return one;
+    said.push(
+      `!${String(one.id)}「${one.title}」 on %${String(one.taskId)} (the leader's draft) is held for screening once shown: every agent's escalation is screened on its way up now.`,
+    );
+    return { ...one, screening: { by: one.draft.by ?? OUTSIDE_RAISER } };
   });
   return said.length === 0
     ? { file, said }

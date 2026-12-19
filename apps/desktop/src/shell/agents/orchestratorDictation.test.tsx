@@ -30,6 +30,10 @@ import { forgetOrchestratorMemory, memory } from "./orchestratorMemory";
 import { askingTask, questionWire } from "./taskFixture";
 import { OrchestratorBoard } from "./OrchestratorScreen";
 import { agentsValue } from "./agentsFixture";
+import { hostPlatform } from "../../model/keyNotation";
+
+/** The platform's `field:submit` chord: Command on the Mac, Control off it. */
+const SUBMIT = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
 
 interface FakeProcessor {
   onaudioprocess: ((event: unknown) => void) | null;
@@ -248,7 +252,7 @@ describe("dictating an answer to an escalation", () => {
     expect(answerEscalation).not.toHaveBeenCalled();
     expect(tracksStopped).toBe(1);
     // Sent as anything typed: ⌘Return, and back to the board.
-    fireEvent.keyDown(answer(), { key: "Enter", metaKey: true });
+    fireEvent.keyDown(answer(), { key: "Enter", ...SUBMIT });
     expect(answerEscalation).toHaveBeenCalledWith(
       1,
       "これを直して今",

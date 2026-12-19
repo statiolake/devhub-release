@@ -774,11 +774,14 @@ These keys are new, each checked free in today's registries:
 - insert `<C-n>` `<C-p>` (the menu);
 - insert `<C-x><C-o>` (omni completion);
 - insert `<C-]>` (dismiss);
-- insert `<M-]>` `<M-[>` and `<D-]>` `<D-[>` (cycle). The Cmd forms are
-  there because Option keys do not arrive as Meta on a Mac: FT1's
-  `<M-e>`.
-- insert `<D-Right>` (accept a word, VS Code's);
-- insert `<C-s>` (signature help, Neovim's).
+- insert `<M-]>` `<M-[>` (cycle, every platform) and, on the Mac,
+  `<D-]>` `<D-[>`. The Cmd forms are there because Option keys do not
+  arrive as Meta on a Mac: FT1's `<M-e>`.
+- insert `<D-Right>` on the Mac (accept a word, VS Code's). On Windows and
+  Linux VS Code's `<C-Right>` is insert mode's WORD forward, so no key
+  accepts a word there by default (a row of the person's can bind
+  `insert:inlineAcceptWord`);
+- insert `<C-s>` on the Mac and `<M-i>` (signature help, Neovim's `<C-s>`; off the Mac `<C-s>` is the GUI write).
 
 **`.` and accepted text.** Accepted text goes into the insert log as the
 text inserted, as a commit does, so `.` types it again without asking.
@@ -1870,7 +1873,7 @@ editor.lsp_trace true`, or `lsp_trace = true` under `[editor]` in
 | Type definition, implementation | `grt` `gri`                                                                       | a jump; several answers are a result list                                                      | E                                                                       |
 | References                      | `grr`                                                                             | a result list buffer (P2's `addList`)                                                          | E                                                                       |
 | Hover                           | `K`; `K` again focuses it                                                         | a float                                                                                        | E                                                                       |
-| Signature help                  | insert `<C-s>`, and the server's trigger characters                               | a float above the cursor                                                                       | nothing                                                                 |
+| Signature help                  | insert `<M-i>` (and `<C-s>` on the Mac), and the server's trigger characters      | a float above the cursor                                                                       | nothing                                                                 |
 | Rename                          | `grn`                                                                             | prepareRename, the command input with the name, the edit applier                               | E                                                                       |
 | Code actions                    | `gra` (normal, visual)                                                            | the quick pick; an edit to the applier, a command to the server                                | E                                                                       |
 | Formatting                      | `=` and `gq` (range formatting), `:lsp format`                                    | edits, one undo step                                                                           | `=` keeps the previous line's indent (O2); `gq` is Vim's formatter (O4) |
@@ -3522,7 +3525,7 @@ interface ExtensionContext {
     onOpen(fn: (page: Page, workspace: WorkspaceInfo) => void): Disposable;
     show(workspace: string): Promise<void>; // shown there, opened if need be
   }; // ui part; Page: render, onAction,
-  // onDidShow/onDidHide, setBadge, reveal (The page)
+  // onDidShow/onDidHide, setBadge, setNotices, reveal (The page)
   readonly frames: { serve(directory: string): Promise<FrameSource> }; // a web frame's files from this part's place
   readonly agents: {
     beside(
@@ -3770,7 +3773,10 @@ DevHub tag), its `exports` `.` → `devhub.d.ts` and `./std/*` →
   directory, the `FrameSource` a `frame` node names; no capability: the
   frame is an origin of its own with no network), the `Page` members
   (`placement`, `render(regions)`, `onAction(name, item)`, `onDidShow`,
-  `onDidHide`, `onDidClose`, `setBadge`, `reveal(target?)` to a row, a
+  `onDidHide`, `onDidClose`, `setBadge`, `setNotices(notices)` — what is
+  wrong with the page, its page notices, said by DevHub as its notices
+  naming the page, with DevHub's own (`docs/page-notices.md`; a button or the close is
+  `onAction(name, {})`) —, `reveal(target?)` to a row, a
   field or a view's line, `frame(id)` with `post`/`onMessage`), and every
   component's node (`PageNode`, the fields of the table in [The
   page](#the-page); a view action's `ActionItem.view` carries the cursor
@@ -4669,7 +4675,10 @@ DevHub prepends a frame script to each HTML file. It:
   textarea: it takes the keys when a new composer id comes (its zone
   scrolled into sight first: Monaco draws only the zones in sight) and on
   `i` in the view (effect `compose`); its text is reported on leaving
-  (`<Esc>`, a blur) as `onAction(change, { node, field })`; `<D-CR>`
+  (`<Esc>`, a blur) as `onAction(change, { node, field })`; the `field`
+  page place's `field:submit` (`docs/keybindings.md` "Places": `<D-CR>` on
+  the Mac, `<C-CR>` on Windows and Linux, the person's to change: a field
+  DevHub draws is DevHub's UI, so its key is a row of the one table)
   or the submit's key submit (the text reported first), the
   cancel's key cancels, each with `{ node, field }`; its keys never reach
   Monaco's keybinding service (a native listener stops them).
@@ -4715,13 +4724,16 @@ refused, naming the fix.
   in none throws, so a new entry is classified when it lands. **Kept**:
   every motion and text object, `y` (and `Y`, visual `Y`), visual `*`/`#`,
   `v V <C-v> o O gv gn gN`, the scroll keys, `m`, `<C-o>` and `<C-i>`
-  (not `<Tab>`, the page's), `<C-l>`, `<D-a>`, `<C-n>`/`<C-p>`, `<D-f>`.
+  (not `<Tab>`, the page's), `<C-l>`, `<D-a>`, `<C-n>`/`<C-p>`, `<D-f>`
+  (visual mode's search; normal mode's live grep key, `pickGrep`, searches
+  the view, which has no pickers).
   **Changing** entries keep their keys and shape (an operator still takes
   its motion, `r` its character, `cs` stays beside `c`) and only say
   `E21: Cannot make changes, 'modifiable' is off`, leaving visual mode; a
   changing alias (`x s S C D X <Del>`, visual `u U ~`, `<D-v>`) becomes
   such an action, never a re-fed key. **Dropped**, a beep: folds, windows,
-  buffers, tabs, the language servers, macros, `:`, `<D-s>`, `<D-c>` (the
+  buffers, tabs, the language servers, macros, `:`, `<D-s>`, the pickers,
+  `<D-c>` (the
   page's) and the cursors after the first. A yank with no register named
   goes to the clipboard too (`Registers.toClipboard`): a view has no put.
 - **Read-only, not a session buffer.** A view is not a `BufferEntry` (a
@@ -5604,10 +5616,11 @@ MIT).
     `didShowCompletion`.
   - `<Tab>` accepts, and then runs the item's `command` (acceptance
     telemetry, per the README).
-  - `<D-Right>` accepts a word and sends `didPartiallyAcceptCompletion`
+  - `<D-Right>` (the Mac's) accepts a word and sends `didPartiallyAcceptCompletion`
     with `acceptedLength` from the start of `insertText`, as defined
     there.
-  - `<M-]>`/`<D-]>` and `<M-[>`/`<D-[>` cycle, and `<C-]>` dismisses.
+  - `<M-]>` and `<M-[>` cycle (and the Mac's `<D-]>` `<D-[>`), and
+    `<C-]>` dismisses.
   - A new request supersedes the last one (the server's cancel-previous
     rule). `<Esc>`, a move or a mode change sends `$/cancelRequest`
     ("strongly encouraged to eagerly cancel").
@@ -5628,8 +5641,8 @@ InlineItem[] }`: `insertText`, `range?`, `command?`, `filterText?`,
 - **The core** (`insert/inline.ts`): a character or IME commit a person
   typed in insert mode, with one cursor and a server providing
   `inlineCompletion`, calls `request()`; a macro, `:normal` and `.` ask
-  nothing. `<Tab>` (`insert/basic.ts`) accepts all of it, `<D-Right>` a
-  word; `<M-]>` `<D-]>` and `<M-[>` `<D-[>` cycle (asking when none is
+  nothing. `<Tab>` (`insert/basic.ts`) accepts all of it, `<D-Right>` (the
+  Mac's) a word; `<M-]>` and `<M-[>` (and the Mac's `<D-]>` `<D-[>`) cycle (asking when none is
   shown; without a server, `E: no language server for rust provides
 inline completion`); `<C-]>` dismisses. Accepting a line is on the port,
   on no key. A move (an input that moved the primary cursor without

@@ -435,29 +435,26 @@ describe("an extension's page and command as bound commands (decision 13)", () =
 
 	it("is checked as any binding is: a bad id or a repeated key is a problem", () => {
 		expect(
-			checkKeybindings(
-				[
-					{
-						keys: "<D-q><D-y>",
-						in: ["global"],
-						command: "show_page:me/pager",
-						args: [],
-					},
-					{
-						keys: "<D-q><D-u>",
-						in: ["global"],
-						command: "show_page:pager",
-						args: [],
-					},
-					{
-						keys: "<D-q><D-y>",
-						in: ["global"],
-						command: "show_page:me/other",
-						args: [],
-					},
-				],
-				"mac",
-			).map((problem) => problem.code),
+			checkKeybindings([
+				{
+					keys: "<D-q><D-y>",
+					in: ["global"],
+					command: "show_page:me/pager",
+					args: [],
+				},
+				{
+					keys: "<D-q><D-u>",
+					in: ["global"],
+					command: "show_page:pager",
+					args: [],
+				},
+				{
+					keys: "<D-q><D-y>",
+					in: ["global"],
+					command: "show_page:me/other",
+					args: [],
+				},
+			]).map((problem) => problem.code),
 		).toEqual(["unknown_command", "duplicate_key"]);
 	});
 });

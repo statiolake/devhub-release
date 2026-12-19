@@ -11,7 +11,7 @@ import {
   type CompletionSource,
 } from "./cmdlineComplete";
 
-const registry = builtinRegistry();
+const registry = builtinRegistry("mac");
 const listings: Record<string, { name: string; directory: boolean }[]> = {
   "/ws": [
     { name: "src", directory: true },

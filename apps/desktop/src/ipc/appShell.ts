@@ -13,6 +13,7 @@
  */
 
 import type { TaskCommandsWire } from "./extensionManifest.js";
+import type { BrowserPageFacts } from "../model/browserCommands.js";
 
 export const APP_SHELL_SCHEMA_VERSION = 1 as const;
 export const MAX_SAFE_JS_INTEGER = 9007199254740991 as const;
@@ -1078,6 +1079,12 @@ export interface AppSnapshotWire {
 	 * `recentlyClosed`; absent is not.
 	 */
 	readonly keysInPanes?: true;
+	/**
+	 * The page in front of the selected Workspace's browser, as its
+	 * commands ask (`model/browserCommands.ts`): main's, like
+	 * `recentlyClosed`; absent when the browser has no tab.
+	 */
+	readonly browserPage?: BrowserPageFacts;
 }
 
 /** A Smart Buttons box's distance from its pane's right and bottom edges. */

@@ -25,6 +25,7 @@ import {
 import type {
   ExtensionCommandWire,
   ExtensionInfoWire,
+  PageNoticeWire,
 } from "../../../ipc/extensionBroker";
 import type { JsonValue, RpcPeer } from "../../../ipc/extensionHost";
 import type { BoundCommands } from "../../core/execute";
@@ -67,8 +68,6 @@ export type PageStatus =
 
 /** What a drawn `codeView` or `diffView` gives its page: its Monaco's part. */
 export interface PageView {
-  /** The selection's text, in the view's lines alone (no number, no mark). */
-  selectedText(): string;
   /** A key for the view's read-only Vim (`viewKeys.ts`): taken, or a beep. */
   key(key: PageKey): "done" | "beep";
 }
@@ -91,6 +90,8 @@ export class ExtensionPage {
   readonly #frameFailures = new Map<string, string>();
   #status: PageStatus = { kind: "starting" };
   #badge: number | string | undefined;
+  /** The part's notices (`Page.setNotices`), as the broker checked them. */
+  #notices: readonly PageNoticeWire[] = [];
   #shown = false;
   #asking = false;
   readonly #listeners = new Set<() => void>();
@@ -123,6 +124,11 @@ export class ExtensionPage {
 
   get badge(): number | string | undefined {
     return this.#badge;
+  }
+
+  /** What the part says is wrong with the page, drawn among its page notices. */
+  get notices(): readonly PageNoticeWire[] {
+    return this.#notices;
   }
 
   /** The quick pick is asking: the page waits. */
@@ -300,6 +306,8 @@ export class ExtensionPage {
 
   failed(message: string): void {
     this.#status = { kind: "failed", message };
+    // What the part said is its run's: a part that is gone says nothing.
+    this.#notices = [];
     this.#changed();
   }
 
@@ -312,6 +320,11 @@ export class ExtensionPage {
 
   setBadge(badge: number | string | undefined): void {
     this.#badge = badge;
+    this.#changed();
+  }
+
+  setNotices(notices: readonly PageNoticeWire[]): void {
+    this.#notices = notices;
     this.#changed();
   }
 
@@ -329,10 +342,6 @@ export class ExtensionPage {
         this.act(effect.name, effect.item);
       } else if (effect.type === "ask") {
         void this.#ask(effect.question);
-      } else if (effect.type === "copy") {
-        const text = this.#views.get(effect.region)?.selectedText() ?? "";
-        // Nothing selected leaves the clipboard as it was.
-        if (text !== "") void this.surface.writeClipboard(text);
       } else if (effect.type === "view") {
         // A view not drawn yet (Monaco still loading) has no keys.
         const view = this.#views.get(effect.region);
@@ -428,7 +437,7 @@ export class PageSurface {
     }),
   };
   /**
-   * The system clipboard (a view's `<D-c>`): the Editor page's, as `"+y`
+   * The system clipboard (a view's copy and yank): the Editor page's, as `"+y`
    * writes it, or the page host's bridge. Set by the surface's owner.
    */
   writeClipboard: (text: string) => Promise<void> = () =>
@@ -467,6 +476,9 @@ export class PageSurface {
     });
     rpc.on("page/badge", ({ pageId, badge }) => {
       this.#pages.get(pageId)?.setBadge(badge ?? undefined);
+    });
+    rpc.on("page/notices", ({ pageId, notices }) => {
+      this.#pages.get(pageId)?.setNotices(notices);
     });
     rpc.on("frame/post", ({ pageId, frame, message }) => {
       this.#pages.get(pageId)?.framePosted(frame, message as Json);

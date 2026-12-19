@@ -36,6 +36,11 @@
 
 import type { TogglePlace } from "../../model/intents.js";
 import type { BrowserOpener } from "../../model/fileOpeners.js";
+import {
+	browserCommandAvailable,
+	isBrowserCommand,
+	type BrowserCommandId,
+} from "../../model/browserCommands.js";
 import { type TerminalAccess } from "../../model/terminalModes.js";
 import { moveAgent, moveWorkspace } from "../../model/workspaceOrder.js";
 import { formatDevhubLink } from "../../model/devhubLink.js";
@@ -131,7 +136,16 @@ export type ChordEffect =
 			readonly kind: "toggle-browser-file-sending";
 			readonly workspaceId: string;
 	  }
-	| { readonly kind: "browser-pick-element"; readonly workspaceId: string }
+	/**
+	 * A browser pane's act (`BrowserCommandId`) on the page in front of the
+	 * Workspace's browser; its owner says whether it took the key (`Esc`
+	 * with nothing under way is the page's own).
+	 */
+	| {
+			readonly kind: "browser";
+			readonly workspaceId: string;
+			readonly command: BrowserCommandId;
+	  }
 	| { readonly kind: "toggle-terminal-agents"; readonly workspaceId: string }
 	| {
 			readonly kind: "set-terminal-access";
@@ -183,7 +197,6 @@ export type ChordEffect =
 	| { readonly kind: "reopen-in-container"; readonly workspaceId: string }
 	/** A window of its terminal in the container (`DevHub: Open Container Terminal`). */
 	| { readonly kind: "open-container-terminal"; readonly workspaceId: string }
-	| { readonly kind: "toggle-file-tree"; readonly workspaceId: string }
 	| { readonly kind: "terminal-scroll-mode"; readonly workspaceId: string }
 	/** Hand the Agent to the orchestrator. */
 	| { readonly kind: "manage-agent"; readonly agentId: string }
@@ -348,7 +361,7 @@ function everyTab(snapshot: AppSnapshotWire): readonly TabOf<string, string>[] {
  * Workspace's pages, so a command on the Workspace in view acts on it there
  * as from any Workspace's terminal or editor.
  */
-function selectedWorkspace(
+export function selectedWorkspace(
 	snapshot: AppSnapshotWire,
 ): WorkspaceWire | undefined {
 	const context = snapshot.selection.context;
@@ -526,6 +539,14 @@ export function resolveChord(
 			: undefined;
 	}
 
+	if (isBrowserCommand(commandId)) {
+		// The page in front of the Workspace's browser, when its act would
+		// do something there: the one predicate the toolbar's buttons read.
+		if (!workspace || !browserCommandAvailable(commandId, snapshot.browserPage))
+			return undefined;
+		return { kind: "browser", workspaceId: workspace.id, command: commandId };
+	}
+
 	switch (commandId) {
 		case "forward_prefix":
 			// Handled by the router before anything is resolved.
@@ -627,11 +648,6 @@ export function resolveChord(
 			)
 				return undefined;
 			return { kind: "manage-workspace", workspaceId: workspace.id };
-
-		case "toggle_file_tree":
-			return workspace
-				? { kind: "toggle-file-tree", workspaceId: workspace.id }
-				: undefined;
 
 		case "detach_page":
 			return workspace
@@ -848,10 +864,6 @@ export function resolveChord(
 				workspaceId: workspace.id,
 				access: commandId.slice("terminal_access_".length) as TerminalAccess,
 			};
-
-		case "browser_pick_element":
-			if (!workspace) return undefined;
-			return { kind: "browser-pick-element", workspaceId: workspace.id };
 
 		case "toggle_markdown_preview":
 			if (!workspace) return undefined;

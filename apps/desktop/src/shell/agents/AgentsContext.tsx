@@ -27,6 +27,7 @@ import type {
   OrchestratorBoardWire,
   RepositoryStatusWire,
 } from "../../ipc/contract";
+import type { AgentFailureRemedy } from "../../model/agentFailureNotice";
 import { usePublishedStore } from "../model/publishedValue";
 import { shellBridge } from "../window/bridge";
 import { documentModel, type Model, type Part } from "../model/documentModel";
@@ -47,6 +48,11 @@ export interface AgentsValue {
     agentId: string,
     actionId: string,
   ) => Promise<AppOutcome>;
+  /** A remedy pressed on an Agent's failure notice (`model/agentFailureNotice.ts`), carried out in main. */
+  readonly answerAgentFailure: (
+    agentId: string,
+    remedy: AgentFailureRemedy,
+  ) => Promise<void>;
   /** Hand a failure to main. What arrived is never raised again. */
   readonly reportFailure: (error: unknown) => void;
   /** The Orchestrator board, for the Orchestrator screen. */
@@ -93,6 +99,8 @@ function modelSource(): AgentsSource {
       model.applySnapshot(outcome.snapshot);
       return outcome;
     },
+    answerAgentFailure: (agentId: string, remedy: AgentFailureRemedy) =>
+      bridge.answerAgentFailure(agentId, remedy),
     reportFailure: model.raise,
   };
   let held: { from: Model; value: AgentsValue } | undefined;

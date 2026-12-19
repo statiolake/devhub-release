@@ -203,7 +203,7 @@ describe("the kind cards", () => {
     // adds to its first button, chosen by what it is about — never a kind
     // named (statiolake/project-items#194).
     expect(charterKinds()).toMatch(
-      /^\*\*エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い \(言葉とボタン\) で、答えはリーダーに届く \(DevHub が規則で済ませるボタンだけの答え、たとえば task done への「完了」だけは届かない\)。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ\*\*/u,
+      /^\*\*エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い \(言葉とボタン\) で、答えはリーダーに届く \(DevHub の規則がその先まで済ませるボタンを言葉なしで押しただけの答え — 「完了」・「上限回復まで待つ」・「閉じて開き直す」・「できない」 — は届かない\)。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ\*\*/u,
     );
     expect(charterKinds()).toContain(askHow());
     expect(charterKinds()).toContain("種類を名前で選ぶことはない");

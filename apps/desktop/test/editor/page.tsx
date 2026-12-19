@@ -15,6 +15,9 @@
  * gives: `statusKey`), in the document but not drawn: the Editor's area is
  * the whole page here, so the bar has no band of its own. It is as wide
  * as it needs, so no item leaves for want of room.
+ *
+ * The Editor pages' notices are connected to nowhere: the probe reads what
+ * they say (`fileNotices`).
  */
 
 import { createRoot } from "react-dom/client";
@@ -37,6 +40,9 @@ import { setPersonBindings } from "../../src/editor/page/personKeymap";
 import { editorTreeOptions } from "../../src/shell/window/editorTree";
 import { paneSlot } from "../../src/shell/window/slots";
 import { StatusBar } from "../../src/shell/statusBar/StatusBar";
+import { connectPageNotices } from "../../src/shell/pageNotices/registry";
+import { listenPageDrops } from "../../src/shell/pageDrops/router";
+import { dropPageProps } from "../../src/shell/pageDrops/registry";
 import { leaves, layOutPixels, pageOf } from "../../src/model/layoutTree";
 import "../../src/shell/styles/tokens.css";
 // The window's document wears these too: the one picker's look.
@@ -58,6 +64,7 @@ const window_ =
       | "onWindowArrangement"
       | "getWindowArrangement"
       | "paneAct"
+      | "pathForFile"
     >
   >("window");
 // As the window's document's entry does (`shell/main.tsx`).
@@ -73,6 +80,9 @@ window_.onEditorTheme((wire) => {
 });
 // The person's bindings, heard once by the document (`ShellDocument`).
 window_.onEditorKeybindings(setPersonBindings);
+// Every drag of paths, handed to the page under the pointer, as the
+// window's document does (`ShellDocument`).
+listenPageDrops({ pathForFile: (file) => window_.pathForFile(file) });
 const root = document.getElementById("root");
 if (root === null) throw new Error("the Editor's test page has no #root");
 root.style.cssText = "position: fixed; inset: 0;";
@@ -114,6 +124,13 @@ function drawBar(subject: string | undefined): void {
   );
 }
 drawBar(undefined);
+// The Editor pages' notices are said nowhere here (the window's document
+// says them as DevHub's notices): the probe reads what they say
+// (`fileNotices`).
+connectPageNotices({
+  tellPageNotices: () => undefined,
+  onPageNoticePress: () => () => undefined,
+});
 
 /** Each editor place's slot on screen, by its subject (the window's number). */
 const slots = new Map<string, HTMLElement>();
@@ -161,6 +178,11 @@ function layPlaces(): void {
     if (element === undefined) {
       element = document.createElement("div");
       element.className = "editor-test-place";
+      // A page a drop lands on, as `PageApp`'s is (`pageDrops/router.ts`).
+      for (const [name, value] of Object.entries(
+        dropPageProps(statusKey(subject)),
+      ))
+        element.setAttribute(name, value);
       places.append(element);
       slots.set(subject, element);
     }

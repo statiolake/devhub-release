@@ -36,7 +36,6 @@ import {
   type CompactionEntry,
   type Denial,
   type ImageRef,
-  type LimitResume,
   type NoticeEntry,
   type PendingRequest,
   type PlanStep,
@@ -65,7 +64,6 @@ import {
   type EntryTree,
 } from "./entryTree";
 import { RewindIcon } from "./icons";
-import { clockTime } from "../../model/clockTime";
 import { Markdown } from "./Markdown";
 import { EntryIssueEvidence } from "./issueHistory";
 import { LinkedText } from "./LinkedText";
@@ -1036,65 +1034,6 @@ export function CompactingView() {
       </div>
     </div>
   );
-}
-
-/**
- * What DevHub will do about the usage limit the conversation stopped at
- * (`Transcript.limitResume`): one quiet line at its end, as the CLI's own
- * information is, with the one thing that can be done about it — Cancel the
- * message that is to go on, or Dismiss the line that says why none will. A
- * write that failed keeps a warning's weight.
- */
-export function LimitResumeView({ resume }: { readonly resume: LimitResume }) {
-  const { cancelLimitResume, reportFailure } = useConversationActions();
-  const [text, level, action] = limitResumeLine(resume, Date.now());
-  return (
-    <div
-      className="conversation-entry"
-      data-kind="limit-resume"
-      data-entry-id="limit-resume"
-    >
-      <div className="conversation-notice" data-level={level}>
-        <NoticeMark level={level} />
-        <span className="conversation-notice-text">{text}</span>
-        <button
-          type="button"
-          className="mac-button conversation-notice-action"
-          data-size="small"
-          onClick={() => void cancelLimitResume().catch(reportFailure)}
-        >
-          {action}
-        </button>
-      </div>
-    </div>
-  );
-}
-
-/** The line's words, its level, and what its button says. */
-export function limitResumeLine(
-  resume: LimitResume,
-  now: number,
-): readonly [string, "info" | "warning", "キャンセル" | "閉じる"] {
-  switch (resume.kind) {
-    case "scheduled":
-      return [
-        `レート制限中 — ${clockTime(resume.at, now)} に再開`,
-        "info",
-        "キャンセル",
-      ];
-    case "unscheduled":
-      return [
-        `レート制限中 — 自動では再開しない: ${resume.reason}`,
-        "info",
-        "閉じる",
-      ];
-    case "failed":
-      return [
-        `レート制限中 — 再開できませんでした: ${resume.failure}`,
-        "warning",
-        "閉じる",
-      ];
-  }
 }
 
 // ---------------------------------------------------------------------------

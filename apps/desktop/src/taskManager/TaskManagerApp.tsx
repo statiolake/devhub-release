@@ -38,6 +38,9 @@ import "../shell/styles/windowBackground.css";
 import "../shell/styles/macos.css";
 import "./taskManager.css";
 import { failureWords, subscribeToUnhandled } from "../shell/failure";
+import { StatusPage } from "../shell/statusBar/registry";
+import { usePageNotices } from "../shell/pageNotices/registry";
+import { PageNoticesHere } from "../shell/pageNotices/PageNoticesHere";
 
 /** How often a visible window asks again. */
 export const REFRESH_MS = 2_000;
@@ -347,7 +350,20 @@ function Row({
   );
 }
 
+/**
+ * The window: one page, whose notices it says itself, at its top right
+ * (`PageNoticesHere`).
+ */
 export function TaskManagerApp({ client }: { client: TaskManagerApi }) {
+  return (
+    <StatusPage.Provider value="task-manager">
+      <TaskManagerWindow client={client} />
+      <PageNoticesHere />
+    </StatusPage.Provider>
+  );
+}
+
+function TaskManagerWindow({ client }: { client: TaskManagerApi }) {
   // The one place this window says a failure: what it asked of main and was
   // refused, said where the person asked it, and anything else this page let
   // go of. Not on the shell window's notices, which may be behind this window.
@@ -465,6 +481,22 @@ export function TaskManagerApp({ client }: { client: TaskManagerApi }) {
     [client, rows, selected, toggle],
   );
 
+  usePageNotices(
+    "task-manager",
+    message === undefined
+      ? []
+      : [
+          {
+            key: "failed",
+            level: "error",
+            summary: message,
+            close: () => {
+              setMessage(undefined);
+            },
+          },
+        ],
+  );
+
   return (
     <div className="tm-window">
       <header className="tm-toolbar">
@@ -566,21 +598,6 @@ export function TaskManagerApp({ client }: { client: TaskManagerApi }) {
             ))}
           </div>
         </>
-      )}
-      {message === undefined ? null : (
-        <footer className="tm-message" role="status">
-          <span>{message}</span>
-          <button
-            type="button"
-            className="mac-button"
-            data-kind="quiet"
-            onClick={() => {
-              setMessage(undefined);
-            }}
-          >
-            閉じる
-          </button>
-        </footer>
       )}
     </div>
   );

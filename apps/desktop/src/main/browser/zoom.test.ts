@@ -1,23 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-	browserZoomKey,
-	nextBrowserZoom,
-	readKeptZoom,
-	zoomSite,
-} from "./zoom.js";
-
-const key = (
-	code: string,
-	mods: Partial<Record<"meta" | "control" | "alt" | "shift", boolean>> = {},
-) => ({
-	type: "keyDown",
-	code,
-	meta: false,
-	control: false,
-	alt: false,
-	shift: false,
-	...mods,
-});
+import { nextBrowserZoom, readKeptZoom, zoomSite } from "./zoom.js";
 
 describe("a page's zoom in DevHub's browser", () => {
 	it("steps along Chrome's ladder, clamped at its ends, and resets to 1", () => {
@@ -38,31 +20,6 @@ describe("a page's zoom in DevHub's browser", () => {
 		expect(zoomSite("about:blank")).toBeUndefined();
 		expect(zoomSite("data:text/html,x")).toBeUndefined();
 		expect(zoomSite("not a url")).toBeUndefined();
-	});
-
-	it("takes a browser's zoom keys by the physical key, Cmd on the Mac and Ctrl elsewhere", () => {
-		expect(browserZoomKey(key("Equal", { meta: true }), true)).toBe("in");
-		expect(
-			browserZoomKey(key("Equal", { meta: true, shift: true }), true),
-		).toBe("in");
-		expect(
-			browserZoomKey(key("Minus", { meta: true, shift: true }), true),
-		).toBe("in");
-		expect(browserZoomKey(key("Minus", { meta: true }), true)).toBe("out");
-		expect(browserZoomKey(key("Digit0", { meta: true }), true)).toBe("reset");
-		expect(browserZoomKey(key("Digit0", { control: true }), false)).toBe(
-			"reset",
-		);
-		expect(
-			browserZoomKey(key("Digit0", { control: true }), true),
-		).toBeUndefined();
-		expect(
-			browserZoomKey(key("Minus", { meta: true, alt: true }), true),
-		).toBeUndefined();
-		expect(browserZoomKey(key("Minus"), true)).toBeUndefined();
-		expect(
-			browserZoomKey({ ...key("Minus", { meta: true }), type: "keyUp" }, true),
-		).toBeUndefined();
 	});
 
 	it("reads back only factors on the ladder, never 1, per Workspace and site", () => {

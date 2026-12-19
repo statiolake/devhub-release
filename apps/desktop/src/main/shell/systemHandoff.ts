@@ -17,9 +17,15 @@
  *   one — and each such ask is said with the page and frame it came from.
  *   The handler a profile sets (`browser/session.ts`) still hears it, to hand
  *   the link to the person's question.
+ * - `holdEverySession` also says every navigation of any page of the process,
+ *   in any frame, browser- or page-started, to another app's scheme, as it
+ *   starts: so a launch with neither line above is known to have come from
+ *   no navigation DevHub's Chromium made (#370), and one from a page that is
+ *   no tab (no guard of a tab's heard it) is seen with its page.
  */
 
 import { electron } from "../electron.js";
+import { pageNavigable } from "../browser/session.js";
 
 /** One thing handed (or asked to be handed) to the system, as said. */
 export interface Handoff {
@@ -124,13 +130,73 @@ export function holdSession(session: Electron.Session): void {
 /**
  * Hold every session DevHub's process makes, at its creation
  * (`session-created`), and the default one: called before `ready`, so no
- * session can load a page before it is held.
+ * session can load a page before it is held. Every page made from then on
+ * (`web-contents-created`) has its navigations to another app said.
  */
 export function holdEverySession(app: Electron.App): void {
 	app.on("session-created", (session) => {
 		holdSession(session);
 	});
+	app.on("web-contents-created", (_event, contents) => {
+		watchContents(contents);
+	});
 	app.once("ready", () => {
 		holdSession(electron.session.defaultSession);
+	});
+}
+
+/**
+ * The line said when a navigation of `contents` to another app's scheme
+ * starts (`holdEverySession`); `undefined` for every other one. A
+ * page whose session is not held is the anomaly: Electron would let
+ * Chromium launch the app, unsaid.
+ */
+export function navigationLine(
+	navigation: {
+		readonly url: string;
+		readonly isMainFrame: boolean;
+		readonly isSameDocument: boolean;
+		readonly frameUrl?: string;
+		readonly initiator?: string;
+	},
+	page: string,
+	sessionHeld: boolean,
+): string | undefined {
+	if (navigation.isSameDocument) return undefined;
+	if (pageNavigable(navigation.url) !== "external") return undefined;
+	const frame = navigation.isMainFrame
+		? "the main frame"
+		: `a subframe (${navigation.frameUrl ?? "?"})`;
+	const by =
+		navigation.initiator === undefined
+			? "with no initiating frame (the browser's, or one gone)"
+			: `started by the page ${navigation.initiator || "(opaque origin)"}`;
+	return `[devhub] handoff: a navigation to ${navigation.url} starts in ${page}, ${frame}, ${by}${sessionHeld ? "" : "; its session is NOT held: Chromium would launch the app unasked"}`;
+}
+
+function watchContents(contents: Electron.WebContents): void {
+	contents.on("did-start-navigation", (details) => {
+		const { frame, initiator } = details;
+		const sessionHeld = held.has(contents.session);
+		const line = navigationLine(
+			{
+				url: details.url,
+				isMainFrame: details.isMainFrame,
+				isSameDocument: details.isSameDocument,
+				...(frame === null || frame.isDestroyed()
+					? {}
+					: { frameUrl: frame.url }),
+				...(initiator === undefined ||
+				initiator === null ||
+				initiator.isDestroyed()
+					? {}
+					: { initiator: initiator.origin }),
+			},
+			`${pageOf(contents)} (${contents.getType()})`,
+			sessionHeld,
+		);
+		if (line === undefined) return;
+		if (sessionHeld) console.log(line);
+		else console.error(line);
 	});
 }

@@ -1,29 +1,26 @@
 /**
- * The pickers (`docs/editor-tasks.md` Wave P, P1): files (`<D-e>`), the
- * buffers (`<D-t>`), live grep (`<D-f>`), and the last picker again (`<D-s>`), in normal mode
- * with nothing pending: the dotfiles' keys, which replace Vim's there
- * (`CTRL-E` scrolls in Vim; U1 leaves it to Wave P).
- *
- * The keys are the page's, taken before the engine (`fromEditor`), as the
- * file tree's `<C-b>` is: opening a picker is not a command of a window,
- * and the session port reaches no page UI. While a picker is open it is
- * the one picker (`shell/components/shell/Picker.tsx`), its keys the one
- * table's: typing edits the query with the command line's input keys,
- * `<C-n> <C-p> <Down> <Up>` move, `<CR>` opens in the current window,
- * `<D-CR>` in a split to the right (`:vs`),
- * `<D-S-CR>` in one below (`:sp`), `<Esc>`
- * closes.
+ * The pickers (`docs/editor-tasks.md` Wave P, P1): files, the buffers, live
+ * grep, and the last picker again, opened by the Editor's entries in normal
+ * mode (`core/actions/pickers.ts`: their keys by platform, the Mac's
+ * `<D-e>` `<D-t>` `<D-f>` `<D-s>`) through the engine's pickers port
+ * (`CommandContext.pickers`, set by `mount.tsx`). While a picker is open it
+ * is the one picker (`shell/components/shell/Picker.tsx`), its keys the
+ * `picker` place's of the one table: typing edits the query with the
+ * command line's input keys, `<C-n> <C-p> <Down> <Up>` move, `<CR>` opens
+ * in the current window, `picker:alternate` (`<D-CR>` on the Mac,
+ * `<C-CR>` on Windows and Linux) in a split to the right (`:vs`),
+ * `picker:split` in one below (`:sp`), `<Esc>` closes.
  *
  * The files come from main's search on the Workspace's machine (P0,
  * `main/editorHost/search.ts`): one search per page, so events of another
  * search id are not this picker's. A closed picker is kept as it was
- * (query, items, the row it was on) for `<D-s>`.
+ * (query, items, the row it was on) for the resume.
  *
- * **Live grep** (P2, `<D-f>`): each change of the query runs P0's grep
+ * **Live grep** (P2): each change of the query runs P0's grep
  * again, 120 ms after the last keystroke (the one picker's pause before
  * `onQueryChange`; the run before it cancelled);
  * the old rows stay until the new search answers. `<CR>` opens at the
- * match. `<D-l>` sends the query as a whole grep to a result list: a
+ * match. `picker:send` (`<D-l>`, `<C-l>`) sends the query as a whole grep to a result list: a
  * read-only buffer of `rg --vimgrep` lines in a split below, in which
  * `<CR>` opens the line's match in the Editor window last used, as Vim's
  * quickfix (`resultKey`). The quickfix list itself is later.
@@ -74,7 +71,7 @@ import type { PreviewTarget } from "./preview";
 /** How long the live grep waits after a keystroke before it searches. */
 export const GREP_DEBOUNCE = 120;
 
-/** `<D-l>`'s whole grep: its search, the query, where it was sent from, the matches so far. */
+/** `picker:send`'s whole grep: its search, the query, where it was sent from, the matches so far. */
 interface Collecting {
   readonly id: number;
   readonly query: GrepQuery;
@@ -102,7 +99,7 @@ export function openIn(choice: {
 
 /**
  * An open picker: its source's candidates and how its search stands, and
- * the query and the row as the one picker last said them (what `<C-s>`
+ * the query and the row as the one picker last said them (what the resume
  * opens again).
  */
 export interface OpenPicker {
@@ -118,14 +115,6 @@ export interface OpenPicker {
 
 const LOADING: PickerStatus = { loading: true, capped: false };
 const DONE: PickerStatus = { loading: false, capped: false };
-
-/** The keys of normal mode that open a picker. */
-const OPENERS: ReadonlyMap<Key, PickerSource | "resume"> = new Map([
-  ["<D-e>", "files"],
-  ["<D-f>", "grep"],
-  ["<D-t>", "buffers"],
-  ["<D-s>", "resume"],
-]);
 
 export class Pickers {
   /** The open picker, or `undefined`. */
@@ -145,7 +134,7 @@ export class Pickers {
   /** grep: the query's regex (a match's length), the debounce, and whether the rows await a new search. */
   private grepRegex: RegExp | undefined;
   private replacing = false;
-  /** `<D-l>`'s whole grep, while it runs. */
+  /** `picker:send`'s whole grep, while it runs. */
   private collecting: Collecting | undefined;
 
   constructor(
@@ -201,19 +190,6 @@ export class Pickers {
 
   // ---- opening -------------------------------------------------------------------
 
-  /**
-   * A key typed in a window: `<D-e>` `<D-t>` `<D-f>` `<D-s>` open a picker when the
-   * window is in normal mode with nothing pending (no count, no operator,
-   * no question of `:s///c`), no command line. True when it was taken.
-   */
-  fromEditor(key: Key): boolean {
-    const opener = OPENERS.get(key);
-    if (opener === undefined || !this.editorIdle()) return false;
-    if (opener === "resume") this.resume();
-    else this.show(opener);
-    return true;
-  }
-
   show(source: PickerSource): void {
     this.cancelSearch();
     if (source === "buffers") {
@@ -249,7 +225,7 @@ export class Pickers {
     this.opened("symbols", symbolItems(symbols, path));
   }
 
-  /** `<C-s>`: the last picker as it was closed. */
+  /** The resume (`pickResume`): the last picker as it was closed. */
   resume(): void {
     // Nothing to resume: the key does nothing.
     if (this.last === undefined) return;
@@ -313,7 +289,7 @@ export class Pickers {
     if (!isFailed(step)) this.controller.focus();
   }
 
-  /** Closed, with the query it had: kept as it was for `<C-s>`. */
+  /** Closed, with the query it had: kept as it was for the resume. */
   close(query?: string): void {
     if (!this.now) return;
     this.replacing = false;
@@ -422,7 +398,7 @@ export class Pickers {
   }
 
   /**
-   * `<D-l>`: the query as a whole grep, its matches to a result list. An
+   * `picker:send`: the query as a whole grep, its matches to a result list. An
    * empty query does nothing (`lib/grep.lua`'s `send_to_rg`).
    */
   send(typed: string): void {
@@ -569,8 +545,8 @@ export class Pickers {
 }
 
 /**
- * The buffers `<D-t>` lists: the listed ones, the current window's
- * alternate first (so `<D-t><CR>` is `CTRL-^`), then the others by number,
+ * The buffers `pickBuffers` lists: the listed ones, the current window's
+ * alternate first (so opening it and `<CR>` is `CTRL-^`), then the others by number,
  * the current buffer last.
  */
 export function bufferItems(session: Session): PickerItem[] {

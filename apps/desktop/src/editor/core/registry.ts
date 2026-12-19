@@ -18,7 +18,10 @@
  *
  * **The keymap** (`Registry.keymap`) has one table per mode: normal,
  * visual, operator-pending, the text objects after `i`/`a`, insert,
- * replace. It is checked when the registry is made, and any of these throws:
+ * replace, for the platform the registry is made for: an entry's key may
+ * name its platforms (`EntryKey`, read by `appliesOn` as a row of the
+ * person's is), and one for another platform is left out. It is checked
+ * when the registry is made, and any of these throws:
  *
  * - a key that is not in the canonical form (`keys.ts`);
  * - two entries on one key in one table, unless both are bound only while
@@ -72,12 +75,14 @@ import type {
   ObjectKind,
 } from "./parser";
 import {
+  appliesOn,
   commandOwner,
   editorCommandOf,
   KEYS_COMMAND,
   parseFedKeys,
   type EditorMode,
 } from "../../model/keybindings";
+import type { Platform } from "../../model/keyNotation";
 import { RESERVED } from "./parser";
 import {
   editorSetting,
@@ -109,10 +114,42 @@ export type CharCount =
       readonly chars: readonly string[];
     }) => number);
 
+/**
+ * One of an entry's keys: a row of the one table (`model/keybindings.ts`
+ * `KeybindingSpec`) without its command, which is the entry. Keys alone
+ * are its keys in every mode of the entry's, on every platform; `on` names
+ * the platforms they are for (`appliesOn`, the test of a person's row
+ * too): `<D-v>` on the Mac, `<C-v>` on Windows and Linux; `in`, the modes
+ * of the entry's they are in (a mode it has not throws): the Mac's `<D-s>`
+ * writes in visual mode, where normal mode's opens the last picker.
+ */
+export type EntryKey =
+  | string
+  | {
+      readonly keys: string;
+      readonly on?: readonly Platform[];
+      readonly in?: readonly KeymapMode[];
+    };
+
+/** A key of the Mac's alone (a chord of Command's). */
+export function onMac(keys: string): EntryKey {
+  return { keys, on: ["mac"] };
+}
+
+/** A key of Windows' and Linux's (a chord of Control's, where the Mac has Command's). */
+export function offMac(keys: string): EntryKey {
+  return { keys, on: ["windows", "linux"] };
+}
+
+/** An entry's key as notation, whatever platforms it is for. */
+export function keyNotation(key: EntryKey): string {
+  return typeof key === "string" ? key : key.keys;
+}
+
 interface Keyed {
   readonly id: string;
   /** Key sequences in Vim notation, each in the canonical form: `"w"`, `"gg"`, `"<C-w>j"`. */
-  readonly keys: readonly string[];
+  readonly keys: readonly EntryKey[];
   readonly when?: When;
 }
 
@@ -276,7 +313,7 @@ export interface ExSpec {
    * What its argument's word completes as. `"extension"` is an extension's
    * subcommand and what its part completes after it (`CompletionSource.extension`).
    */
-  readonly complete?: "file" | "option" | "buffer" | "extension";
+  readonly complete?: "file" | "option" | "buffer" | "extension" | "encoding";
   run(ctx: ExContext, command: ExCommand): void;
 }
 
@@ -569,6 +606,27 @@ function lookupIn(
   return { kind: "none" };
 }
 
+/** The keymap's modes an entry's keys are bound in (`buildKeymap`). */
+function entryModes(entry: Entry): readonly KeymapMode[] {
+  switch (entry.kind) {
+    case "motion":
+      return entry.modes ?? ["normal", "visual", "operatorPending"];
+    case "textObject":
+      return entry.bare === true
+        ? ["operatorPending", "visual"]
+        : ["textObject"];
+    case "operator":
+      return entry.modes ?? ["normal", "visual"];
+    case "action":
+    case "alias":
+      return entry.modes ?? ["normal"];
+    case "insert":
+      return entry.modes ?? ["insert", "replace"];
+    default:
+      return [];
+  }
+}
+
 /** The keymap's mode of a place of the Editor's (`model/keybindings.ts`). */
 function keymapModeOf(place: EditorMode): KeymapMode {
   return place === "operator" ? "operatorPending" : place;
@@ -627,6 +685,8 @@ function parseEntryKeys(
 
 export class Registry {
   readonly entries: readonly Entry[];
+  /** The platform its keymap is for: an entry's key for others is left out. */
+  readonly platform: Platform;
   readonly keymap: Keymap;
   private readonly byKind = new Map<string, Map<string, Entry>>();
   private readonly exNames: ExEntry[] = [];
@@ -636,8 +696,9 @@ export class Registry {
   /** The keymap's tables, DevHub's defaults (`withBindings` starts from them). */
   private defaultTables: Tables | undefined;
 
-  constructor(entries: readonly Entry[]) {
+  constructor(entries: readonly Entry[], platform: Platform) {
     this.entries = entries;
+    this.platform = platform;
     for (const entry of entries) {
       if (!isEntry(entry)) {
         throw new Error(`registry: ${JSON.stringify(entry)} is not an entry`);
@@ -668,10 +729,10 @@ export class Registry {
     const keyOf = (e: Entry) =>
       `${e.kind}:${e.kind === "ex" || e.kind === "option" ? e.name : e.id}`;
     const replaced = new Set(entries.map(keyOf));
-    return new Registry([
-      ...this.entries.filter((e) => !replaced.has(keyOf(e))),
-      ...entries,
-    ]);
+    return new Registry(
+      [...this.entries.filter((e) => !replaced.has(keyOf(e))), ...entries],
+      this.platform,
+    );
   }
 
   private get<K extends Entry["kind"]>(
@@ -790,10 +851,25 @@ export class Registry {
       )
         continue;
       const source = `${entry.kind} ${entry.id}`;
-      for (const notation of entry.keys) {
-        const keys = parseEntryKeys(entry, notation);
-        const add = (mode: KeymapMode, binding: Binding, chars?: CharCount) =>
-          table(mode).add(keys, { binding, when: entry.when, chars, source });
+      for (const one of entry.keys) {
+        // Every key is checked, whatever platform it is for.
+        const keys = parseEntryKeys(entry, keyNotation(one));
+        const only = typeof one === "string" ? undefined : one.in;
+        // Every key's modes are checked too, whatever platform it is for.
+        const strange = only?.filter((m) => !entryModes(entry).includes(m));
+        if (strange !== undefined && strange.length > 0) {
+          throw new Error(
+            `registry: ${source} has the key ${keyNotation(one)} in ${strange.join(", ")}, not a mode of its (${entryModes(entry).join(", ")})`,
+          );
+        }
+        const here = (mode: KeymapMode) =>
+          only === undefined || only.includes(mode);
+        if (typeof one !== "string" && !appliesOn(one.on, this.platform))
+          continue;
+        const add = (mode: KeymapMode, binding: Binding, chars?: CharCount) => {
+          if (here(mode))
+            table(mode).add(keys, { binding, when: entry.when, chars, source });
+        };
         switch (entry.kind) {
           case "motion": {
             const binding: Binding = {
@@ -827,7 +903,7 @@ export class Registry {
             };
             const chars = entry.charsAfterTarget;
             const modes = entry.modes ?? ["normal", "visual"];
-            if (modes.includes("normal")) {
+            if (modes.includes("normal") && here("normal")) {
               later.push({
                 keys,
                 candidate: { binding, when: entry.when, chars, source },
@@ -855,16 +931,17 @@ export class Registry {
             };
             for (const m of entry.modes ?? ["normal"]) {
               if (m === "normal") {
-                later.push({
-                  keys,
-                  candidate: {
-                    binding,
-                    when: entry.when,
-                    chars: entry.chars,
-                    source,
-                  },
-                  entry,
-                });
+                if (here(m))
+                  later.push({
+                    keys,
+                    candidate: {
+                      binding,
+                      when: entry.when,
+                      chars: entry.chars,
+                      source,
+                    },
+                    entry,
+                  });
               } else add(m, binding, entry.chars);
             }
             break;
@@ -891,11 +968,12 @@ export class Registry {
             };
             for (const m of entry.modes ?? ["normal"]) {
               if (m === "normal") {
-                later.push({
-                  keys,
-                  candidate: { binding, when: entry.when, source },
-                  entry,
-                });
+                if (here(m))
+                  later.push({
+                    keys,
+                    candidate: { binding, when: entry.when, source },
+                    entry,
+                  });
               } else add(m, binding);
             }
             break;

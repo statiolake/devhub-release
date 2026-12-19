@@ -25,14 +25,11 @@ import {
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   EMPTY_SESSION,
-  applyEvent,
   entryId,
   type ConversationEvent,
-  type LimitResume,
   type UserEntry,
 } from "../../model/conversation";
 import { COPIED_MS } from "./CopyButton";
-import { limitResumeLine } from "./EntryView";
 import {
   draw,
   entry,
@@ -1273,91 +1270,5 @@ describe("size", () => {
     const surface = /\.conversation-surface \{([^}]*)\}/u.exec(sheet)?.[1];
     expect(surface).toContain("font-size: var(--text-body);");
     expect(surface).toContain("line-height: var(--leading);");
-  });
-});
-
-describe("what DevHub will do about a usage limit", () => {
-  const stopped = (resume: LimitResume) =>
-    applyEvent(
-      transcriptOf([
-        put(user("u1", "go")),
-        put(turnEnd("t1", "failed", { limit: { resetsAt: 1 } })),
-      ]),
-      { type: "limit-resume", resume },
-    );
-
-  it("is one quiet line at the end, with a Cancel that cancels it", async () => {
-    const at = new Date(2026, 8, 29, 16, 50).getTime();
-    vi.useFakeTimers({ now: at - 3_600_000, toFake: ["Date"] });
-    const actions = fakeActions();
-    draw(stopped({ kind: "scheduled", at }), actions);
-    const line = entry("limit-resume");
-    expect(line.querySelector(".conversation-notice")).toHaveAttribute(
-      "data-level",
-      "info",
-    );
-    expect(line).toHaveTextContent("レート制限中 — 16:50 に再開");
-    expect(topLevel().at(-1)).toBe(line);
-    fireEvent.click(within(line).getByRole("button", { name: "キャンセル" }));
-    await waitFor(() => {
-      expect(actions.cancelLimitResume).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  it("gives a resume a day off its date as well", () => {
-    const now = new Date(2026, 8, 29, 9, 0).getTime();
-    expect(
-      limitResumeLine(
-        { kind: "scheduled", at: new Date(2026, 9, 3, 16, 50).getTime() },
-        now,
-      )[0],
-    ).toMatch(/^レート制限中 — \S+ 16:50 に再開$/);
-  });
-
-  it("says why nothing will be written, and a failure with a warning's weight, each dismissed", async () => {
-    const actions = fakeActions();
-    draw(
-      stopped({
-        kind: "unscheduled",
-        reason: "the CLI did not say when the limit resets",
-      }),
-      actions,
-    );
-    expect(entry("limit-resume")).toHaveTextContent(
-      "レート制限中 — 自動では再開しない: the CLI did not say when the limit resets",
-    );
-    cleanup();
-    draw(stopped({ kind: "failed", failure: "the host has ended" }), actions);
-    const line = entry("limit-resume");
-    expect(line).toHaveTextContent(
-      "レート制限中 — 再開できませんでした: the host has ended",
-    );
-    expect(line.querySelector(".conversation-notice")).toHaveAttribute(
-      "data-level",
-      "warning",
-    );
-    fireEvent.click(within(line).getByRole("button", { name: "閉じる" }));
-    await waitFor(() => {
-      expect(actions.cancelLimitResume).toHaveBeenCalledTimes(1);
-    });
-  });
-
-  it("hands a Cancel that failed to the page's root", async () => {
-    const failure = new Error("the conversation has stopped");
-    const actions = fakeActions({
-      cancelLimitResume: vi.fn(() => Promise.reject(failure)),
-    });
-    draw(stopped({ kind: "scheduled", at: Date.now() + 60_000 }), actions);
-    fireEvent.click(
-      within(entry("limit-resume")).getByRole("button", { name: "キャンセル" }),
-    );
-    await waitFor(() => {
-      expect(actions.reportFailure).toHaveBeenCalledWith(failure);
-    });
-  });
-
-  it("is not drawn while there is nothing to say", () => {
-    draw(transcriptOf([put(user("u1", "go"))]));
-    expect(document.querySelector('[data-entry-id="limit-resume"]')).toBeNull();
   });
 });

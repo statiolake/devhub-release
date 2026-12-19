@@ -107,43 +107,6 @@
   caret-color: transparent;
 }
 
-/* What the terminal says of itself (a link it will not open), said
-   quietly, as DevHub's other notices are said: a line of text at the
-   bottom right, no card and no edge, in the terminal's own ink a step down.
-   A halo of the terminal's ground keeps it legible over the text it lies
-   on without a box. It rises in and fades out in place (docs/motion.md). */
-.control-notice {
-  position: absolute;
-  z-index: var(--control-z-notice);
-  right: 12px;
-  bottom: 36px;
-  max-width: 60%;
-  color: color-mix(
-    in srgb,
-    var(--terminal-foreground, currentColor) 62%,
-    var(--terminal-background, transparent)
-  );
-  font: 12px/18px var(--font-ui, system-ui, sans-serif);
-  text-align: right;
-  text-shadow:
-    0 0 2px var(--terminal-background, Canvas),
-    0 0 4px var(--terminal-background, Canvas);
-  pointer-events: none;
-  animation: control-notice-enter var(--motion-slow) var(--ease-enter);
-  transition: opacity var(--motion-exit) var(--ease-exit);
-}
-
-.control-notice[data-leaving="true"] {
-  opacity: 0;
-}
-
-@keyframes control-notice-enter {
-  from {
-    opacity: 0;
-    transform: translateY(var(--motion-rise));
-  }
-}
-
 /* The scrollback mode (`scrollMode.ts`): said at the top right, over the
    cells, while the keys are DevHub's and not the program's. */
 .control-terminal[data-scroll-mode]::after {

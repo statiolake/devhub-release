@@ -64,6 +64,12 @@
   background: var(--terminal-background, var(--surface));
 }
 
+/* What the page draws has the whole pane. */
+.pane-page > * {
+  flex: 1 1 0;
+  min-height: 0;
+}
+
 .pane-page[data-of="browser"] {
   background: transparent;
 }

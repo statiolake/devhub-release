@@ -24,11 +24,13 @@ export class ViewVim extends Vim {
   readonly taken: { name: string; selection: ViewSelection }[] = [];
   /** How many times `g?` asked for the list of keys. */
   helps = 0;
+  /** How many times the Editor's copy asked for the view's selection. */
+  copies = 0;
 
   constructor(notation: string, options: ViewVimOptions = {}) {
     super(notation, {
       ...options,
-      registry: viewRegistry(builtinRegistry(), options.actions ?? []),
+      registry: viewRegistry(builtinRegistry("mac"), options.actions ?? []),
       readOnly: true,
     });
     const services = this.services;
@@ -39,6 +41,9 @@ export class ViewVim extends Vim {
       },
       help: () => {
         this.helps += 1;
+      },
+      copy: () => {
+        this.copies += 1;
       },
     });
   }

@@ -33,6 +33,8 @@ import { EMPTY_FORM } from "./formModel";
 import { childKey, refusedActions, regionKey, type PageState } from "./model";
 import { EMPTY_TABLE } from "./tableModel";
 import type { ExtensionPage } from "./surface";
+import { usePageNotices } from "../../../shell/pageNotices/registry";
+import { Failure, Waiting } from "../../../shell/components/shell/SurfaceState";
 
 const CodeView = lazy(() => import("./CodeView"));
 const DiffView = lazy(() => import("./DiffView"));
@@ -57,6 +59,52 @@ export function ExtensionPageView({
     () => page.status,
   );
   const refused = refusedActions(state);
+  // What is wrong with the page while it is drawn: DevHub's word on it and
+  // the part's own (`Page.setNotices`), its page notices
+  // (`docs/page-notices.md`). The part's buttons are its actions.
+  const told = useSyncExternalStore(
+    (listener) => page.subscribe(listener),
+    () => page.notices,
+  );
+  usePageNotices(
+    "extension-page",
+    status.kind === "ready"
+      ? [
+          ...(refused.length > 0
+            ? [
+                {
+                  key: "refused-keys",
+                  level: "error" as const,
+                  summary: `${title} はページが使えないキーを割り当てているため、ここでは何もしません。`,
+                  detail: refused.join(", "),
+                },
+              ]
+            : []),
+          ...told.map((one) => {
+            const close = one.close;
+            return {
+              key: `extension:${one.key}`,
+              level: one.level,
+              summary: one.summary,
+              ...(one.detail === undefined ? {} : { detail: one.detail }),
+              actions: (one.actions ?? []).map((button) => ({
+                label: button.label,
+                run: () => {
+                  page.act(button.action, {});
+                },
+              })),
+              ...(close === undefined
+                ? {}
+                : {
+                    close: () => {
+                      page.act(close, {});
+                    },
+                  }),
+            };
+          }),
+        ]
+      : [],
+  );
   return (
     <div
       className="devhub-extension-page"
@@ -66,29 +114,13 @@ export function ExtensionPageView({
       data-extension={page.extension}
     >
       {status.kind === "starting" ? (
-        <div className="devhub-extension-page-status" role="status">
-          {title} を起動中…
-        </div>
+        <Waiting label={`${title} を起動中…`} />
       ) : null}
       {status.kind === "failed" ? (
-        <div
-          className="devhub-extension-page-status"
-          data-kind="failed"
-          role="alert"
-        >
-          {title} を開けませんでした: {status.message}
-        </div>
-      ) : null}
-      {status.kind === "ready" && refused.length > 0 ? (
-        <div
-          className="devhub-extension-page-status"
-          data-kind="failed"
-          role="alert"
-        >
-          {title}{" "}
-          はページが使えないキーを割り当てているため、ここでは何もしません:{" "}
-          {refused.join(", ")}
-        </div>
+        <Failure
+          summary={`${title} を開けませんでした。`}
+          detail={status.message}
+        />
       ) : null}
       {status.kind === "ready"
         ? state.regions.map((node, index) => (

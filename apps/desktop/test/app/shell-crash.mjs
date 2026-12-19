@@ -295,7 +295,7 @@ try {
     `document.querySelector(${JSON.stringify(COMPOSER)}).focus()`,
   );
   type("ZZHELLO");
-  key("super+Return"); // Super+Enter sends; Enter is a new line.
+  key("ctrl+Return"); // Ctrl+Enter (`field:submit` off the Mac) sends; Enter is a new line.
   await until(
     "the Agent's answer",
     async () =>

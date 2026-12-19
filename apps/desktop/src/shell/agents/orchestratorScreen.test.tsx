@@ -51,6 +51,10 @@ import {
 } from "./OrchestratorScreen";
 import { LAYOUT_DIR, layOut, layoutCommand } from "../styles/layoutPage";
 import { agentsValue } from "./agentsFixture";
+import { hostPlatform } from "../../model/keyNotation";
+
+/** The platform's `field:submit` chord: Command on the Mac, Control off it. */
+const SUBMIT = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
 
 /** A task's cards from URLs, as the wire carries them: its Issue and pull requests. */
 function cardsOf(urls: readonly string[]): Pick<TaskWire, "issue" | "pulls"> {
@@ -1096,7 +1100,7 @@ describe("after an answer", () => {
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     const field = screen.getByRole("textbox", { name: "!1 への回答" });
     fireEvent.change(field, { target: { value: "実行して" } });
-    fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+    fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
     await sent();
     // The same slide as Esc.
     expect(document.querySelector(".orchestrator-stage")).toHaveAttribute(
@@ -1122,7 +1126,7 @@ describe("after an answer", () => {
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     const field = screen.getByRole("textbox", { name: "!1 への回答" });
     fireEvent.change(field, { target: { value: "実行して" } });
-    fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+    fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
     expect(answerEscalation).toHaveBeenCalledTimes(1);
     expect(document.querySelector(".orchestrator-stage")).toHaveAttribute(
       "data-nav",
@@ -1139,7 +1143,7 @@ describe("after an answer", () => {
     openFull(screen.getByRole("button", { name: /本番マイグレーション/u }));
     const field = screen.getByRole("textbox", { name: "!1 への回答" });
     fireEvent.change(field, { target: { value: "実行して" } });
-    fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+    fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
     await sent();
     expect(reportFailure).toHaveBeenCalledWith(
       expect.objectContaining({ message: "the orchestrator is gone" }),
@@ -1189,7 +1193,7 @@ describe("DevHub's escalation on its tracking task, answered", () => {
     openFull(screen.getByRole("button", { name: /を追跡/u }));
     const field = screen.getByRole("textbox", { name: "!40 への回答" });
     fireEvent.change(field, { target: { value: "あとで見る" } });
-    fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+    fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
     await act(async () => {
       await Promise.resolve();
       await Promise.resolve();
@@ -1630,7 +1634,7 @@ describe("a question, drawn as the conversation draws a message", () => {
       fireEvent.click(node(9));
       const field = screen.getByRole("dialog").querySelector("textarea")!;
       fireEvent.change(field, { target: { value: "実行して" } });
-      fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+      fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
       await act(async () => {
         await Promise.resolve();
         await Promise.resolve();
@@ -1820,7 +1824,7 @@ describe("a question, drawn as the conversation draws a message", () => {
 
     it("closes the popover when sent with ⌘Enter", async () => {
       const { popover, field, rect } = mountPopover();
-      fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+      fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
       await settle();
       expect(answerEscalation).toHaveBeenCalledWith(
         expect.anything(),
@@ -1844,7 +1848,7 @@ describe("a question, drawn as the conversation draws a message", () => {
 
     it("closes for good, not as Back to the popover before it", async () => {
       const { field, rect, dispatch } = mountPopover();
-      fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+      fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
       await settle();
       // Back could land on the popover this one was moved to from.
       expect(dispatch).not.toHaveBeenCalledWith(
@@ -1865,7 +1869,7 @@ describe("a question, drawn as the conversation draws a message", () => {
       answerEscalation.mockImplementationOnce(
         () => new Promise<void>(() => undefined),
       );
-      fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+      fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
       expect(answerEscalation).toHaveBeenCalledTimes(1);
       expect(popover()).toBeNull();
       rect.mockRestore();
@@ -1876,7 +1880,7 @@ describe("a question, drawn as the conversation draws a message", () => {
       answerEscalation.mockImplementationOnce(() =>
         Promise.reject(new Error("the orchestrator is gone")),
       );
-      fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+      fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
       await settle();
       expect(popover()).toBeNull();
       expect(reportFailure).toHaveBeenCalledWith(
@@ -4667,7 +4671,7 @@ describe("the グラフ tab", () => {
     await within(foot).findByRole("button", { name: "shot.png を削除" });
     fireEvent.change(field, { target: { value: " この画面の崩れを先に " } });
     await act(async () => {
-      fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+      fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
       await Promise.resolve();
     });
     expect(sendOrchestratorInstruction).toHaveBeenCalledWith(
@@ -4714,7 +4718,7 @@ describe("the グラフ tab", () => {
     });
     fireEvent.change(field, { target: { value: "先にこれ" } });
     await act(async () => {
-      fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+      fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
       await Promise.resolve();
     });
     const alert = await within(foot).findByRole("alert");
@@ -4798,7 +4802,7 @@ describe("the グラフ tab", () => {
     });
     fireEvent.change(field, { target: { value: "先にステージングで" } });
     await act(async () => {
-      fireEvent.keyDown(field, { key: "Enter", metaKey: true });
+      fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
       await Promise.resolve();
     });
     expect(within(foot).getByRole("status")).toHaveTextContent(

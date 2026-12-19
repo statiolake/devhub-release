@@ -144,6 +144,7 @@ function pane(hidden: boolean) {
       label="Agent 1"
       cli="Claude"
       hidden={hidden}
+      ownsNotices={!hidden}
     />
   );
 }
@@ -329,6 +330,7 @@ describe("closing the Agent", () => {
         label="Agent 1"
         cli="Codex"
         hidden={false}
+        ownsNotices
       />,
     );
   }

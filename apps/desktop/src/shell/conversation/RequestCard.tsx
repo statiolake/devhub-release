@@ -72,7 +72,8 @@ import { DiffView, JsonView } from "./EntryParts";
 import { CheckIcon } from "./icons";
 import { ExternalLink, Markdown } from "./Markdown";
 import { urlTransform } from "./render/markdownHast";
-import { SEND_KEY, useMessageKeys, type MessageKeys } from "./messageKeys";
+import { useMessageKeys, type MessageKeys } from "./messageKeys";
+import { submitKeys } from "../../editor/page/personKeymap";
 import { knownToolRequest } from "./toolRequest";
 import { toolInputDiff } from "../../model/toolInputDiff";
 import { Answers } from "../components/shell/Answers";
@@ -294,7 +295,7 @@ function Choices({
                 className="mac-button conversation-request-choice"
                 data-tone={writing.tone}
                 data-kind="primary"
-                title={`${writing.label} (${SEND_KEY})`}
+                title={`${writing.label} (${submitKeys()})`}
                 aria-keyshortcuts="Meta+Enter"
                 disabled={busy}
               >
@@ -323,7 +324,7 @@ function Choices({
           data-kind="primary"
           data-choice-index={0}
           aria-keyshortcuts="1"
-          title={`${submit.label} (${SEND_KEY})`}
+          title={`${submit.label} (${submitKeys()})`}
           disabled={busy}
         >
           <span className="conversation-request-label">{submit.label}</span>
@@ -602,7 +603,7 @@ function QuestionFields({
       after={
         question.allowsOther ? (
           <div
-            className="mac-list-row conversation-question-other-row"
+            className="mac-list-row mac-field-box conversation-question-other-row"
             data-current={otherChosen ? "" : undefined}
             data-filled={otherChosen ? true : undefined}
             data-kind={question.multiSelect ? "checkbox" : "radio"}

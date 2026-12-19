@@ -12,8 +12,8 @@
  *   `pages.onOpen` registration of its extension once. A part that starts
  *   again (a crash, a new version) registers again and is told every page
  *   still open: a page drawn before a restart is drawn again.
- * - **Its members.** `page.render`, `page.setBadge` and `page.reveal` go to
- *   the page's surface; a part may touch only its own extension's pages.
+ * - **Its members.** `page.render`, `page.setBadge`, `page.setNotices`
+ *   (checked whole here) and `page.reveal` go to the page's surface; a part may touch only its own extension's pages.
  *   `page.onAction`, `onDidShow`, `onDidHide`, `onDidClose` are
  *   subscriptions of one page: the surface's `page/event` is sent to them
  *   alone. A page on screen when `onDidShow` is subscribed is said shown
@@ -34,6 +34,7 @@ import type {
   FrameMessageParams,
   FrameReadParams,
   PageEventParams,
+  PageNoticeWire,
   PageOpenParams,
   WorkspaceInfoWire,
 } from "../../ipc/extensionBroker.js";
@@ -91,10 +92,55 @@ interface OpenPage {
   shown: boolean;
   /** The `pages.onOpen` registrations told of it. */
   readonly told: Set<string>;
+  /** Its surface holds notices a part set (`page.setNotices`). */
+  noticed: boolean;
 }
 
 function refused(message: string): RpcError {
   return new RpcError({ code: RPC_ERRORS.refused, message });
+}
+
+/** The words `page.setNotices` refuses a set with. */
+const NOTICES_SHAPE =
+  "page.setNotices takes a list of notices: each a unique key, a level of error or info, a summary, and optionally a detail, actions of a label and an action, and a close action";
+
+function isText(value: unknown): value is string {
+  return typeof value === "string" && value !== "";
+}
+
+/** `page.setNotices`'s set, checked whole: the surface draws only what passed. */
+export function pageNotices(value: unknown): readonly PageNoticeWire[] {
+  if (!Array.isArray(value)) throw refused(NOTICES_SHAPE);
+  const keys = new Set<string>();
+  return value.map((one: unknown): PageNoticeWire => {
+    if (typeof one !== "object" || one === null) throw refused(NOTICES_SHAPE);
+    const notice = one as Record<string, unknown>;
+    const { key, level, summary, detail, actions, close } = notice;
+    if (
+      !isText(key) ||
+      keys.has(key) ||
+      (level !== "error" && level !== "info") ||
+      !isText(summary) ||
+      (detail !== undefined && typeof detail !== "string") ||
+      (close !== undefined && !isText(close)) ||
+      (actions !== undefined && !Array.isArray(actions))
+    )
+      throw refused(NOTICES_SHAPE);
+    keys.add(key);
+    const buttons = ((actions ?? []) as unknown[]).map((button) => {
+      const { label, action } = (button ?? {}) as Record<string, unknown>;
+      if (!isText(label) || !isText(action)) throw refused(NOTICES_SHAPE);
+      return { label, action };
+    });
+    return {
+      key,
+      level,
+      summary,
+      ...(detail === undefined || detail === "" ? {} : { detail }),
+      ...(buttons.length === 0 ? {} : { actions: buttons }),
+      ...(close === undefined ? {} : { close }),
+    };
+  });
 }
 
 const PAGE_EVENTS = {
@@ -191,6 +237,16 @@ export class BrokerPages {
       page.surface.rpc.notify("page/badge", { pageId: page.surfaceId, badge });
       return null;
     });
+    broker.serve("page.setNotices", (caller, args) => {
+      const page = this.#own(caller, args[0]);
+      const notices = pageNotices(args[1]);
+      page.noticed = notices.length > 0;
+      page.surface.rpc.notify("page/notices", {
+        pageId: page.surfaceId,
+        notices,
+      });
+      return null;
+    });
     broker.serve("frame.post", (caller, args) => {
       const page = this.#own(caller, args[0]);
       const frame = args[1];
@@ -250,6 +306,7 @@ export class BrokerPages {
       info,
       shown: false,
       told: new Set(),
+      noticed: false,
     };
     this.#pages.set(page.id, page);
     try {
@@ -335,12 +392,22 @@ export class BrokerPages {
 
   /** `pages.open` to each registration of its extension not told of it yet. */
   #tell(page: OpenPage): void {
+    const told = { any: false };
     this.#broker.publish("pages.onOpen", [page.id, page.info], (s) => {
       if (s.repository !== page.repository || s.role !== "ui") return false;
       if (page.told.has(s.id)) return false;
       page.told.add(s.id);
+      told.any = true;
       return true;
     });
+    // A part started again says its notices again: the last run's go.
+    if (told.any && page.noticed) {
+      page.noticed = false;
+      page.surface.rpc.notify("page/notices", {
+        pageId: page.surfaceId,
+        notices: [],
+      });
+    }
   }
 
   #publish(

@@ -13,12 +13,12 @@
  * caret when the walk began, `CTRL-P` / `CTRL-N` (`<S-Up>` `<S-Down>`
  * `<PageUp>` `<PageDown>`) all of it; `CTRL-R {reg}` inserts a register as
  * one line; `CTRL-W` deletes the word before the caret, `CTRL-U` all before
- * it; `CTRL-B` / `CTRL-E` (`<Home>` `<End>`) go to the ends; `<D-v>`
- * pastes the clipboard as one line. Nothing completes here: completion is
+ * it; `CTRL-B` / `CTRL-E` (`<Home>` `<End>`) go to the ends; `<Paste>`
+ * (the act's own key, `ACT_KEYS`) pastes the clipboard as one line. Nothing completes here: completion is
  * the drawn line's (`page/lineCompletion.ts`).
  */
 
-import { isPlainChar } from "./keys";
+import { ACT_KEYS, isPlainChar } from "./keys";
 import { graphemes } from "./text";
 import type { Key } from "./types";
 
@@ -77,58 +77,29 @@ const ALL = new Map<Key, -1 | 1>([
   ["<PageUp>", -1],
   ["<PageDown>", 1],
 ]);
-/** Keys the input does as an editor does (the page lets them through). */
-const NATIVE = new Set<Key>([
-  "<Left>",
-  "<Right>",
-  "<Home>",
-  "<End>",
-  "<Del>",
-  "<S-Left>",
-  "<S-Right>",
-  "<S-Home>",
-  "<S-End>",
-  "<M-Left>",
-  "<M-Right>",
-  "<M-BS>",
-  "<D-Left>",
-  "<D-Right>",
-  "<D-a>",
-  "<D-c>",
-  "<D-x>",
-  "<D-v>",
-  "<D-z>",
-  "<D-S-z>",
-  // a blank typed with Shift held; Linux's GUI paste
-  "<S-Space>",
-  "<S-Insert>",
-]);
-
 /**
  * Whether the page gives `key` to the reducer rather than to the input:
- * `"reducer"` for the line's own keys, `"input"` for text and the keys an
- * input edits with, `"none"` for every other key (swallowed, as Vim does
- * nothing with it).
+ * `"reducer"` for the line's own keys, `"input"` for every other: a key no
+ * binding claims is the focused field's own (`docs/keybindings.md`), so
+ * text, and what a text field does on the platform (its cursor keys, its
+ * clipboard: Command's on the Mac, Control's on Windows and Linux), are
+ * the input's.
  */
 export function cmdlineKeyRoute(
   state: CmdlineState,
   key: Key,
-): "reducer" | "input" | "none" {
+): "reducer" | "input" {
   if (state.awaitingRegister) return "reducer";
   if (BACKSPACE.has(key)) return state.text === "" ? "reducer" : "input";
-  if (isPlainChar(key) || NATIVE.has(key)) return "input";
-  if (
-    SUBMIT.has(key) ||
+  return SUBMIT.has(key) ||
     CANCEL.has(key) ||
     FILTERED.has(key) ||
     ALL.has(key) ||
     ["<C-r>", "<C-w>", "<C-u>", "<C-b>", "<C-e>", "<Tab>", "<S-Tab>"].includes(
       key,
     )
-  ) {
-    return "reducer";
-  }
-  return "none";
+    ? "reducer"
+    : "input";
 }
 
 /** The input's text changed by itself (typed, pasted, a composition): a history walk starts over. */
@@ -291,7 +262,7 @@ export function cmdlineKey(
           "",
         ),
       };
-    case "<D-v>":
+    case ACT_KEYS.paste:
       return {
         state: cmdlineInsert(state, registerAsLine(env.register("+") ?? "")),
       };

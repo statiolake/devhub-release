@@ -34,6 +34,11 @@ function entries(available: (id: CommandId) => boolean = () => true) {
   return commandLineEntries({ bindings, available });
 }
 
+/** The entries that would do something now: DevHub's others are disabled. */
+function enabledEntries(input: Parameters<typeof commandLineEntries>[0]) {
+  return commandLineEntries(input).filter((entry) => entry.disabled !== true);
+}
+
 describe("the command registry", () => {
   it("gives every command a category and a label", () => {
     for (const command of COMMANDS) {
@@ -59,6 +64,25 @@ describe("the command line's entries", () => {
     expect(names.length).toBe(COMMANDS.length - 2);
   });
 
+  it("names a command that would do nothing now too, disabled", () => {
+    const listed = entries((id) => id !== "navigate_back");
+    expect(
+      listed.find((entry) => entry.name === "navigate_back"),
+    ).toMatchObject({ disabled: true });
+    expect(
+      listed.find((entry) => entry.name === "navigate_forward")?.disabled,
+    ).toBeUndefined();
+    // Its completion item is disabled, and the line still reads it: run,
+    // it is refused where it runs, saying so (never dropped).
+    const table = commandLineTable(listed);
+    expect(
+      complete(table, "navigate_back", 13, () => []).items.find(
+        (item) => item.insert === "navigate_back",
+      ),
+    ).toMatchObject({ disabled: true });
+    expect(readLine(table, "navigate_back").kind).toBe("run");
+  });
+
   it("titles an entry, says where it belongs and gives its keys", () => {
     const add = entries().find((one) => one.name === "add_workspace");
     expect(add?.title).toBe("ワークスペースを追加…");
@@ -69,13 +93,8 @@ describe("the command line's entries", () => {
     expect(back?.keys).toEqual(["⌘Q ,"]);
   });
 
-  it("leaves out what would do nothing now", () => {
-    const names = entries((id) => id !== "rename_selection").map((e) => e.name);
-    expect(names).not.toContain("rename_selection");
-  });
-
   it("names each profile the selected Agent can be switched to (statiolake/project-items#318)", () => {
-    const listed = commandLineEntries({
+    const listed = enabledEntries({
       bindings,
       available: () => true,
       profiles: [{ id: "claude-work", label: "Claude (仕事)" }],
@@ -99,7 +118,7 @@ describe("the command line's entries", () => {
     expect(pageCommandRepository(show)).toBe("me/pager");
     // `close_page:` is no command: a page is closed as its pane is.
     expect(isBoundCommandId("close_page:me/pager")).toBe(false);
-    const listed = commandLineEntries({
+    const listed = enabledEntries({
       bindings: [bound("<D-q>x", show)],
       available: () => false,
       pages: [
@@ -114,7 +133,7 @@ describe("the command line's entries", () => {
   });
 
   it("names an extension that does not run by its info entry, reading why, and completes it from its name", () => {
-    const listed = commandLineEntries({
+    const listed = enabledEntries({
       bindings: [],
       available: () => false,
       notRunning: [
@@ -143,7 +162,7 @@ describe("the command line's entries", () => {
   });
 
   it("finds an extension's page by its title and by its name", () => {
-    const listed = commandLineEntries({
+    const listed = enabledEntries({
       bindings: [],
       available: () => false,
       pages: [{ repository: "statiolake/review-relay", title: "レビュー" }],
@@ -156,7 +175,7 @@ describe("the command line's entries", () => {
   });
 
   it("reads a row as its title, then the name typed for it", () => {
-    const listed = commandLineEntries({
+    const listed = enabledEntries({
       bindings: [],
       available: () => false,
       pages: [{ repository: "statiolake/review-relay", title: "レビュー" }],
@@ -187,7 +206,7 @@ describe("the command line's entries", () => {
   });
 
   it("names an extension's commands as a binding does, and its info and log", () => {
-    const listed = commandLineEntries({
+    const listed = enabledEntries({
       bindings: [bound("<D-q>r", "ext:me/rev:file")],
       available: () => false,
       extensions: [
@@ -246,7 +265,7 @@ describe("the command line's entries", () => {
   });
 
   it("offers forgetting an extension that does not run, too: a moved tag is why it does not", () => {
-    const listed = commandLineEntries({
+    const listed = enabledEntries({
       bindings: [],
       available: () => false,
       notRunning: [
@@ -260,7 +279,7 @@ describe("the command line's entries", () => {
   });
 
   it("names the task entries offered on the task in view, after DevHub's commands", () => {
-    const listed = commandLineEntries({
+    const listed = enabledEntries({
       bindings,
       available: (id) => id === "open_settings",
       task: {
@@ -368,7 +387,7 @@ describe("one table: DevHub's commands and the Editor's", () => {
   const inEditor = commandLineTable(entries, { commands: editor, here: true });
   const inSheet = commandLineTable(entries, { commands: editor, here: false });
 
-  it("names both, wherever it is typed; where there is no Editor, its help says so", () => {
+  it("names both, wherever it is typed; where there is no Editor, its item is disabled", () => {
     for (const table of [inEditor, inSheet]) {
       const names = complete(table, "", 0, () => []).items.map((i) => i.insert);
       expect(names).toContain("toggle_sidebar");
@@ -386,9 +405,12 @@ describe("one table: DevHub's commands and the Editor's", () => {
     expect(item(inEditor)?.description).toBe(
       "設定を言語で変える\n\nChange a setting for a language\n\nエディタ",
     );
+    // Where there is no Editor it is the same item, disabled.
     expect(item(inSheet)?.description).toBe(
-      "設定を言語で変える（ここにエディタはありません）\n\nChange a setting for a language (there is no Editor here)\n\nエディタ",
+      "設定を言語で変える\n\nChange a setting for a language\n\nエディタ",
     );
+    expect(item(inSheet)?.disabled).toBe(true);
+    expect(item(inEditor)?.disabled).toBeUndefined();
     const write = complete(inEditor, "write", 5, () => []).items.find(
       (i) => i.insert === "write",
     );

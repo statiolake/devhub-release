@@ -461,7 +461,8 @@ export interface SuggestInternals {
    * Put the focused item's text where it would go, in place of the text it
    * replaces, with the menu left as it is: its items (not filtered again by
    * the text put) and the focus. Vim's wildmenu inserting a match. The
-   * text it replaced, or `undefined` with none focused.
+   * text it replaced, or `undefined` with none focused (or a disabled one,
+   * `markDisabledSuggestion`, which is never put).
    */
   put(): string | undefined;
   /** `listener` after each change of the focused item (a move, or the first focused as the items show). */
@@ -617,8 +618,81 @@ interface MenuInternals {
   };
   _resize(width: number, height: number): void;
   readonly element: { readonly size: DetailsSize };
-  readonly _list: { layout(height: number, width: number): void };
+  readonly _list: {
+    layout(height: number, width: number): void;
+    /** Its list view's renderers by template (`listView.js`): the rows' is `suggestion`. */
+    readonly view: { readonly renderers: ReadonlyMap<string, RowRenderer> };
+  };
   readonly _listElement: HTMLElement;
+}
+
+/**
+ * The suggest widget's row renderer, as `markDisabledRows` wraps it: the
+ * list's pipeline (`listWidget.js`' `PipelineRenderer`), whose template
+ * data is one entry per renderer it runs, the suggest widget's
+ * (`suggestWidgetRenderer.js`, with the row as its `root`) among them.
+ */
+interface RowRenderer {
+  renderElement(
+    element: SuggestItem,
+    index: number,
+    data: readonly unknown[],
+    ...rest: unknown[]
+  ): void;
+}
+
+/** The row a pipeline's template data draws into: the suggest renderer's `root`. */
+function rowOf(data: readonly unknown[]): HTMLElement {
+  for (const one of data) {
+    const root = (one as { readonly root?: unknown } | undefined)?.root;
+    if (root instanceof HTMLElement) return root;
+  }
+  throw new Error("monaco: the suggest widget's row has no root element");
+}
+
+/**
+ * The items given to Monaco that cannot be taken now
+ * (`CompletionItem.disabled`, `page/completion.ts`). Monaco has no
+ * disabled item: DevHub marks their rows (`markDisabledRows`), its menu
+ * passes over them (`windowMenu`) and `put` puts none of them.
+ */
+const disabledSuggestions = new WeakSet<monaco.languages.CompletionItem>();
+
+/** `item` is offered but cannot be taken now. */
+export function markDisabledSuggestion(
+  item: monaco.languages.CompletionItem,
+): void {
+  disabledSuggestions.add(item);
+}
+
+/** Whether the row's item cannot be taken now (`markDisabledSuggestion`). */
+export function isDisabledSuggestion(item: SuggestItem): boolean {
+  return disabledSuggestions.has(item.completion);
+}
+
+const markedMenus = new WeakSet<object>();
+
+/**
+ * Each row the menu draws says whether its item is disabled
+ * (`data-disabled`, `aria-disabled`), as it is drawn: a row is reused for
+ * another item as the list scrolls, so it is said every time. `editor.css`
+ * draws the state.
+ */
+function markDisabledRows(menu: MenuInternals): void {
+  if (markedMenus.has(menu)) return;
+  markedMenus.add(menu);
+  const renderer = menu._list.view.renderers.get("suggestion");
+  if (renderer === undefined)
+    throw new Error("monaco: the suggest widget has no row renderer");
+  const render = renderer.renderElement.bind(renderer);
+  renderer.renderElement = (element, index, data, ...rest) => {
+    render(element, index, data, ...rest);
+    const disabled = isDisabledSuggestion(element);
+    const row = rowOf(data);
+    row.toggleAttribute("data-disabled", disabled);
+    if (disabled) row.setAttribute("aria-disabled", "true");
+    else row.removeAttribute("aria-disabled");
+  };
 }
 
 const paddedMenus = new WeakSet<object>();
@@ -688,6 +762,7 @@ export function suggestInternals(
     },
     details: (visible) => {
       padMenu(widget.value as unknown as MenuInternals);
+      markDisabledRows(widget.value as unknown as MenuInternals);
       fitDetails(widget.value._details);
       widget.value._setDetailsVisible(visible);
     },
@@ -701,6 +776,8 @@ export function suggestInternals(
       const model = editor.getModel();
       const at = editor.getPosition();
       if (!focused || !model || !at) return undefined;
+      // A disabled item is never put in the line.
+      if (isDisabledSuggestion(focused.item)) return undefined;
       const info = controller.getOverwriteInfo(focused.item, false);
       const range = new monaco.Range(
         at.lineNumber,

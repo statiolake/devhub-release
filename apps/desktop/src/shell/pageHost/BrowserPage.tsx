@@ -35,6 +35,7 @@
  */
 
 import { Answers } from "../components/shell/Answers";
+import { Failure } from "../components/shell/SurfaceState";
 import {
   containerLabel,
   containerOf,
@@ -46,6 +47,7 @@ import {
   FILE_SENDING_LEAD,
 } from "../../model/browserFiles";
 import { useStatusItems, type StatusItem } from "../statusBar/registry";
+import { usePageNotices } from "../pageNotices/registry";
 import { useAgentAccessItems } from "../statusBar/agentAccess";
 import { useGlide } from "../glide";
 import { useLingering } from "../motion";
@@ -57,7 +59,6 @@ import {
   useReducer,
   useRef,
   useState,
-  type KeyboardEvent,
   type ReactNode,
 } from "react";
 import { createPortal } from "react-dom";
@@ -73,12 +74,15 @@ import { toAppError } from "../failure";
 import { shellBridge } from "../window/bridge";
 import { Hand, Svg } from "./browserIcons";
 import { usePageHost } from "./pageHostBridge";
-import { displayKeys } from "../../model/keyNotation";
 import { nameWithKeys } from "../../model/keybindings";
 import { useKeysByLine } from "../model/keysByLine";
 import { documentModel } from "../model/documentModel";
-import { SEND_KEY } from "../conversation/messageKeys";
-import { browserKeyHint, browserKeyOf } from "../../model/browserKeys";
+import { submitKeys, submitsField } from "../../editor/page/personKeymap";
+import {
+  browserCommandAvailable,
+  browserPageFacts,
+  type BrowserCommandId,
+} from "../../model/browserCommands";
 
 /**
  * A browser pane: its chrome round the tab it shows. Its region is the
@@ -141,6 +145,23 @@ export function BrowserPage({
     },
     [send, front, tab],
   );
+  // A browser pane's command (`BrowserCommandId`), as its key runs it: on
+  // the tab in front, which this pane's is made first. A refusal is said.
+  const run = useCallback(
+    (command: BrowserCommandId) => {
+      if (front !== tab) send({ kind: "select-tab", id: tab });
+      void shellBridge()
+        .runCommandLine(command)
+        .then((answer) => {
+          if (answer?.kind === "refused")
+            shellBridge().raiseFailure(toAppError(new Error(answer.why)));
+        })
+        .catch((error: unknown) =>
+          shellBridge().raiseFailure(toAppError(error)),
+        );
+    },
+    [send, front, tab],
+  );
   // The keys coming to its pane: its tab in front. Said as the keys come,
   // never kept so: a tab brought to the front elsewhere (a link opened in a
   // new tab, an Agent's) is in front before its pane has the keys, and a
@@ -180,6 +201,7 @@ export function BrowserPage({
       tab={tab}
       focused={focused}
       act={act}
+      run={run}
       slot={slot}
     />
   );
@@ -227,6 +249,7 @@ export function BrowserPane({
   tab,
   focused,
   act,
+  run,
   show,
   slot,
 }: {
@@ -235,6 +258,8 @@ export function BrowserPane({
   readonly tab: number;
   readonly focused: boolean;
   readonly act: (action: PageHostAction) => void;
+  /** Run a browser pane's command on this pane's tab (`BrowserCommandId`). */
+  readonly run: (command: BrowserCommandId) => void;
   /** Show another of the browser's tabs in this view. */
   readonly show: (tab: number) => void;
   /** Where its page is seen (`slots.ts`). */
@@ -275,6 +300,7 @@ export function BrowserPane({
         <Toolbar
           browser={view}
           act={act}
+          run={run}
           state={state}
           inFront={inFront}
           operated={own.actor !== undefined}
@@ -284,7 +310,7 @@ export function BrowserPane({
         />
         {inFront ? <Notes browser={browser} act={act} /> : null}
         {inFront && browser.comments !== undefined ? (
-          <Comments comments={browser.comments} act={act} />
+          <Comments comments={browser.comments} act={act} run={run} />
         ) : null}
       </div>
       {/* What DevHub draws over a page an Agent operates — the guard, its
@@ -299,7 +325,7 @@ export function BrowserPane({
         }
       >
         {problem !== undefined ? (
-          <PageProblem problem={problem} act={act} />
+          <PageProblem problem={problem} run={run} />
         ) : null}
       </PageSlot>
     </div>
@@ -623,25 +649,18 @@ export function browserState(browser: BrowserChromeWire): BrowserState {
 /**
  * What the new-tab button's menu offers, past the plain new tab: a tab in
  * the full-session container (the kept profile), whatever the front tab's
- * is, and the next free secret container (`Cmd+Shift+N`).
+ * is, and the next free secret container — each its command, its keys
+ * named after its label.
  */
 export const NEW_TAB_MENU = [
   {
-    id: "full-session",
     label: "新しい Full Session タブ",
-    action: { kind: "new-tab", incognito: false, container: 0 },
+    command: "browser_new_full_session_tab",
   },
-  {
-    id: "incognito",
-    label: "新しいシークレットタブ",
-    accelerator: "CommandOrControl+Shift+N",
-    action: { kind: "new-tab", incognito: true },
-  },
+  { label: "新しいシークレットタブ", command: "browser_new_secret_tab" },
 ] as const satisfies readonly {
-  readonly id: string;
   readonly label: string;
-  readonly accelerator?: string;
-  readonly action: PageHostAction;
+  readonly command: BrowserCommandId;
 }[];
 
 /**
@@ -653,24 +672,24 @@ export const NEW_TAB_MENU = [
  * Return, Space, or `↓` / `Alt+↓` as a dropdown does.
  */
 function NewTabSplit({
-  act,
+  run,
 }: {
-  readonly act: (action: PageHostAction) => void;
+  readonly run: (command: BrowserCommandId) => void;
 }) {
+  const keys = useKeysByLine();
   const open = (button: HTMLElement) => {
     const box = button.getBoundingClientRect();
     void shellBridge()
       .showContextMenu({
         items: NEW_TAB_MENU.map((item) => ({
-          id: item.id,
-          label: item.label,
-          ...("accelerator" in item ? { accelerator: item.accelerator } : {}),
+          id: item.command,
+          label: nameWithKeys(item.label, [item.command], keys),
         })),
         at: { x: box.left, y: box.bottom },
       })
       .then((chosen) => {
-        const item = NEW_TAB_MENU.find((one) => one.id === chosen);
-        if (item !== undefined) act(item.action);
+        const item = NEW_TAB_MENU.find((one) => one.command === chosen);
+        if (item !== undefined) run(item.command);
       })
       .catch((error: unknown) => shellBridge().raiseFailure(toAppError(error)));
   };
@@ -680,8 +699,8 @@ function NewTabSplit({
         type="button"
         className="mac-icon-button browser-new"
         aria-label="新しいタブ"
-        title={`新しいタブ (${browserKeyHint("newTab")})`}
-        onClick={() => act({ kind: "new-tab", incognito: false })}
+        title={nameWithKeys("新しいタブ", ["browser_new_tab"], keys)}
+        onClick={() => run("browser_new_tab")}
       >
         <Plus />
       </button>
@@ -689,7 +708,7 @@ function NewTabSplit({
         type="button"
         className="mac-icon-button browser-new browser-new-more"
         aria-label="ほかの新しいタブ"
-        title={`新しい Full Session タブ、新しいシークレットタブ (${browserKeyHint("secretTab")})`}
+        title="新しい Full Session タブ、新しいシークレットタブ"
         aria-haspopup="menu"
         onClick={(event) => open(event.currentTarget)}
         onKeyDown={(event) => {
@@ -707,6 +726,7 @@ function NewTabSplit({
 function Toolbar({
   browser,
   act,
+  run,
   state,
   inFront,
   operated,
@@ -714,6 +734,7 @@ function Toolbar({
 }: {
   readonly browser: BrowserChromeWire;
   readonly act: (action: PageHostAction) => void;
+  readonly run: (command: BrowserCommandId) => void;
   readonly state: BrowserState;
   /** Its tab is the browser's in front: `Cmd+L` is its. */
   readonly inFront: boolean;
@@ -727,6 +748,15 @@ function Toolbar({
   readonly blankWithKeys: boolean;
 }) {
   const { bridge } = usePageHost();
+  const keys = useKeysByLine();
+  // Each button is its command, pressable exactly when the command would
+  // do something on this pane's page (`browserCommandAvailable`), and its
+  // tooltip names the keys in effect for it.
+  const page = { ...browserPageFacts(browser), operated };
+  const can = (command: BrowserCommandId) =>
+    browserCommandAvailable(command, page);
+  const named = (name: string, command: BrowserCommandId) =>
+    nameWithKeys(name, [command], keys);
   // The address typed and not yet gone, and the tab whose address was
   // given until its page answers: each its tab's. The toolbar is its
   // pane's and stays across a switch; what was typed for one tab is not
@@ -783,62 +813,50 @@ function Toolbar({
     setAskedFor({ tab });
     toPage();
   }, [act, draft, setDraft, tab, toPage]);
-  const then = (action: PageHostAction) => () => {
-    act(action);
+  const then = (command: BrowserCommandId) => () => {
+    run(command);
     toPage();
   };
   return (
-    // The keys over the page are main's (`BrowserHost.keys`); these are
-    // the same one while the toolbar has them.
-    <div
-      className="browser-toolbar"
-      onKeyDown={(event) => {
-        if (domKey(event) === "systemBrowser") {
-          event.preventDefault();
-          act({ kind: "open-in-system-browser" });
-        }
-        if (pickKey(event)) {
-          event.preventDefault();
-          act({ kind: "comment-pick", on: browser.comments?.picking !== true });
-        }
-      }}
-    >
+    // A browser's keys, over the page and while the toolbar has them, are
+    // the binding table's (`browser_*`, `model/browserCommands.ts`).
+    <div className="browser-toolbar">
       <IconButton
-        label={`戻る (${browserKeyHint("back")})`}
-        disabled={operated || !browser.canGoBack}
-        onClick={then({ kind: "back" })}
+        label={named("戻る", "browser_back")}
+        disabled={!can("browser_back")}
+        onClick={then("browser_back")}
       >
         <Chevron back />
       </IconButton>
       <IconButton
-        label={`進む (${browserKeyHint("forward")})`}
-        disabled={operated || !browser.canGoForward}
-        onClick={then({ kind: "forward" })}
+        label={named("進む", "browser_forward")}
+        disabled={!can("browser_forward")}
+        onClick={then("browser_forward")}
       >
         <Chevron />
       </IconButton>
       {browser.loading ? (
         <IconButton
-          label="中止 (Esc)"
-          disabled={operated}
-          onClick={then({ kind: "stop" })}
+          label={named("中止", "browser_stop")}
+          disabled={!can("browser_stop")}
+          onClick={then("browser_stop")}
         >
           <Cross />
         </IconButton>
       ) : (
         <IconButton
-          label={`再読み込み (${browserKeyHint("reload")})`}
-          disabled={operated}
-          onClick={then({ kind: "reload" })}
+          label={named("再読み込み", "browser_reload")}
+          disabled={!can("browser_reload")}
+          onClick={then("browser_reload")}
         >
           <Reload />
         </IconButton>
       )}
       <label
-        className="mac-field browser-address"
+        className="mac-field mac-field-box browser-address"
         data-incognito={active?.incognito ? "" : undefined}
         // Its key is told here, as a button's is: never on its face.
-        title={`アドレス (${browserKeyHint("address")})`}
+        title={named("アドレス", "browser_focus_address")}
       >
         {active?.incognito ? (
           <span
@@ -856,7 +874,7 @@ function Toolbar({
           // (`window/keyboard.ts`).
           data-focus-home={blank && !asked ? "" : undefined}
           value={draft ?? browser.url}
-          disabled={operated}
+          disabled={!can("browser_focus_address")}
           spellCheck={false}
           onChange={(event) => setDraft(event.target.value)}
           onBlur={() => setDraft(undefined)}
@@ -872,27 +890,28 @@ function Toolbar({
       <IconButton
         label={
           browser.comments?.picking === true
-            ? `選択をやめる (${displayKeys("⎋")})`
-            : `要素にコメント (${browserKeyHint("comment")})`
+            ? named("選択をやめる", "browser_stop")
+            : named("要素にコメント", "browser_pick_element")
         }
         pressed={browser.comments?.picking === true}
-        disabled={operated || !/^https?:\/\//iu.test(browser.url)}
-        onClick={() =>
-          act({ kind: "comment-pick", on: browser.comments?.picking !== true })
-        }
+        disabled={!can("browser_pick_element")}
+        onClick={() => run("browser_pick_element")}
       >
         <Pick />
       </IconButton>
       <IconButton
-        label={`システムブラウザで開く (${browserKeyHint("systemBrowser")})`}
-        disabled={browser.url === "" || browser.url.startsWith("about:")}
-        onClick={() => act({ kind: "open-in-system-browser" })}
+        label={named(
+          "システムブラウザで開く",
+          "browser_open_in_system_browser",
+        )}
+        disabled={!can("browser_open_in_system_browser")}
+        onClick={() => run("browser_open_in_system_browser")}
       >
         <External />
       </IconButton>
       <Driving browser={browser} act={act} state={state} />
       <span className="browser-toolbar-end">
-        <NewTabSplit act={act} />
+        <NewTabSplit run={run} />
       </span>
     </div>
   );
@@ -1041,7 +1060,13 @@ function Question({
   );
 }
 
-/** What the browser says under the toolbar: an Agent asking, a download. */
+/**
+ * What the browser says about the tab in front, as its page notices
+ * (`usePageNotices`): an Agent asking the person for something while the page
+ * is the person's, and the download under way. The one field the ask
+ * takes — why the person cannot — is drawn under the toolbar while it is
+ * being written.
+ */
 function Notes({
   browser,
   act,
@@ -1050,84 +1075,75 @@ function Notes({
   readonly act: (action: PageHostAction) => void;
 }) {
   const [words, setWords] = useState<string | undefined>(undefined);
+  const actor = browser.actor ?? "エージェント";
+  const download = browser.downloads
+    .filter((one) => one.state === "progressing")
+    .at(-1);
+  usePageNotices("browser", [
+    ...(browser.ask === undefined
+      ? []
+      : [
+          {
+            key: "ask",
+            level: "info" as const,
+            summary: `${actor} からの依頼: ${browser.ask}`,
+            detail: `ページはあなたが操作中: 返すまで ${actor} は待機し、このブラウザでは何もしません。`,
+            actions:
+              words === undefined
+                ? [
+                    {
+                      label: "できない…",
+                      run: () => {
+                        setWords("");
+                      },
+                    },
+                  ]
+                : [],
+          },
+        ]),
+    ...(download === undefined
+      ? []
+      : [
+          {
+            key: `download:${download.id}`,
+            level: "info" as const,
+            summary: `${download.name} をダウンロード中${
+              download.total > 0
+                ? ` — ${String(Math.round((download.received / download.total) * 100))}%`
+                : "…"
+            }`,
+          },
+        ]),
+  ]);
+  if (browser.ask === undefined || words === undefined) return null;
   return (
-    <>
-      {browser.ask === undefined ? null : (
-        <div className="browser-note" data-tone="waiting" role="alert">
-          <div className="browser-note-text">
-            <b>{browser.actor ?? "エージェント"} からの依頼:</b> {browser.ask}
-            <small>
-              ページはあなたが操作中: 返すまで {browser.actor ?? "エージェント"}{" "}
-              は待機し、このブラウザでは何もしません。
-            </small>
-          </div>
-          {words === undefined ? (
-            <button
-              type="button"
-              className="browser-action"
-              onClick={() => setWords("")}
-            >
-              できない…
-            </button>
-          ) : (
-            <form
-              className="browser-note-form"
-              onSubmit={(event) => {
-                event.preventDefault();
-                act({ kind: "decline", words });
-                setWords(undefined);
-              }}
-            >
-              <input
-                autoFocus
-                placeholder="できない理由（エージェントに伝える）"
-                value={words}
-                onChange={(event) => setWords(event.target.value)}
-              />
-              <button type="submit" className="browser-action">
-                伝える
-              </button>
-            </form>
-          )}
-        </div>
-      )}
-      {browser.downloads
-        .filter((one) => one.state === "progressing")
-        .slice(-1)
-        .map((one) => (
-          <div key={one.id} className="browser-note">
-            <div className="browser-note-text">
-              <b>{one.name}</b> をダウンロード中
-              {one.total > 0
-                ? ` — ${String(Math.round((one.received / one.total) * 100))}%`
-                : "…"}
-            </div>
-          </div>
-        ))}
-    </>
+    <form
+      className="browser-note browser-note-form"
+      onSubmit={(event) => {
+        event.preventDefault();
+        act({ kind: "decline", words });
+        setWords(undefined);
+      }}
+    >
+      <input
+        autoFocus
+        placeholder="できない理由（エージェントに伝える）"
+        aria-label={`${actor} にできない理由を伝える`}
+        value={words}
+        onChange={(event) => setWords(event.target.value)}
+      />
+      <button
+        type="button"
+        className="browser-action"
+        onClick={() => setWords(undefined)}
+      >
+        キャンセル
+      </button>
+      <button type="submit" className="browser-action">
+        伝える
+      </button>
+    </form>
   );
-}
-
-/** `Cmd+Shift+C` (Ctrl off the Mac): pick an element, as a browser's own picker. */
-/** Which of the browser's keys a key in the pane's own chrome is (`browserKeys.ts`). */
-function domKey(event: {
-  readonly key: string;
-  readonly metaKey: boolean;
-  readonly ctrlKey: boolean;
-  readonly altKey: boolean;
-  readonly shiftKey: boolean;
-}) {
-  return browserKeyOf({
-    key: event.key,
-    meta: event.metaKey,
-    control: event.ctrlKey,
-    alt: event.altKey,
-    shift: event.shiftKey,
-  });
-}
-
-function pickKey(event: KeyboardEvent | React.KeyboardEvent): boolean {
-  return domKey(event) === "comment";
 }
 
 /**
@@ -1136,15 +1152,18 @@ function pickKey(event: KeyboardEvent | React.KeyboardEvent): boolean {
  * numbered as its pin over the page with the element it is on and the
  * person's words, and Send. The words are this page's until they leave a
  * field (or are sent): main keeps them from there. Esc stops picking;
- * `Cmd+Return` in a field sends.
+ * `field:submit` in a field sends.
  */
 export function Comments({
   comments,
   act,
+  run,
 }: {
   readonly comments: BrowserCommentsWire;
   readonly act: (action: PageHostAction) => void;
+  readonly run: (command: BrowserCommandId) => void;
 }) {
+  const keys = useKeysByLine();
   const [drafts, setDrafts] = useState<Readonly<Record<string, string>>>({});
   const list = useRef<HTMLOListElement>(null);
   const count = useRef(comments.items.length);
@@ -1174,12 +1193,11 @@ export function Comments({
       className="browser-comments"
       aria-label="ページへのコメント"
       onKeyDown={(event) => {
+        // The drawer's own Esc while picking, as a picker's: picking stops
+        // (`browser_stop`, what `Esc` over the page runs).
         if (event.key === "Escape" && comments.picking) {
           event.preventDefault();
-          act({ kind: "comment-pick", on: false });
-        } else if (pickKey(event)) {
-          event.preventDefault();
-          act({ kind: "comment-pick", on: !comments.picking });
+          run("browser_stop");
         }
       }}
     >
@@ -1199,12 +1217,12 @@ export function Comments({
           <button
             type="button"
             className="browser-action"
-            title={
-              comments.for === undefined
-                ? "選択をやめる (Esc)"
-                : "キャンセル (Esc)"
-            }
-            onClick={() => act({ kind: "comment-pick", on: false })}
+            title={nameWithKeys(
+              comments.for === undefined ? "選択をやめる" : "キャンセル",
+              ["browser_stop"],
+              keys,
+            )}
+            onClick={() => run("browser_stop")}
           >
             {comments.for === undefined ? "完了" : "キャンセル"}
           </button>
@@ -1269,8 +1287,7 @@ export function Comments({
                     }}
                     onKeyDown={(event) => {
                       if (
-                        event.key === "Enter" &&
-                        (event.metaKey || event.ctrlKey) &&
+                        submitsField(event.nativeEvent) &&
                         comments.to !== undefined
                       ) {
                         event.preventDefault();
@@ -1303,7 +1320,7 @@ export function Comments({
               className="browser-action"
               data-tone="accent"
               disabled={comments.to === undefined}
-              title={`エージェントに送信 (${SEND_KEY})`}
+              title={`エージェントに送信 (${submitKeys()})`}
               onClick={send}
             >
               <Give />
@@ -1324,47 +1341,26 @@ export function Comments({
  */
 function PageProblem({
   problem,
-  act,
+  run,
 }: {
   readonly problem: BrowserPageProblemWire;
-  readonly act: (action: PageHostAction) => void;
+  readonly run: (command: BrowserCommandId) => void;
 }) {
-  return (
-    <div className="side-empty browser-problem" role="alert">
-      {problem.kind === "crashed" ? (
-        <>
-          <p className="browser-problem-title">
-            このページはクラッシュしました
-          </p>
-          <p>
-            レンダラーが終了し（{problem.reason}
-            ）、表示できるものが残っていません。再読み込みすると再び開始します。
-          </p>
-        </>
-      ) : (
-        <>
-          <p className="browser-problem-title">このページを開けませんでした</p>
-          <p className="browser-problem-url">{problem.url}</p>
-          <p>
-            <code>{problem.error}</code> ({problem.code})
-          </p>
-        </>
-      )}
-      <div className="side-empty-actions">
-        <button
-          type="button"
-          className="browser-action"
-          data-tone="accent"
-          // The keys are this page's while the tab shows nothing: on the
-          // one thing to do.
-          autoFocus
-          onClick={() => act({ kind: "reload" })}
-        >
-          <Reload />
-          再読み込み
-        </button>
-      </div>
-    </div>
+  // The surface's own failure (`SurfaceState`), in the page's place; its
+  // one way back is its primary, under Return.
+  const reload = { label: "再読み込み", run: () => run("browser_reload") };
+  return problem.kind === "crashed" ? (
+    <Failure
+      summary="このページはクラッシュしました。"
+      detail={`レンダラーが終了し（${problem.reason}）、表示できるものが残っていません。再読み込みすると再び開始します。`}
+      actions={{ primary: reload }}
+    />
+  ) : (
+    <Failure
+      summary="このページを開けませんでした。"
+      detail={`${problem.url} — ${problem.error} (${String(problem.code)})`}
+      actions={{ primary: reload }}
+    />
   );
 }
 

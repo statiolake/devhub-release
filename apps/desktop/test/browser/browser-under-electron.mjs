@@ -4267,14 +4267,12 @@ async function main() {
       1.25,
       "the secret container's zoom leaves the full session's",
     );
-    // The keys and the wheel over the page zoom it, as a browser's do.
+    // `browser_zoom_reset`, as its keys over the page run it (the keys are
+    // the binding table's, `commands.test.ts`), on the page with the keys,
+    // and the wheel over the page zooms it, as a browser's do.
     a.contents.focus();
-    a.contents.sendInputEvent({
-      type: "keyDown",
-      keyCode: "0",
-      modifiers: [process.platform === "darwin" ? "meta" : "control"],
-    });
-    await at(a, 1, "A's tab after Cmd+0");
+    assert.equal(host.command("wA", "browser_zoom_reset"), true);
+    await at(a, 1, "A's tab after browser_zoom_reset");
     // A's other tab on the site, kept: its element is at 1, and so is its
     // page once it is seen.
     assert.equal(a2.zoom, 1, "A's other tab on the site");
@@ -4615,27 +4613,16 @@ async function main() {
         clickCount: 1,
       });
     assert.equal((await at("/linked")).canGoBack, true);
-    await host.act("wA", { kind: "back" });
+    // `browser_back` / `browser_forward`: the toolbar's buttons and the
+    // keys over the page run them (their keys are the binding table's,
+    // `keyboardInput.test.ts`).
+    assert.equal(host.command("wA", "browser_back"), true);
     const back = await at("/links");
     assert.equal(back.canGoBack, true);
     assert.equal(back.canGoForward, true);
-    await host.act("wA", { kind: "back" });
+    host.command("wA", "browser_back");
     assert.equal((await at("/h1")).canGoBack, false);
-    await host.act("wA", { kind: "forward" });
-    await at("/links");
-    // The keys over the page: the platform's Back and Forward.
-    const mac = process.platform === "darwin";
-    const key = (keyCode) => {
-      for (const type of ["keyDown", "keyUp"])
-        tab.contents.sendInputEvent({
-          type,
-          keyCode,
-          modifiers: [mac ? "meta" : "alt"],
-        });
-    };
-    key(mac ? "[" : "Left");
-    await at("/h1");
-    key(mac ? "]" : "Right");
+    host.command("wA", "browser_forward");
     await at("/links");
     // The mouse's side buttons over the page, at the release: pressed on
     // the page's own view, as the window's system hands a press over a
@@ -4661,7 +4648,7 @@ async function main() {
     // Nowhere further back: the tab stays, by every way of asking.
     await side("back");
     host.history("wA", "back");
-    await host.act("wA", { kind: "back" });
+    host.command("wA", "browser_back");
     await sleep(300);
     await at("/h1");
     await side("forward");
@@ -4675,10 +4662,14 @@ async function main() {
     await at("/links");
 
     // A blank tab's first page takes the blank one's place: no Back to it.
-    await host.act("wA", { kind: "new-tab", incognito: false });
-    const blank = browser.activeTab();
+    assert.equal(host.command("wA", "browser_new_tab"), true);
+    // The command opens it and answers at once: the tab is in front, its
+    // blank page on its way.
+    const blank = await waitFor("the new tab in front, blank", () => {
+      const one = browser.activeTab();
+      return one !== tab && one.contents.getURL() === "about:blank" && one;
+    });
     assert.notEqual(blank, tab);
-    assert.equal(blank.contents.getURL(), "about:blank");
     await host.act("wA", { kind: "navigate", url: `${base}/n1` });
     const fresh = await waitFor("the new tab at /n1", () => {
       const one = host.chrome("wA").tabs.find((each) => each.id === blank.id);

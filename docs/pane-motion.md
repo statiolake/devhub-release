@@ -157,9 +157,6 @@ backend, so the frame after the key shows it and the motion starts there
   runs in a terminal changes without main hearing of it, so a terminal's
   close waits for one listing of the terminals, and a close that ends none
   (the file tree's) waits for none.
-- **A pane that goes to its tab's edge at a size** (the file tree) is one
-  change of the tree (`split` with `edge`), not a split, a move and a
-  resize: it is drawn once, where it ends up.
 
 `test/app/pane-latency.mjs` (the `latency` stage) bounds the key's way to
 the first frame that shows it, and a split's first picture against what

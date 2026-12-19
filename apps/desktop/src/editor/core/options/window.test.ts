@@ -8,7 +8,7 @@ import { vim } from "../testing/vim";
 
 describe("window settings", () => {
   it("have a value per window, a split's copied from its window", () => {
-    const store = new OptionStore(builtinRegistry());
+    const store = new OptionStore(builtinRegistry("mac"));
     const b = new StringBuffer("x");
     expect(store.get("editor.wrap", b, 1)).toBe(true);
     expect(store.set("editor.wrap", false, "window", b, 1)).toBeUndefined();
@@ -23,7 +23,7 @@ describe("window settings", () => {
   });
 
   it("start as settings.toml says, in every window", () => {
-    const store = new OptionStore(builtinRegistry());
+    const store = new OptionStore(builtinRegistry("mac"));
     expect(
       store.setLayers({
         file: {
@@ -39,7 +39,7 @@ describe("window settings", () => {
   });
 
   it("a detached buffer is told of the layers no more (its model is gone)", () => {
-    const store = new OptionStore(builtinRegistry());
+    const store = new OptionStore(builtinRegistry("mac"));
     const kept = new StringBuffer("x", { id: 1 });
     const gone = new StringBuffer("y", { id: 2 });
     const told: StringBuffer[] = [];
@@ -106,14 +106,14 @@ describe("the file's own facts: editor.line_ending and editor.bom", () => {
   });
 
   it("editor.bom is what the page provides", () => {
-    const store = new OptionStore(builtinRegistry());
+    const store = new OptionStore(builtinRegistry("mac"));
     const b = new StringBuffer("x");
     store.provide("editor.bom", () => true);
     expect(store.get("editor.bom", b)).toBe(true);
   });
 
   it("settings.toml cannot set them", () => {
-    const store = new OptionStore(builtinRegistry());
+    const store = new OptionStore(builtinRegistry("mac"));
     expect(
       store.setLayers({
         file: { global: { "editor.line_ending": "dos" }, languages: {} },

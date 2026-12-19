@@ -60,14 +60,14 @@
  * | (command line only)         | `toggle_browser_file_sending` |
  * | (command line only)         | `toggle_terminal_agents`  |
  * | (command line only)         | `terminal_access_full` / `_text` / `_off` |
- * | (command line only)         | `browser_pick_element`    |
+ * | `Cmd+Shift+C` over a browser | `browser_pick_element`   |
+ * | a browser's keys over a browser pane | `browser_back`, `browser_reload`, … (`BrowserCommandId`) |
  * | (command line only)         | `import_browser_cookies`  |
  * | `Cmd+Q E`                   | `focus_editor`            |
  * | (command line only)         | `focus_sidebar`           |
  * | (command line only)         | `focus_status_bar`        |
  * | `Cmd+Q Cmd+S`               | `resume_picker`           |
  * | `Cmd+Q B`                   | `toggle_sidebar`          |
- * | `Cmd+B` (in the Editor)     | `toggle_file_tree`        |
  * | `Cmd+Q F`                   | `add_workspace`           |
  * | `Cmd+Q Shift+A`             | `add_agent`               |
  * | `Cmd+Q I`                   | `open_issue_picker`       |
@@ -359,7 +359,9 @@
  *   completes wherever its second stroke lands (`KeyRouter.disarm`).
  */
 
-import type { DefaultKeys, Region } from "./keybindings.js";
+import type { BrowserCommandId } from "./browserCommands.js";
+import type { DefaultKeys, Place, Region } from "./keybindings.js";
+import type { Platform } from "./keyNotation.js";
 import { NOTIFICATION_HISTORY } from "./notificationHistory.js";
 import { DIRECT_TALK_MODE } from "./directTalk.js";
 
@@ -369,6 +371,24 @@ const TERMINAL_ZOOM_REGIONS: readonly Region[] = [
   "conversations",
   "terminal",
 ];
+
+/** A browser pane: its tab's page, and its own chrome (the strip, the toolbar). */
+const BROWSER_PLACES: readonly Place[] = ["browser", "pageHost"];
+
+/** Windows and Linux: a PC's keyboard, where a browser's keys are Control's. */
+const OFF_MAC: readonly Platform[] = ["windows", "linux"];
+
+/**
+ * A browser's own key for an act: the platform's command key with `key`
+ * (Command on the Mac, Control on Windows and Linux), over the page and
+ * its chrome, as every browser has them.
+ */
+function browserKey(key: string): readonly DefaultKeys[] {
+  return [
+    { keys: `<D-${key}>`, in: BROWSER_PLACES, on: ["mac"] },
+    { keys: `<C-${key}>`, in: BROWSER_PLACES, on: OFF_MAC },
+  ];
+}
 
 /** The ten sidebar rows a digit can name. Scratch is 0, the workspaces 1–9. */
 export type SelectEntryDigit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
@@ -416,7 +436,6 @@ export type CommandId =
   | "detach_container"
   | "reopen_in_container"
   | "open_container_terminal"
-  | "toggle_file_tree"
   | "terminal_scroll_mode"
   | "toggle_broadcast"
   | "detach_page"
@@ -435,7 +454,7 @@ export type CommandId =
   | "terminal_access_full"
   | "terminal_access_text"
   | "terminal_access_off"
-  | "browser_pick_element"
+  | BrowserCommandId
   | "import_browser_cookies"
   | "refresh_repositories"
   | "dismiss_alert"
@@ -482,6 +501,7 @@ export type CommandCategory =
   | "Workspace"
   | "Agent"
   | "Terminal"
+  | "Browser"
   | "Orchestrator"
   | "DevHub";
 
@@ -492,6 +512,7 @@ export const CATEGORY_LABELS: Readonly<Record<CommandCategory, string>> = {
   Workspace: "ワークスペース",
   Agent: "エージェント",
   Terminal: "ターミナル",
+  Browser: "ブラウザ",
   Orchestrator: "Orchestrator",
   DevHub: "DevHub",
 };
@@ -840,14 +861,156 @@ export const COMMANDS: readonly CommandDefinition[] = [
   },
   {
     // Comments on a page (docs/browser.md): pick an element of the page
-    // in front, or stop. Command line only; over the page and the browser's
-    // toolbar it is `Cmd+Shift+C`, as a browser's element picker.
+    // in front, or stop: `Cmd+Shift+C` over the page and its chrome, as a
+    // browser's element picker.
     id: "browser_pick_element",
     label: "ブラウザのページの要素にコメント（要素を選択）",
     english: "Comment on a Page Element (Pick Element)",
     needs: "workspace",
-    category: "Terminal",
+    category: "Browser",
+    defaultKeys: browserKey("S-c"),
+  },
+  // A browser pane's acts (`BrowserCommandId`): its toolbar's buttons and a
+  // browser's keys for them, over the tab's page and its pane's chrome.
+  {
+    id: "browser_back",
+    label: "ブラウザで前のページに戻る",
+    english: "Browser: Go Back",
+    needs: "workspace",
+    category: "Browser",
+    // Alt+← off the Mac is the page's only: in the address it is its word
+    // motion, and in the strip it moves the tab.
+    defaultKeys: [
+      { keys: "<D-[>", in: BROWSER_PLACES },
+      { keys: "<M-Left>", in: ["browser"], on: OFF_MAC },
+    ],
+  },
+  {
+    id: "browser_forward",
+    label: "ブラウザで次のページに進む",
+    english: "Browser: Go Forward",
+    needs: "workspace",
+    category: "Browser",
+    defaultKeys: [
+      { keys: "<D-]>", in: BROWSER_PLACES },
+      { keys: "<M-Right>", in: ["browser"], on: OFF_MAC },
+    ],
+  },
+  {
+    id: "browser_reload",
+    label: "ブラウザのページを再読み込み",
+    english: "Browser: Reload Page",
+    needs: "workspace",
+    category: "Browser",
+    defaultKeys: [...browserKey("r"), ...browserKey("S-r")],
+  },
+  {
+    // What is under way on the page stops: the element picking, else the
+    // load. With neither the key is the page's own (`Esc` over a page is
+    // a page's), so it is over the page only: in the chrome `Esc` is its
+    // fields' and menus'.
+    id: "browser_stop",
+    label: "ブラウザの読み込み（要素の選択）を中止",
+    english: "Browser: Stop Loading (or Picking)",
+    needs: "workspace",
+    category: "Browser",
+    defaultKeys: [{ keys: "<Esc>", in: ["browser"] }],
+  },
+  {
+    id: "browser_focus_address",
+    label: "ブラウザのアドレスへ移動",
+    english: "Browser: Focus Address",
+    needs: "workspace",
+    category: "Browser",
+    defaultKeys: browserKey("l"),
+  },
+  {
+    // In the front tab's container.
+    id: "browser_new_tab",
+    label: "ブラウザで新しいタブを開く",
+    english: "Browser: New Tab",
+    needs: "workspace",
+    category: "Browser",
+    defaultKeys: browserKey("t"),
+  },
+  {
+    // The next free secret container, this tab its first.
+    id: "browser_new_secret_tab",
+    label: "ブラウザで新しいシークレットタブを開く",
+    english: "Browser: New Incognito Tab",
+    needs: "workspace",
+    category: "Browser",
+    defaultKeys: browserKey("S-n"),
+  },
+  {
+    // The full-session container, whatever the front tab's is: the new-tab
+    // button's menu. Command line only.
+    id: "browser_new_full_session_tab",
+    label: "ブラウザで新しい Full Session タブを開く",
+    english: "Browser: New Full Session Tab",
+    needs: "workspace",
+    category: "Browser",
     defaultKeys: [],
+  },
+  {
+    id: "browser_close_tab",
+    label: "ブラウザのタブを閉じる",
+    english: "Browser: Close Tab",
+    needs: "workspace",
+    category: "Browser",
+    defaultKeys: browserKey("w"),
+  },
+  {
+    id: "browser_next_tab",
+    label: "ブラウザの次のタブへ",
+    english: "Browser: Next Tab",
+    needs: "workspace",
+    category: "Browser",
+    defaultKeys: [{ keys: "<C-Tab>", in: BROWSER_PLACES }],
+  },
+  {
+    id: "browser_previous_tab",
+    label: "ブラウザの前のタブへ",
+    english: "Browser: Previous Tab",
+    needs: "workspace",
+    category: "Browser",
+    defaultKeys: [{ keys: "<C-S-Tab>", in: BROWSER_PLACES }],
+  },
+  {
+    // The tab's page; `open_in_system_browser` is the Editor's file.
+    id: "browser_open_in_system_browser",
+    label: "ブラウザのページをシステムブラウザで開く",
+    english: "Browser: Open Page in System Browser",
+    needs: "workspace",
+    category: "Browser",
+    defaultKeys: browserKey("S-o"),
+  },
+  {
+    // Per Workspace and site (`main/browser/zoom.ts`). Keys by the
+    // character, as the terminal zoom's: `Cmd+Shift+-` is `_` on a US
+    // keyboard and `=` on a JIS one, in on both.
+    id: "browser_zoom_in",
+    label: "ブラウザのページを拡大",
+    english: "Browser: Zoom In",
+    needs: "workspace",
+    category: "Browser",
+    defaultKeys: [...browserKey("="), ...browserKey("+"), ...browserKey("_")],
+  },
+  {
+    id: "browser_zoom_out",
+    label: "ブラウザのページを縮小",
+    english: "Browser: Zoom Out",
+    needs: "workspace",
+    category: "Browser",
+    defaultKeys: browserKey("-"),
+  },
+  {
+    id: "browser_zoom_reset",
+    label: "ブラウザのページを元の大きさに",
+    english: "Browser: Reset Zoom",
+    needs: "workspace",
+    category: "Browser",
+    defaultKeys: [...browserKey("0"), ...browserKey(")")],
   },
   {
     // The person's Chrome or Edge cookies into DevHub's kept profile, for
@@ -911,19 +1074,6 @@ export const COMMANDS: readonly CommandDefinition[] = [
     needs: "nothing",
     category: "View",
     defaultKeys: ["<D-q>b"],
-  },
-
-  {
-    // The Workspace's file tree, a pane at the left edge of the tab on
-    // screen, whatever the tab holds (`docs/editor.md` "The file tree").
-    // `Cmd+B` in the Editor, as an editor's explorer key; the command line
-    // reaches it from any pane.
-    id: "toggle_file_tree",
-    label: "ファイルツリーを表示する、または隠す",
-    english: "Show or Hide File Tree",
-    needs: "workspace",
-    category: "View",
-    defaultKeys: [{ keys: "<D-b>", in: ["editor"] }],
   },
 
   {
@@ -1554,7 +1704,7 @@ export const LINE_ONLY_COMMANDS: ReadonlySet<CommandId> = new Set([
   "terminal_access_full",
   "terminal_access_text",
   "terminal_access_off",
-  "browser_pick_element",
+  "browser_new_full_session_tab",
   "import_browser_cookies",
   "attach_container",
   "detach_container",

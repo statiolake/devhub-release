@@ -52,8 +52,6 @@ const editor = {
     ipcRenderer.invoke(channels.persistEditorSetting, key, value, language),
   commandLineNow: () => ipcRenderer.invoke(channels.commandLineNow),
   runCommandLine: (line) => ipcRenderer.invoke(channels.runCommandLine, line),
-  // A dropped file's path, as the real bridge reads it.
-  pathForFile: (file) => webUtils.getPathForFile(file),
   readClipboard: () => ipcRenderer.invoke(channels.readClipboard),
   writeClipboard: (text) => ipcRenderer.invoke(channels.writeClipboard, text),
   showContextMenu: (request) =>
@@ -70,8 +68,14 @@ const editor = {
   cancelShell: (id) => {
     ipcRenderer.send(channels.cancelShell, id);
   },
-  readEditorFile: (file, large, atMost) =>
-    ipcRenderer.invoke(channels.readEditorFile, file, large === true, atMost),
+  readEditorFile: (file, decoding, large, atMost) =>
+    ipcRenderer.invoke(
+      channels.readEditorFile,
+      file,
+      decoding,
+      large === true,
+      atMost,
+    ),
   getEditorContainer: () => ipcRenderer.invoke(channels.getEditorContainer),
   writeEditorFile: (request) =>
     ipcRenderer.invoke(channels.writeEditorFile, request),
@@ -249,6 +253,9 @@ contextBridge.exposeInMainWorld("devhub", {
     return () =>
       ipcRenderer.removeListener(channels.editorKeybindingsChanged, handler);
   },
+  // A dropped file's path, as the real bridge reads it (the page's drop
+  // router: `src/shell/pageDrops/router.ts`).
+  pathForFile: (file) => webUtils.getPathForFile(file),
   // The page mounts one Editor, instance 1.
   editor: () => editor,
 });

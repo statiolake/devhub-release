@@ -16,7 +16,8 @@ import { useState } from "react";
 import type { ToolEntry } from "../../model/conversation";
 import { useConversationActions } from "./ConversationContext";
 import { SendIcon } from "./icons";
-import { SEND_KEY, useMessageKeys } from "./messageKeys";
+import { useMessageKeys } from "./messageKeys";
+import { submitKeys } from "../../editor/page/personKeymap";
 
 export function SubagentMessage({ entry }: { readonly entry: ToolEntry }) {
   const { instruct, reportFailure } = useConversationActions();
@@ -47,7 +48,7 @@ export function SubagentMessage({ entry }: { readonly entry: ToolEntry }) {
         type="button"
         className="mac-icon-button conversation-subagent-message-send"
         aria-label={`${entry.spawns.label} に送信`}
-        title={`このサブエージェントに送信（${SEND_KEY}）`}
+        title={`このサブエージェントに送信（${submitKeys()}）`}
         disabled={text.trim() === ""}
         onClick={submit}
       >

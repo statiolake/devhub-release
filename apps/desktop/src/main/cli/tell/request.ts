@@ -358,7 +358,7 @@ export const STDIN_TEXT_FIELDS: {
 	decoy: [],
 	"escalation-screen": ["reason", "text"],
 	"escalation-show": [],
-	"escalation-reraise": ["body"],
+	"escalation-reraise": [],
 	"escalation-list": [],
 	"escalation-withdraw": ["note"],
 	"task-new": [],

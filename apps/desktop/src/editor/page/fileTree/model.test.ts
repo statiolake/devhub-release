@@ -8,6 +8,7 @@ import {
   initialTree,
   renamed,
   reveal,
+  rootAt,
   rowSearchCount,
   shownDirectories,
   sortEntries,
@@ -193,13 +194,16 @@ describe("the file tree's keys", () => {
     expect(keys(s, "<C-v>").state.expanded.has("/w/src")).toBe(false);
   });
 
-  it("; + <D-CR> make the node (a file's folder) the root, and - goes up", () => {
-    for (const key of [";", "+", "<D-CR>"] as const) {
-      const s = keys(tree(), "j", key).state;
-      expect(s.root).toBe("/w/src");
-      expect(shown(s)).toEqual(["lib/", "a.ts"]);
-    }
-    let s = keys(tree(), "j", "l", "j", "j", ";").state; // on a.ts
+  it("rootAt makes the node (a file's folder) the root, and - goes up", () => {
+    const on = keys(tree(), "j").state; // on src/
+    const made = rootAt(on, "/w/src").state;
+    expect(made.root).toBe("/w/src");
+    expect(shown(made)).toEqual(["lib/", "a.ts"]);
+    // `;` `+` are the `files` table's (`files:setRoot`), not the list's.
+    expect(keys(on, ";").beep).toBe(true);
+    expect(keys(on, "+").beep).toBe(true);
+    const onFile = keys(tree(), "j", "l", "j", "j").state; // on a.ts
+    let s = rootAt(onFile, "/w/src/a.ts").state;
     expect(s.root).toBe("/w/src");
     const up = keys(s, "-");
     s = up.state;
@@ -225,7 +229,7 @@ describe("the file tree's keys", () => {
       { type: "search", backwards: false },
     ]);
     expect(keys(s, "q").effects).toEqual([{ type: "close" }]);
-    // `<C-b>` is no key of the tree's: DevHub's `<D-b>` hides it.
+    // `<C-b>` is no key of the tree's: it closes as any pane does.
     expect(keys(s, "<C-b>").effects).not.toContainEqual({ type: "close" });
     const searching = {
       ...s,

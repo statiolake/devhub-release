@@ -174,7 +174,6 @@ import {
 	type AnswerOutcome,
 	type BranchHeads,
 	type RaiseOptions,
-	type ReraiseChanges,
 } from "../../model/escalationRules.js";
 
 /** A task as `task new` asks for one: with its place in the plan. */
@@ -2060,17 +2059,16 @@ export class TaskStore {
 
 	/**
 	 * Withdrawn escalation `id` raised again (`escalation reraise`): the
-	 * task's draft, with its kind, step, title, body, links and contact,
-	 * `changes` applied (`reraiseRequest`), raised by `by` like any agent's.
+	 * task's draft, as it was — its kind, step, title, body, links and
+	 * contact (`reraiseRequest`) — raised by `by` like any agent's.
 	 */
 	reraise(
 		id: number,
-		changes: ReraiseChanges,
 		now: number,
 		by: string | undefined,
 		extra: Partial<NewEscalation> = {},
 	): Escalation {
-		const request = reraiseRequest(this.#file, id, changes);
+		const request = reraiseRequest(this.#file, id);
 		return this.raise({ ...request, ...extra }, now, {
 			...(by === undefined ? {} : { by }),
 		});

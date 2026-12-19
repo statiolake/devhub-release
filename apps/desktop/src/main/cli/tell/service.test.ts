@@ -528,8 +528,8 @@ class FakePorts implements TellPorts {
 		},
 		forwardQuestion: (agentId, request, note) =>
 			this.service.forwardQuestion(agentId, request, note),
-		reraiseEscalation: (id, changes, raisedBy) =>
-			escalationWire(this.service.reraiseEscalation(id, changes, raisedBy)),
+		reraiseEscalation: (id, raisedBy) =>
+			escalationWire(this.service.reraiseEscalation(id, raisedBy)),
 		screen: (id, verdict) => escalationWire(this.service.screen(id, verdict)),
 		decoy: (name, role, values) => this.service.decoy(name, role, values),
 		decoyCounts: () => this.service.decoyCounts,
@@ -6515,7 +6515,6 @@ describe("the Orchestrator row from the command line", () => {
 				subject: "https://github.com/acme/app/pull/42",
 			},
 			options: ["a"],
-			screeningBy: "aaaa1111-0000",
 			origin: "member",
 			links: ["https://example.com"],
 			linkLabels: { "https://example.com": "l" },
@@ -10648,7 +10647,7 @@ describe("the session context: live first, its rules and its records", () => {
 			(await viaSocket(service, ["orchestrator", "forks"], HANDLER)).message,
 		).toContain("decoys chosen: to_master by worker ×1");
 		// The leader's own route to the person: on the task, as the
-		// leader's, never screened. The member's is withdrawn first here only
+		// leader's, screened on its way to the master. The member's is withdrawn first here only
 		// to keep the numbers plain: another draft never refuses a raise.
 		await viaSocket(service, ["escalation", "withdraw", "1"], HANDLER);
 		const own = await viaSocket(
@@ -10667,12 +10666,18 @@ describe("the session context: live first, its rules and its records", () => {
 			],
 			HANDLER,
 		);
-		expect(own.message).toMatch(/マスターのボードに出ます/u);
+		// Screened on its way up too (#371): only what the master alone can
+		// decide reaches the board.
+		expect(own.message).toMatch(
+			/スクリーナーが読み、マスターにしか決められないものだけがマスターのボードに出ます/u,
+		);
 		expect(ports.service.escalation(2)).toMatchObject({
 			origin: "leader",
 			kind: "question",
 		});
-		expect(ports.service.escalation(2)?.screening).toBeUndefined();
+		expect(ports.service.escalation(2)?.screening).toEqual({
+			by: "handler-0000",
+		});
 		// Never without its task.
 		expect(() =>
 			viaSocket(
@@ -10813,7 +10818,7 @@ describe("the session context: live first, its rules and its records", () => {
 		).rejects.toThrow(/escalation screen はリーダーの代理判断の番が使います/u);
 	});
 
-	it("a report withdrawn, the member reraises it with the edited Markdown from stdin", async () => {
+	it("a report withdrawn, the member reraises it as it was", async () => {
 		const { service, ports, a } = world();
 		ports.service.bindTask(a.id, ["aaaa1111-0000"], "primary");
 		const router = callerFromOrigin("local\tw1\tbbbb2222-0000");
@@ -10839,31 +10844,25 @@ describe("the session context: live first, its rules and its records", () => {
 		expect(ports.service.escalation(1)?.draft).toBeUndefined();
 		await viaSocket(
 			service,
-			["escalation", "withdraw", "1", "--note", "検証結果を追記してください"],
+			["escalation", "withdraw", "1", "--note", "もう一度確かめてください"],
 			router,
 		);
-		const body = await viaSocket(
-			service,
-			["escalation", "show", "1", "--body"],
-			WORKER,
-		);
-		expect(body.message).toBe(BRIEF);
-		const markdown = body.message + "\n\n## 実行結果\n検証が通りました。";
 		const parsed = tellFromWords(
-			["escalation", "reraise", "1", "--title", "本番反映", "--body", "-"],
+			["escalation", "reraise", "1"],
 			"/",
 			"/home/d",
-			markdown,
+			undefined,
 		);
 		if (parsed.kind !== "tell") throw new Error("expected a reraise command");
-		const revised = await service.run(parsed.command, WORKER);
-		// A re-raise is a draft again, screened once shown.
-		expect(revised.data).toMatchObject({
+		const again = await service.run(parsed.command, WORKER);
+		// A re-raise is a draft again, the same words, screened once shown.
+		expect(again.data).toMatchObject({
 			id: 2,
 			state: "draft",
-			question: { markdown },
+			title: "本番反映",
+			question: { markdown: BRIEF },
 		});
-		// Not shown while the leader's turn that sent it back still runs
+		// Not shown while the leader's turn that withdrew it still runs
 		// (`#answerInFlight`); its turn over, and the member stopped: shown.
 		ports.service.observe();
 		expect(ports.service.escalation(2)?.draft).toBeDefined();
@@ -10873,43 +10872,12 @@ describe("the session context: live first, its rules and its records", () => {
 		expect(ports.service.escalation(2)?.draft).toBeUndefined();
 	});
 
-	it("withdrawn, the member writes it again whole (--title, --body; --add is gone), and the reraised one is that text, on the store and as the leader's screening reads it (#204, #345)", async () => {
-		const { service, ports, a } = world();
-		ports.service.bindTask(a.id, ["aaaa1111-0000"], "primary");
-		const router = callerFromOrigin("local\tw1\tbbbb2222-0000");
-		await viaSocket(
-			service,
-			[
-				"escalation",
-				"new",
-				"--task",
-				String(a.id),
-				"--title",
-				"本番反映",
-				"--body",
-				BRIEF,
-				"--option",
-				"反映する",
-				"--option",
-				"待つ",
-				"--agent",
-				"aaaa1111-0000",
-			],
-			WORKER,
-		);
-		withAgent(ports, "aaaa1111-0000", { status: "idle" });
-		ports.service.observe();
-		await viaSocket(
-			service,
-			["escalation", "withdraw", "1", "--note", "検証結果を書いてください"],
-			router,
-		);
-		// The words to the member name a whole rewrite, never an appendix.
+	it("a reraise rewords nothing: --title, --body and --add are refused, saying changed words are a new escalation (escalation new)", () => {
+		// The words to the raiser name a new escalation, never an appendix.
 		const sentBack = injected("sent_back", { ID: "1", TITLE: "t", WHY: "w" });
-		expect(sentBack).toContain("escalation reraise 1 --title");
+		expect(sentBack).toContain("escalation new で新しいエスカレーションとして");
 		expect(sentBack).toContain("前の文面に書き足すのではなく");
 		expect(sentBack).not.toContain("--add");
-		// Appending is refused, and so is a reraise not written whole.
 		expect(
 			tellFromWords(
 				["escalation", "reraise", "1", "--add", "-"],
@@ -10921,50 +10889,24 @@ describe("the session context: live first, its rules and its records", () => {
 			kind: "invalid",
 			message: expect.stringMatching(/--add はなくなりました/u),
 		});
-		expect(
-			tellFromWords(
-				["escalation", "reraise", "1", "--body", "x"],
-				"/",
-				"/h",
-				undefined,
-			),
-		).toMatchObject({
-			kind: "invalid",
-			message: expect.stringMatching(/--title <t> と --body <text>\|- の両方/u),
-		});
-		const whole = `${BRIEF}\n\n検証が通りました。反映してよいか`;
-		const parsed = tellFromWords(
-			[
-				"escalation",
-				"reraise",
-				"1",
-				"--title",
-				"本番反映 (検証済み)",
-				"--body",
-				"-",
-			],
-			"/",
-			"/home/d",
-			whole,
-		);
-		if (parsed.kind !== "tell") throw new Error("expected a reraise command");
-		await service.run(parsed.command, WORKER);
-		expect(ports.service.escalation(2)).toMatchObject({
-			title: "本番反映 (検証済み)",
-			question: { markdown: whole, options: ["反映する", "待つ"] },
-			agentId: "aaaa1111-0000",
-		});
-		// Shown (to the leader's screening, then the board): the whole text.
-		ports.service.observe();
-		withAgent(ports, "bbbb2222-0000", { status: "idle" });
-		ports.service.observe();
-		expect(ports.service.escalation(2)?.screening).toBeDefined();
-		const shown = await viaSocket(
-			service,
-			["escalation", "show", "2", "--body"],
-			router,
-		);
-		expect(shown.message).toBe(whole);
+		for (const flags of [
+			["--body", "x"],
+			["--title", "t"],
+			["--title", "t", "--body", "x"],
+		])
+			expect(
+				tellFromWords(
+					["escalation", "reraise", "1", ...flags],
+					"/",
+					"/h",
+					undefined,
+				),
+			).toMatchObject({
+				kind: "invalid",
+				message: expect.stringMatching(
+					/escalation reraise は文面を変えません[^]*escalation new で新しいエスカレーションとして/u,
+				),
+			});
 	});
 
 	it("fills nothing a worker leaves out: escalation new without --task is refused, naming the form", () => {

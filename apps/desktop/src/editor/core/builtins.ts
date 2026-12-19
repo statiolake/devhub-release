@@ -6,6 +6,7 @@
  * files may import); anything else is a mistake and throws.
  */
 
+import type { Platform } from "../../model/keyNotation";
 import { isEntry, Registry, type Entry } from "./registry";
 
 const modules: Record<string, Record<string, unknown>> = import.meta.glob(
@@ -53,10 +54,16 @@ export function entriesOf(
   return out;
 }
 
-let builtin: Registry | undefined;
+const builtin = new Map<Platform, Registry>();
 
-/** The registry of every built-in entry (made once). */
-export function builtinRegistry(): Registry {
-  builtin ??= new Registry(entriesOf(modules));
-  return builtin;
+/**
+ * The registry of every built-in entry, its keymap for `platform` (the
+ * page's is `hostPlatform()`, as main's table is), made once per platform.
+ */
+export function builtinRegistry(platform: Platform): Registry {
+  const known = builtin.get(platform);
+  if (known !== undefined) return known;
+  const made = new Registry(entriesOf(modules), platform);
+  builtin.set(platform, made);
+  return made;
 }

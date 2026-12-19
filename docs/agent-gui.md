@@ -229,6 +229,25 @@ nothing to trust). Then each CLI, through its public surface only:
 The bare prompt is one line: answer the message directly, in exactly the
 form it asks for, and nothing else; there are no tools.
 
+**DevHub's own short steps on a bare profile run no session.** A
+`quick_text` step or the screener on a bare profile is its CLI's one-shot
+mode, one process per question (`docs/orchestrator.md`, "quick_text steps";
+statiolake/project-items#361), with the same taking-away as above
+(`oneShotArgs`, `bare.ts`): Claude's `-p --output-format json` after the
+profile's arguments and the bare flags; Codex's `exec --json -` after the
+profile's arguments, with `--ignore-user-config` (the person's
+`config.toml` is not read, so its MCP servers, hooks and instructions are
+not either; the sign-in is still `CODEX_HOME`'s), `--sandbox read-only`,
+`approval_policy = "never"`,
+the same `config` overrides as `-c`, and the bare prompt as
+`model_instructions_file` (Codex's `exec` takes base instructions only from
+a file; DevHub writes the line to `<userData>/one-shot/bare-instructions.md`).
+The question is on stdin, never in argv. Only Claude and Codex have such a
+mode DevHub runs, which is why only they can be bare. The `exec` flags are
+codex-cli 0.175.0's (`codex exec --help`), and the whole argv was run with
+it offline (accepted, its events as expected); `model_instructions_file` is
+a key of that build. The Claude argv was run with Claude Code 2.1.353.
+
 **What bare cannot take away**, and why:
 
 - The organisation's managed settings and policy (Claude's managed
@@ -2118,13 +2137,15 @@ same way once the CLI is started again on its session: DevHub writes
 
 A failure of a GUI Agent's conversation — authentication failed, the CLI
 refused to start, a protocol mismatch, the host lost — and a terminal Agent's
-runtime failures are all said the same way
-(`main/shell/agentFailureNotices.ts`):
+runtime failures are all said the same way, as the trouble of that Agent's
+page (`model/agentFailureNotice.ts`, `docs/page-notices.md`):
 
-- **A toast**, one per Agent and failure while the Agent's readings say it
-  (keyed `agent-failure:<agent>:<code>`), naming the Agent, with the
-  failure's sentence, the detail (the CLI's reason and the fix), and its
-  buttons, pressed in main:
+- **A page notice**, said as DevHub's notice naming the Agent (with
+  「そのページを表示」 first), for as long as the Agent's readings say it (keyed `agent-failure:<agent>`, its words moving
+  with the failure): the failure's name, its sentence, the detail (the
+  CLI's reason and the fix), and its buttons, carried out in main
+  (`answerAgentFailure`, which runs one only while the failure still offers
+  it; a button's own failure is said as the page's failure):
   - **再試行**, the first: following the conversation again where its
     machine stopped it, starting the Agent again where its start failed or
     its machine's Tailscale sign-in did, and otherwise Restart Session where
@@ -2134,22 +2155,19 @@ runtime failures are all said the same way
   - The way out the failure has: **ターミナルを開いてサインイン** (a terminal
     Agent from the same profile, on the same machine) for authentication,
     **ターミナルで続ける** for a conversation DevHub cannot follow (not
-    while the Agent is on the API key: the toast says why instead).
-  - Like every keyed notice, it hides after `general.notice_seconds` and
-    stays open in the notification history, buttons and all, until the
-    readings stop saying it; a different failure is a new toast. A machine
-    waiting on its Tailscale sign-in is its machine's notice, not each
-    Agent's.
-- **One line along the top of the pane** says why it stopped (the failure's
-  name and sentence), for as long as the readings say it: the state of that
-  place. The composer stays closed.
+    while the Agent is on the API key: the notice says why instead).
+  - A machine waiting on its Tailscale sign-in is its machine's notice, not
+    each Agent's: the Agent's notice then offers no button.
+- **Said once.** It is the page's notice and no other notice of main's;
+  its Sidebar row marks the failure too (`agentNote`, its note after the
+  name). The composer stays closed.
 
 **Continue in terminal** is the way out of a GUI Agent:
 
 - It is a small floating button in the top right corner of the
   conversation's column (left of the subagent column when one is open),
   translucent until it is pointed at or focused. It is also on the failure's
-  toast when the conversation broke (the host was lost, a protocol mismatch,
+  page notice when the conversation broke (the host was lost, a protocol mismatch,
   or the CLI refused to start).
 - It starts a terminal Agent from the same profile, resuming the same
   session: `claude --resume <session id>`, `codex resume <thread id>`, or

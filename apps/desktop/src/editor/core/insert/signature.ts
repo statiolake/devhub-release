@@ -1,19 +1,20 @@
 /**
  * Signature help (`docs/editor-extensions.md` "Floats"):
- * insert `<C-s>` shows it in a float above the cursor; a server's trigger
+ * insert `<C-s>` (on the Mac; on Windows and Linux `<C-s>` is the GUI
+ * write, `actions/gui.ts`) and `<M-i>` show it in a float above the cursor; a server's trigger
  * character typed asks for it, and while it shows every character typed
  * asks again (the active parameter moves with the commas; a server that
  * answers nothing, after `)`, closes it). Leaving insert mode closes it.
- * Without a server that provides it, `<C-s>` does nothing (the design's
+ * Without a server that provides it, the key does nothing (the design's
  * table).
  */
 
 import type { SignatureHelp } from "../languageFeatures";
-import { defineHook, defineInsertAction } from "../registry";
+import { defineHook, defineInsertAction, onMac } from "../registry";
 
 export const signatureHelp = defineInsertAction({
   id: "signatureHelp",
-  keys: ["<C-s>", "<M-i>"],
+  keys: [onMac("<C-s>"), "<M-i>"],
   modes: ["insert"],
   run(ctx) {
     if (ctx.features.provides("signatureHelp")) ctx.signature.open();

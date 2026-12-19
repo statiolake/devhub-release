@@ -256,7 +256,7 @@ describe("what a row does", () => {
     fireEvent.click(
       screen.getByRole("button", { name: "スナップショットをコピー" }),
     );
-    expect(await screen.findByRole("status")).toHaveTextContent(
+    expect(await screen.findByRole("alert")).toHaveTextContent(
       "the clipboard is locked",
     );
   });
@@ -266,7 +266,7 @@ describe("what a row does", () => {
     act(() => {
       reportUnhandled(new Error("a listener threw"));
     });
-    expect(await screen.findByRole("status")).toHaveTextContent(
+    expect(await screen.findByRole("alert")).toHaveTextContent(
       "a listener threw",
     );
   });
@@ -276,7 +276,7 @@ describe("what a row does", () => {
     api.stopAgent.mockRejectedValueOnce(new Error("it is on screen"));
     const grid = await shown(api);
     fireEvent.click(within(grid).getByRole("button", { name: "停止" }));
-    expect(await screen.findByRole("status")).toHaveTextContent(
+    expect(await screen.findByRole("alert")).toHaveTextContent(
       "it is on screen",
     );
   });

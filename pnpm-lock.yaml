@@ -22,6 +22,9 @@ importers:
       html-url-attributes:
         specifier: 3.0.1
         version: 3.0.1
+      iconv-lite:
+        specifier: 0.7.3
+        version: 0.7.3
       katex:
         specifier: 0.16.22
         version: 0.16.22

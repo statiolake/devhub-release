@@ -16,8 +16,8 @@
  * `docs/keybindings.md` "Only the prefix"). A key of DevHub's that is not
  * the page's own is always after the prefix, so `Cmd+[` / `Cmd+]` and
  * `Alt+Left` / `Alt+Right` are left to whatever has the keyboard: a
- * terminal's program, the Editor, a browser tab (which answers them as its
- * own Back, `model/browserKeys.ts`). The pointer's gestures are not keys and
+ * terminal's program, the Editor, a browser pane (whose own Back they are,
+ * `browser_back` in the `browser` and `pageHost` places). The pointer's gestures are not keys and
  * take nothing from a page, so they stay.
  */
 

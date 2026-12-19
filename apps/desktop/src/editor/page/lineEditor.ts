@@ -8,7 +8,8 @@
  *   in insert mode. The engine and the person's bindings are the Editor's
  *   (`builtinRegistry`, `personKeymap`): `<Up>` is the line before, `<Esc>`
  *   is normal mode, `k` and `/` find an earlier line, `<C-r>` puts a
- *   register. A paste is one line.
+ *   register. A paste is one line, by the clipboard's event or by any key
+ *   bound to the act (`linePaste.ts`: the line's own paste entries).
  * - **`<CR>` runs the cursor's line as it reads**, in any mode. In a line
  *   with a list, an item selected in the menu is taken first (it is in
  *   the line already: the menu closes) and the next `<CR>` runs. `:w<CR>`
@@ -37,7 +38,7 @@
  *   (`:help 'wildmenu'`); any other key goes on from the line as it reads.
  */
 
-import { builtinRegistry } from "../core/builtins";
+import { hostPlatform } from "../../model/keyNotation";
 import {
   createEngine,
   type BoundCommands,
@@ -59,10 +60,10 @@ import {
 } from "../monaco/theme";
 import { MonacoBuffer } from "../monaco/buffer";
 import { MonacoView } from "../monaco/view";
-import { registerAsLine } from "../core/cmdline";
 import { registerCompletion, windowMenu } from "./completion";
 import { lineFeatures, type LineCompleter } from "./lineFeatures";
 import { lineDrawn } from "./lineLayer";
+import { lineRegistry } from "./linePaste";
 import { personKeymap } from "./personKeymap";
 import { ServerFailures } from "./serverFailures";
 
@@ -126,8 +127,7 @@ export class LineEditor {
   readonly #model: monaco.editor.ITextModel;
   readonly #engine: Engine;
   readonly #menu: ReturnType<typeof windowMenu>;
-  readonly #view: MonacoView;
-  /** A paste's text, until its `<D-v>` comes. */
+  /** A paste's text, until its `<Paste>` is handled (`lineRegistry` takes it). */
   #pasted: string | undefined;
   readonly #disposables: { dispose(): void }[] = [];
   #closed = false;
@@ -177,7 +177,6 @@ export class LineEditor {
     lines -= 1;
     const buffer = new MonacoBuffer(lines, this.#model);
     const view = new MonacoView(this.#editor);
-    this.#view = view;
     this.#menu = windowMenu(
       this.#editor,
       () => {
@@ -195,7 +194,11 @@ export class LineEditor {
       lineNumber: last,
       column: this.#model.getLineMaxColumn(last),
     };
-    const registry = builtinRegistry();
+    const registry = lineRegistry(hostPlatform(), () => {
+      const text = this.#pasted;
+      this.#pasted = undefined;
+      return text;
+    });
     const { engine } = createEngine({
       buffer,
       view,
@@ -400,17 +403,13 @@ export class LineEditor {
       this.options.cancel();
       return;
     }
-    const pasted = this.#pasted;
-    this.#pasted = undefined;
-    if (key === "<D-v>" && pasted !== undefined && engine.mode === "insert") {
-      // A paste is one line, as the line runs one (`registerAsLine`).
-      const text = registerAsLine(pasted);
-      this.#view.insert.type(text);
-      engine.handleCommit(text);
-      this.#changed();
-      return;
+    try {
+      engine.handleKey(key);
+    } finally {
+      // The paste's text is its `<Paste>`'s alone: taken by the paste
+      // entry, or left by a key that ran something else.
+      this.#pasted = undefined;
     }
-    engine.handleKey(key);
     // A line inside the line (`:` `/` in its normal mode) is not drawn: it
     // is left, as nothing could be typed into it.
     if (engine.awaitedLine !== undefined) engine.cancelLine();

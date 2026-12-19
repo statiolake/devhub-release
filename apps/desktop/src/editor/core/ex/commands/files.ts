@@ -16,8 +16,10 @@
  * `:sp`, `:tabe` open one, and its buffer's own `:w` writes it; `:r`,
  * `:sav` and `:w {file}` take machine files alone (a container file's
  * buffer may be written to one), and say so. `:w !cmd`, `:r !cmd` and `:r!`
- * are E6's (`shell.ts`), which these commands hand over to. `++enc=` and the
- * like are not supported (UTF-8 only): E474.
+ * are E6's (`shell.ts`), which these commands hand over to. Vim's `++enc=`
+ * and the like are not taken (E474): a file is read in the encoding it is
+ * found in, `:reopen {encoding}` reads it again in another, and
+ * `:set editor.encoding {encoding}` is what it is next written in.
  *
  * `ZZ` is `:x` and `ZQ` is `:q!`, run as ex lines: closing windows and
  * the write-then-quit rules are `ex/commands/windows.ts`'s (E4).
@@ -44,6 +46,10 @@ import { MODIFIABLE_OFF, type ExCommand, type ExContext } from "../../context";
 import { expandFileName, machineHome, type NameEnv } from "../../fileNames";
 import { defineAction, defineEx } from "../../registry";
 import { exSpans } from "../dispatch";
+import {
+  isTextEncoding,
+  TEXT_ENCODING_IDS,
+} from "../../../../model/textEncoding";
 import {
   readFromShell,
   readShellCommand,
@@ -126,7 +132,7 @@ function isFileOf(entry: BufferEntry, file: NamedFile): boolean {
 function badArgument(ctx: ExContext, arg: string): boolean {
   if (arg.startsWith("++")) {
     ctx.error(
-      `E474: 引数が正しくありません: ${arg.split(/\s/u)[0]} (UTF-8 のみ)`,
+      `E474: 引数が正しくありません: ${arg.split(/\s/u)[0]} (エンコーディングは :reopen と editor.encoding で)`,
     );
     return true;
   }
@@ -427,6 +433,46 @@ export const edit = defineEx({
     // A jump (Vim's setpcmark): `CTRL-O` comes back.
     ctx.markJump();
     ctx.session.apply(openPath(state, file));
+  },
+});
+
+/**
+ * `:reopen[!] {encoding}`: read the buffer's file again in `{encoding}`
+ * (`model/textEncoding.ts`), not the one it was found in; a modified
+ * buffer only with `!` (E37), its changes one `u` away as with `:e!`. A
+ * file not valid in it is refused, and the buffer stays as it was.
+ */
+export const reopen = defineEx({
+  name: "reopen",
+  title: "エンコーディングを指定してファイルを読み直す",
+  english: "Reopen the file with an encoding",
+  bang: true,
+  bar: true,
+  args: "required",
+  complete: "encoding",
+  run(ctx, command) {
+    const state = ctx.session.state;
+    const encoding = command.args.trim();
+    if (!isTextEncoding(encoding)) {
+      ctx.error(
+        `E474: 引数が正しくありません: ${encoding} (${TEXT_ENCODING_IDS.join("、")} のどれか)`,
+      );
+      return;
+    }
+    const entry = bufferOf(state, ctx.buffer.id);
+    if (entry.kind !== "file" || entry.path === undefined) {
+      ctx.error("E32: ファイル名がありません");
+      return;
+    }
+    if (entry.modified && !command.bang) {
+      ctx.error(
+        "E37: 保存していない変更があります (! を付けると変更を破棄します)",
+      );
+      return;
+    }
+    ctx.session.apply(
+      ok(state, [{ type: "reloadBuffer", buffer: entry.number, encoding }]),
+    );
   },
 });
 

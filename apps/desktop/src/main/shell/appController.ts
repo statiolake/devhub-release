@@ -15,8 +15,8 @@
  */
 
 import { LANDING_BOUND_MS } from "./heldKeys.js";
+import { placeDroppedFiles } from "./droppedFiles.js";
 import { HOST_NOT_REPLACED_ADVICE } from "../../model/agentFailureWords.js";
-import { browserKeyOf } from "../../model/browserKeys.js";
 import { MODES } from "../../model/orchestratorModes.js";
 import { troubleMark } from "../../model/troubles.js";
 import { settingsPath } from "../../model/menuPath.js";
@@ -77,7 +77,7 @@ import {
 	realpathSync,
 	unlinkSync,
 } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join, posix } from "node:path";
 import { devhubProduct } from "../product.js";
@@ -349,6 +349,7 @@ import {
 import { pagesClosed, runtimesLetGo, type ShutdownStep } from "./lifecycle.js";
 import {
 	DISCARD_KEEPS,
+	pageRegionOfKey,
 	type KeyboardHalf,
 	type SurfaceArrangement,
 	type TreeEntry,
@@ -413,7 +414,6 @@ import {
 	type PaneCaller,
 } from "../pane/paneService.js";
 import { TreeLayout, type TreeLayoutHost } from "../pane/treeLayout.js";
-import { toggleFileTreePane } from "../pane/fileTreePane.js";
 import type { NewEditorWindow, PaneProgram } from "../pane/ports.js";
 import {
 	agentPages,
@@ -431,10 +431,12 @@ import {
 	paneIdsOf,
 	pageOf,
 	pageTouchKey,
+	pageKindWords,
 	type PageKind,
 	type WorkspaceLayout,
 	LockedRefusal,
 } from "../../model/layoutTree.js";
+import { PageNoticeRelay, type PageNoticeDocument } from "./pageNoticeRelay.js";
 import { terminalPages } from "../pane/terminalPages.js";
 import {
 	linkTargetOfSurface,
@@ -449,6 +451,11 @@ import { WindowAttention, platformDock } from "./windowAttention.js";
 import { KeepAwake, platformPowerBlocker } from "./keepAwake.js";
 import { AgentNotifier, type AgentNotification } from "./agentNotifications.js";
 import { AgentFailureNotices } from "./agentFailureNotices.js";
+import {
+	agentFailureNotice,
+	isAgentFailureRemedy,
+	type AgentFailureRemedy,
+} from "../../model/agentFailureNotice.js";
 import {
 	EscalationNotifier,
 	type EscalationNotification,
@@ -538,6 +545,7 @@ import { PaneWaits } from "../pane/paneWaits.js";
 import { TerminalAccessStore } from "../pane/terminalAccess.js";
 import { OperationDeadline } from "../terminal/command.js";
 import {
+	agentShellEnvironment,
 	cacheKeepSettingsOf,
 	limitResumeSettingsOf,
 	wireAgents,
@@ -600,7 +608,21 @@ import {
 	platformSecretStore,
 	type SecretStore,
 } from "../secrets/secretStore.js";
-import { installSecretStore } from "../secrets/secretLaunch.js";
+import {
+	installSecretStore,
+	profileProcess,
+	withSecretReader,
+} from "../secrets/secretLaunch.js";
+import {
+	BARE_INSTRUCTIONS,
+	isOneShotKind,
+	oneShotArgs,
+	oneShotReply,
+	type OneShotKind,
+} from "../agent/conversation/bare.js";
+import { runOneShot } from "../orchestrator/oneShot.js";
+import { NO_META, withMeta } from "../../model/agentMeta.js";
+import { isSessionId } from "../../model/sessionMeta.js";
 
 /** The person, at their own keyboard: the `:` line and their key bindings. */
 const PERSON: PaneCaller = { actor: { kind: "person" } };
@@ -643,6 +665,7 @@ import {
 	writeFileAtomic,
 } from "../storage/jsonFile.js";
 import {
+	QUICK_ASK_TIMEOUT_MS,
 	quickAsk,
 	relatedIds,
 	relatedPrompt,
@@ -1087,7 +1110,6 @@ import {
 import {
 	installKeyboard,
 	setArmingObserver,
-	keyPlatform,
 	runCommand,
 	setKeymap,
 	type ChordHost,
@@ -1103,7 +1125,12 @@ import {
 	USER_COMMANDS_REPOSITORY,
 	type ExtensionCommand,
 } from "../../model/keybindings.js";
-import { resolveChord, type WorkspacePage } from "./chords.js";
+import { hostPlatform } from "../../model/keyNotation.js";
+import {
+	resolveChord,
+	selectedWorkspace,
+	type WorkspacePage,
+} from "./chords.js";
 import {
 	commandLineEntries,
 	commandLineTable,
@@ -1562,46 +1589,63 @@ export class AppController {
 	 * `agentNotifications.ts`.
 	 */
 	/**
-	 * A failure about one Agent, as a toast while the snapshot says it. See
-	 * `agentFailureNotices.ts`.
+	 * A message an Agent could not be sent, as a toast while the snapshot
+	 * says it. See `agentFailureNotices.ts`.
 	 */
 	private readonly agentFailures = new AgentFailureNotices({
 		report: (notice) => this.report(notice),
 		resolve: (key) => this.resolve(key),
-		buttons: {
-			show: (agentId) => {
-				this.dispatchOwn({
-					type: "select_context",
-					context: { kind: "agent", agentId: parseAgentId(agentId) },
-				});
-			},
-			followAgain: async (agentId) => {
-				const conversation = await this.conversationsOrThrow().of(
-					agentId as AgentId,
-				);
+	});
+
+	/**
+	 * A remedy pressed on an Agent's failure notice, in its page
+	 * (`model/agentFailureNotice.ts`): carried out when the failure the
+	 * Agent has now still offers it. A press that crossed the failure's
+	 * end, or its change to another, does nothing: what it answered is
+	 * gone. Its own failure rejects, said by the page that pressed it.
+	 */
+	private async answerAgentFailure(
+		agentId: string,
+		remedy: AgentFailureRemedy,
+	): Promise<void> {
+		const agent = this.snapshot()
+			.workspaces.flatMap((workspace) => workspace.agents)
+			.find((one) => one.id === agentId);
+		if (agent?.failure === undefined) return;
+		const offered = agentFailureNotice(agent, agent.failure).remedies;
+		if (!offered.some((one) => one.remedy === remedy)) return;
+		const id = agentId as AgentId;
+		switch (remedy) {
+			case "follow_again": {
+				const conversation = await this.conversationsOrThrow().of(id);
 				await conversation.followAgain();
-			},
-			startAgain: (agentId) => this.startAgentAgain(agentId as AgentId),
-			restart: (agentId) => this.requestRestartAgent(agentId),
-			// The one new Agent that is a terminal though its kind has a GUI:
-			// the CLI's own screen to sign in on, which no page asks for.
-			openTerminal: (agent) =>
-				this.dispatchAwaiting({
+				return;
+			}
+			case "start_again":
+				await this.startAgentAgain(id);
+				return;
+			case "restart":
+				await this.requestRestartAgent(agentId);
+				return;
+			case "open_terminal":
+				// The one new Agent that is a terminal though its kind has a GUI:
+				// the CLI's own screen to sign in on, which no page asks for.
+				await this.dispatchAwaiting({
 					type: "create_agent",
 					workspaceId: parseWorkspaceId(agent.workspaceId),
 					profileId: agentProfileId(agent.profileId),
 					agentPresentation: "tui",
-				}),
-			continueInTerminal: async (agentId) => {
+				});
+				return;
+			case "continue_in_terminal": {
 				// Before the CLI names a session (its first turn) there is
 				// nothing to resume: the terminal Agent starts a new one.
-				const session = await this.conversationsOrThrow().session(
-					agentId as AgentId,
-				);
-				await this.continueAgentIn(agentId as AgentId, "tui", session);
-			},
-		},
-	});
+				const session = await this.conversationsOrThrow().session(id);
+				await this.continueAgentIn(id, "tui", session);
+				return;
+			}
+		}
+	}
 
 	private conversationsOrThrow() {
 		if (this.agentWiring === undefined)
@@ -3923,7 +3967,12 @@ export class AppController {
 			surfaceOf: (contents) =>
 				contents === shellDocument()
 					? { region: shellWindow().focusedRegion() }
-					: { url: contents.getURL() },
+					: {
+							url: contents.getURL(),
+							...(this.browsers?.isTabPage(contents) === true
+								? { browserTab: true as const }
+								: {}),
+						},
 			runPaneCommand: (name, args) => {
 				// The keys typed after this one are for where it puts the
 				// keyboard: they wait for that, or for its end (`heldKeys.ts`).
@@ -3970,15 +4019,8 @@ export class AppController {
 				};
 				open();
 			},
-			browserPickElement: (workspaceId) => {
-				void this.browsers
-					?.togglePicking(workspaceId)
-					.catch((error: unknown) => {
-						this.report(
-							this.noticeOf(errorWire(error, "要素へのコメントの開始")),
-						);
-					});
-			},
+			browserCommand: (workspaceId, command) =>
+				this.browsers?.command(workspaceId, command) ?? false,
 			toggleBrowserAgents: (workspaceId) => {
 				this.browsers?.setAgentsOn(
 					workspaceId,
@@ -4113,9 +4155,6 @@ export class AppController {
 			},
 			attachContainer: (workspaceId) => {
 				void this.chooseWorkspaceContainer(workspaceId).catch(report);
-			},
-			toggleFileTree: (workspaceId) => {
-				void this.toggleFileTree(workspaceId).catch(report);
 			},
 			terminalScrollMode: (workspaceId) => {
 				void this.terminalScrollMode(workspaceId).catch(report);
@@ -4335,9 +4374,8 @@ export class AppController {
 
 	/**
 	 * Back and Forward asked of the window itself, with no key of the table:
-	 * the trackpad's `swipe` on macOS, and the platform's Back and Forward
-	 * keys while a browser pane's own chrome has the keyboard (its address,
-	 * its strip). Whose history each walks is `historyOwner`'s to say, from
+	 * the trackpad's `swipe` on macOS (a browser's Back and Forward keys are
+	 * the table's, `browser_back` and `browser_forward`). Whose history each walks is `historyOwner`'s to say, from
 	 * where the keyboard is (`ShellWindow.focusedRegion`): a swipe does not
 	 * say which region it was over, and that is the closest thing to "the
 	 * area the person is in" main has. A browser pane's is its tab's own
@@ -4364,21 +4402,6 @@ export class AppController {
 			if (owner === "page") inPage(direction);
 			else if (owner === "window") this.navigateHistory(direction);
 		});
-		// After the chord layer's own listener (`installKeyboard`): a key the
-		// table took is not seen. `Alt+Left` and `Alt+Right` are left to the
-		// field that has the keys there: they are its word motion.
-		shell.window.webContents.on("before-input-event", (event, input) => {
-			if (input.type !== "keyDown" || input.alt) return;
-			if ((event as { defaultPrevented?: boolean }).defaultPrevented) return;
-			if (historyOwner({ region: shell.focusedRegion() }) !== "page") return;
-			const key = browserKeyOf(
-				input,
-				process.platform === "darwin" ? "mac" : "other",
-			);
-			if (key !== "back" && key !== "forward") return;
-			event.preventDefault();
-			inPage(key);
-		});
 	}
 
 	/**
@@ -4394,7 +4417,7 @@ export class AppController {
 	 * it.
 	 */
 	private applyChordLayout(): void {
-		this.mainKeymap = new MainKeymap(this.config.keybindings, keyPlatform());
+		this.mainKeymap = new MainKeymap(this.config.keybindings, hostPlatform());
 		this.keysByLine = keysByLine(this.mainKeymap.bindings);
 		setKeymap(this.mainKeymap);
 		this.editors?.publishKeybindings();
@@ -4403,7 +4426,7 @@ export class AppController {
 	}
 
 	/** The table main's layer resolves now (`model/keybindings.ts`). */
-	private mainKeymap = new MainKeymap([], keyPlatform());
+	private mainKeymap = new MainKeymap([], hostPlatform());
 
 	/** `mainKeymap`'s keys by the line each runs: what the document's key hints read. */
 	private keysByLine: KeysByLine = keysByLine(this.mainKeymap.bindings);
@@ -5831,10 +5854,10 @@ export class AppController {
 	}
 
 	/**
-	 * What the command line names now: every command that would do
-	 * something, by the name a key binds it with — the registry, the
-	 * extensions' and the person's commands, the keys in effect — and the
-	 * Workspace and task its lines act on. Availability is the chord
+	 * What the command line names now: every command, by the name a key
+	 * binds it with — the registry (those that would do nothing now
+	 * disabled), the extensions' and the person's commands, the keys in
+	 * effect — and the Workspace and task its lines act on. Availability is the chord
 	 * resolver itself, asked about the snapshot the line opens on.
 	 */
 	private async commandLineNow(): Promise<CommandLineNow | undefined> {
@@ -7168,9 +7191,16 @@ export class AppController {
 	/** The page's snapshot with what main alone knows that chords read. */
 	private chordSnapshot(): AppSnapshotWire {
 		const snapshot = this.snapshot();
+		// The Workspace the chords act on (`resolveChord`'s).
+		const workspaceId = selectedWorkspace(snapshot)?.id;
+		const browserPage =
+			workspaceId === undefined
+				? undefined
+				: this.browsers?.pageFacts(workspaceId);
 		return {
 			...snapshot,
 			recentlyClosed: this.state.recently_closed.length,
+			...(browserPage === undefined ? {} : { browserPage }),
 			// The Orchestrator's row is its Workspace's locked tab: its keys
 			// are its panes' too.
 			...((snapshot.selection.context.kind === "workspace" ||
@@ -7589,18 +7619,6 @@ export class AppController {
 			return;
 		}
 		this.send(CHANNELS.terminalScrollMode, pageSurfaceKey(id, focused.page));
-	}
-
-	/** `toggle_file_tree` (`<D-b>` in the Editor; `pane/fileTreePane.ts`). */
-	async toggleFileTree(workspaceId: string): Promise<void> {
-		const id = parseWorkspaceId(workspaceId);
-		const did = await toggleFileTreePane(
-			this.terminalLayout(),
-			id,
-			this.editorHost().windows(id),
-		);
-		if (did === "first")
-			await this.showWorkspacePage(id, "terminal", { focus: true });
 	}
 
 	/**
@@ -8762,19 +8780,33 @@ export class AppController {
 	private toolSeen = new Map<string, number>();
 
 	/**
-	 * One one-shot text step (`quickAsk.ts`), `quick_text` or the screener:
-	 * the reply of a fresh GUI session on the first usable profile of the
-	 * step's chain (`PURPOSE_FALLBACK`), bare or not, run as the profile is;
-	 * undefined: none usable.
+	 * One short text step, `quick_text` or the screener: the reply of the
+	 * first usable profile of the step's chain (`PURPOSE_FALLBACK`);
+	 * undefined: none usable. A bare profile answers as its CLI's one-shot
+	 * mode (`oneShotText`, statiolake/project-items#361); any other, as a
+	 * fresh GUI session (`quickAsk.ts`).
 	 */
-	private quickText(
+	private async quickText(
 		prompt: string,
 		step: QuickStep = "quick_text",
 	): Promise<string | undefined> {
+		const pick = pickPurposeProfile(
+			this.config.orchestrator.purposes,
+			step,
+			(id, pass) => this.profileUnusable(id, pass),
+			PURPOSE_FALLBACK[step],
+		);
+		if (pick.kind !== "profile") return undefined;
+		const profile = this.configuredProfile(pick.profile);
+		if (profile === undefined) return undefined;
+		if (profile.bare === true)
+			return this.oneShotText(prompt, step, profile, pick.route);
 		return quickAsk(
 			{
 				start: (question) =>
-					this.creatingAgent(() => this.startQuickSession(question, step)),
+					this.creatingAgent(() =>
+						this.startQuickSession(question, step, profile),
+					),
 				transcript: async (agentId) => {
 					const wiring = this.agentWiring;
 					if (wiring === undefined)
@@ -8793,6 +8825,117 @@ export class AppController {
 			},
 			prompt,
 		);
+	}
+
+	/**
+	 * A bare profile's step as its CLI's one-shot mode (`oneShot.ts`,
+	 * `bare.ts`'s `oneShotArgs`): on this Mac, the profile resolved as a
+	 * launch resolves it (its command looked up, `[agents.<cli>]`'s
+	 * defaults), its environment and secrets as every program of it gets
+	 * them (`profileProcess`; a key never in argv), on the account it would
+	 * start on (`ClaudeAccounts.oneShotEnv`), in DevHub's own folder for
+	 * these runs. Its session is kept with `purpose=<step>` (and the
+	 * orchestrator as its `parent`) in `session-meta.json`, for `--tell
+	 * session list` and the Token Manager. Claude's API route (its key past
+	 * the plan) is the SDK backend's, which a one-shot run is not: refused.
+	 */
+	private async oneShotText(
+		prompt: string,
+		step: QuickStep,
+		configured: ConfiguredAgentProfile,
+		route: PaidRoute | undefined,
+	): Promise<string> {
+		const name = `${step} (${configured.id})`;
+		if (!isOneShotKind(configured.kind))
+			throw new Error(
+				`${name}: a bare ${configured.kind} profile has no one-shot mode DevHub runs (Claude's -p and Codex's exec only)`,
+			);
+		if (route === "api")
+			throw new Error(
+				`${name}: its plan is out and only the API key is left, which a bare profile's one-shot run does not use (it runs on the CLI's own sign-in). Add a profile with room to [orchestrator.purposes] ${step}`,
+			);
+		const userData = this.userDataPath;
+		if (userData === undefined)
+			throw new Error(`${name}: DevHub has not started yet`);
+		const local = workspaceLocation({ kind: "local", path: homedir() });
+		const resolved = await this.profileOn(local, configured.id, [], undefined);
+		if (resolved.kind === "failed")
+			throw new Error(`${name}: ${resolved.detail}`);
+		const profile = resolved.profile;
+		const runtime = runtimeFor(local);
+		const started = await profileProcess(profile, () => runtime);
+		const shell = await agentShellEnvironment(profile.kind, () => runtime);
+		const account =
+			profile.kind === "claude"
+				? this.claudeAccounts?.oneShotEnv(configured.id)
+				: undefined;
+		const folder = join(userData, "one-shot");
+		await mkdir(folder, { recursive: true });
+		const instructions = join(folder, "bare-instructions.md");
+		// Codex's `exec` reads its base instructions from a file: written
+		// whole and renamed over, so a run beside this one never reads it
+		// half-written.
+		if (configured.kind === "codex")
+			writeFileAtomic(instructions, BARE_INSTRUCTIONS);
+		const [file, ...args] = withSecretReader(
+			[
+				profile.command,
+				...oneShotArgs(configured.kind, profile.args, instructions),
+			],
+			started.secrets,
+		);
+		// This Mac's launch environment, as every program DevHub starts here
+		// has it (`LocalRuntime.environment`).
+		const inherited = await runtime.environment();
+		const began = Date.now();
+		const took = () => `${((Date.now() - began) / 1000).toFixed(1)} s`;
+		try {
+			const exit = await runOneShot({
+				file: file!,
+				args,
+				env: { ...inherited, ...shell, ...started.env, ...account },
+				cwd: folder,
+				input: prompt,
+				timeoutMs: QUICK_ASK_TIMEOUT_MS,
+			});
+			const reply = oneShotReply(configured.kind, exit);
+			if (reply.session !== undefined)
+				this.keepOneShotSession(configured.kind, reply.session, step);
+			console.log(
+				`[devhub] ${name}: answered in ${took()}${reply.session === undefined ? "" : ` (session ${reply.session})`}`,
+			);
+			return reply.text;
+		} catch (error: unknown) {
+			const why = error instanceof Error ? error.message : String(error);
+			console.warn(`[devhub] ${name}: failed after ${took()}: ${why}`);
+			throw new Error(`${name} の一発の実行が失敗しました: ${why}`, {
+				cause: error,
+			});
+		}
+	}
+
+	/** A one-shot run's session, kept as one of DevHub's own (`purpose=<step>`). */
+	private keepOneShotSession(
+		kind: OneShotKind,
+		session: string,
+		step: QuickStep,
+	): void {
+		if (!isSessionId(session)) {
+			console.warn(
+				`[devhub] ${step}: its ${kind} session ${JSON.stringify(session)} is not a session id: not kept`,
+			);
+			return;
+		}
+		const parent = this.orchestrator?.orchestratorAgentId;
+		const meta = withMeta(
+			withMeta(NO_META, OWN_SESSION_KEY, step),
+			"parent",
+			parent,
+		);
+		this.sessionMeta.index.remember(kind, session, meta, {
+			name: step,
+			named: false,
+		});
 	}
 
 	/**
@@ -8861,28 +9004,18 @@ export class AppController {
 	}
 
 	/**
-	 * A one-shot step's own session: a GUI agent in the orchestrator's
-	 * Workspace on its chain's profile — a helper under the Orchestrator row
+	 * A short text step's own session on a profile that is not bare: a GUI
+	 * agent in the orchestrator's Workspace on `profile` — a helper under the Orchestrator row
 	 * while it runs (as the gate checker is), its session kept with
 	 * `purpose=<step>` (and the orchestrator as its `parent`) once it is
 	 * closed, for `--tell session list` and the Token Manager — with `prompt`
-	 * queued as its first message. Its id; undefined: no usable profile.
+	 * queued as its first message. Its id.
 	 */
 	private async startQuickSession(
 		prompt: string,
 		step: QuickStep,
-	): Promise<string | undefined> {
-		// Bare profiles are not filtered (`workingPurposes` is for agents
-		// that work): a one-shot text answer needs no CLI.
-		const pick = pickPurposeProfile(
-			this.config.orchestrator.purposes,
-			step,
-			(id, pass) => this.profileUnusable(id, pass),
-			PURPOSE_FALLBACK[step],
-		);
-		if (pick.kind !== "profile") return undefined;
-		const profile = this.configuredProfile(pick.profile);
-		if (profile === undefined) return undefined;
+		profile: ConfiguredAgentProfile,
+	): Promise<string> {
 		const model = this.coordinator.model;
 		const workspaceId = model.orchestratorWorkspaceId;
 		const workspace =
@@ -9698,6 +9831,75 @@ export class AppController {
 			electron.clipboard.writeText(text);
 		},
 	});
+
+	/** The documents whose page notices are heard: each one's end is followed once. */
+	private readonly pageNoticeDocuments = new Set<number>();
+
+	/** The pages' notices, said on the board (`pageNoticeRelay.ts`). */
+	private readonly pageNotices = new PageNoticeRelay<PageNoticeDocument>({
+		report: (notice) => this.report(notice),
+		resolve: (key) => {
+			this.resolve(key);
+		},
+		name: (_document, page) => this.pageNoticeName(page),
+		reveal: (_document, page) => this.revealNoticePage(page),
+	});
+
+	/**
+	 * A page's name as a notice about it says it (`pageNoticeRelay.ts`),
+	 * from its key (`StatusPage`, `regionKey`): one DevHub has no page of is
+	 * a defect, and throws.
+	 */
+	private pageNoticeName(page: string): string {
+		const workspaces = this.snapshot().workspaces;
+		const labelOf = (id: string): string =>
+			workspaces.find((one) => one.id === id)?.label ?? id;
+		const region = pageRegionOfKey(page);
+		if (region !== undefined) {
+			const workspace = labelOf(region.workspaceId);
+			if (region.of === "agent") {
+				const agent = this.coordinator.model.agent(parseAgentId(region.page));
+				if (agent !== undefined) return `${agent.displayName} (${workspace})`;
+			}
+			return `${workspace} の${pageKindWords(region.of)}`;
+		}
+		const status = /^status:([^:]+):(.+)$/u.exec(page);
+		if (status !== null)
+			return `${labelOf(status[1] ?? "")} の ${status[2] ?? ""}`;
+		throw new Error(`a page notice is about ${page}, which is no page`);
+	}
+
+	/**
+	 * 「そのページを表示」: the page in front, with the keys — the pane of
+	 * its Workspace's tree that holds it (a browser's region is its view's
+	 * pane, any other its page's), its tab and its Workspace in front.
+	 */
+	private async revealNoticePage(page: string): Promise<void> {
+		this.bringToFront();
+		const region = pageRegionOfKey(page);
+		// An extension's status card is in front with the window: it is open
+		// while it declares anything.
+		if (region === undefined) return;
+		const workspaceId = parseWorkspaceId(region.workspaceId);
+		const layout = this.terminalLayout().current(workspaceId);
+		const pane = (layout === undefined ? [] : leaves(layout)).find((one) =>
+			region.of === "browser"
+				? one.id === region.page
+				: one.of === region.of && pageOf(one) === region.page,
+		);
+		if (pane === undefined)
+			throw new Error(
+				`${pageKindWords(region.of)}はもうこのワークスペースのペーンにありません。`,
+			);
+		await this.terminalLayout().focus(workspaceId, pane.id);
+		if (this.coordinator.model.selectedWorkspaceId() !== workspaceId)
+			await this.dispatchAwaiting({
+				type: "select_context",
+				context: { kind: "workspace", workspaceId },
+				reason: "explicit",
+			});
+		this.placeKeyboardOnSurface();
+	}
 
 	/**
 	 * Say something to the person: a failure, or a fact that stands until
@@ -16941,8 +17143,8 @@ export class AppController {
 
 	/**
 	 * `[orchestrator.purposes]` as the gate checker picks from: no bare
-	 * profile (`workingPurposes`). Only `startQuickSession` reads the
-	 * purposes as configured.
+	 * profile (`workingPurposes`). Only `quickText` reads the purposes as
+	 * configured.
 	 */
 	private workingPurposes(): OrchestratorPurposes {
 		return workingPurposes(
@@ -17389,27 +17591,8 @@ export class AppController {
 					orchestrator().resolveTrouble(id, by, reason),
 				passTrouble: (id, by, reason) =>
 					orchestrator().passTrouble(id, by, reason),
-				reraiseEscalation: (id, changes, raisedBy) => {
-					const o = orchestrator();
-					const old = o.escalation(id);
-					const markdown =
-						old === undefined
-							? changes.markdown
-							: this.withEscalationFiles(
-									changes.markdown,
-									o.nextEscalationId(),
-									[...(o.task(old.taskId)?.agents ?? [])]
-										.reverse()
-										.map((one) => one.agentId),
-								);
-					return escalationWire(
-						o.reraiseEscalation(
-							id,
-							{ title: changes.title, markdown },
-							raisedBy,
-						),
-					);
-				},
+				reraiseEscalation: (id, raisedBy) =>
+					escalationWire(orchestrator().reraiseEscalation(id, raisedBy)),
 				screen: (id, verdict) =>
 					escalationWire(orchestrator().screen(id, verdict)),
 				decoy: (name, role, values) => orchestrator().decoy(name, role, values),
@@ -18709,9 +18892,9 @@ export class AppController {
 	}
 
 	/**
-	 * Retry on the toast of an Agent whose machine is held for a Tailscale
+	 * Retry on the notice of an Agent whose machine is held for a Tailscale
 	 * sign-in that failed, or whose start failed there
-	 * (`agentFailureNotices.ts`): it signs in again where the last sign-in
+	 * (`model/agentFailureNotice.ts`): it signs in again where the last sign-in
 	 * did not finish, starts again an Agent whose start failed, and asks the
 	 * machine again — and the round it ends with says what stands now.
 	 */
@@ -19239,6 +19422,26 @@ export class AppController {
 					tab,
 					path,
 					sizes,
+				);
+			},
+		);
+		// Files from the OS dropped on an Agent's page: how they go in, asked
+		// in the quick pick, and a copy into the Workspace's folder made here.
+		handle(
+			CHANNELS.placeDroppedFiles,
+			(_event, workspaceId: unknown, paths: unknown, canAttach: unknown) => {
+				if (typeof workspaceId !== "string" || typeof canAttach !== "boolean")
+					throw new Error("the dropped files' request is malformed");
+				return placeDroppedFiles(
+					{
+						ask: (request) => shellWindow().modals.ask(request),
+						location: (id) =>
+							this.snapshot().workspaces.find((one) => one.id === id)?.location,
+						copy: (id, dropped) => this.editorHost().copyDropped(id, dropped),
+					},
+					workspaceId,
+					paths as readonly string[],
+					canAttach,
 				);
 			},
 		);
@@ -20091,6 +20294,20 @@ export class AppController {
 				}
 			},
 		);
+		handle(
+			CHANNELS.answerAgentFailure,
+			async (_event, agentId: unknown, remedy: unknown) => {
+				try {
+					if (typeof agentId !== "string" || !isAgentFailureRemedy(remedy))
+						throw new Error(
+							"an answer to an Agent's failure names the Agent and a remedy",
+						);
+					await this.answerAgentFailure(agentId, remedy);
+				} catch (error: unknown) {
+					throw namedFailure(error);
+				}
+			},
+		);
 		handle(CHANNELS.closeWorkspace, (_event, workspaceId: string) => {
 			// The one path — see `closeWorkspaceOrWorktree`. It answers nothing
 			// because what happens next may be a question on the modal layer, and
@@ -20394,6 +20611,29 @@ export class AppController {
 		// being a loop — see `raiseFailure` in `ipc/contract.ts`.
 		receive(CHANNELS.raiseFailure, (_event, error: AppErrorWire) => {
 			this.report(this.noticeOf(error));
+		});
+		// A document's page notices, whole (`pageNoticeRelay.ts`): DevHub's
+		// notices for as long as it declares them, gone with the document.
+		receive(CHANNELS.pageNotices, (event, notices: unknown) => {
+			const contents = event.sender;
+			if (contents !== shellDocument()) return;
+			if (!this.pageNoticeDocuments.has(contents.id)) {
+				this.pageNoticeDocuments.add(contents.id);
+				contents.once("destroyed", () => {
+					this.pageNoticeDocuments.delete(contents.id);
+					this.pageNotices.gone(contents);
+				});
+			}
+			this.pageNotices.told(
+				{
+					id: contents.id,
+					isDestroyed: () => contents.isDestroyed(),
+					press: (press) => {
+						contents.send(CHANNELS.pageNoticePress, press);
+					},
+				},
+				notices,
+			);
 		});
 		// A page main could not answer with its own model: DevHub did not
 		// start (or no longer can), and says so and exits rather than drawing

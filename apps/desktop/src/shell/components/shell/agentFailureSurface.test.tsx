@@ -1,20 +1,23 @@
 // @vitest-environment jsdom
 
 /**
- * What a stopped Agent's pane says about why it stopped.
+ * What a stopped Agent's page says about why it stopped.
  *
- * The failure itself, with what can be done about it, is main's toast
- * (`main/shell/agentFailureNotices.ts`, tested there). The pane keeps one
- * line saying why it stopped — the state of that place — and nothing over it
- * to answer: no sheet, no banner, no buttons.
+ * The failure is the trouble of that Agent's page: one page notice
+ * (`docs/page-notices.md`), with the failure's words and what can be done
+ * about it (`model/agentFailureNotice.ts`, its remedies tested there), each
+ * button carried out in main (`answerAgentFailure`). No sheet.
  */
 
 import "@testing-library/jest-dom/vitest";
+import type { ReactNode } from "react";
 import { cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { AgentFailureStateWire, AppSnapshot } from "../../../ipc/appShell";
 import { AgentPane } from "../../agents/AgentPane";
 import { holdingAll } from "../../model/modelFixture";
+import { StatusPage } from "../../statusBar/registry";
+import { pageNotices, resetPageNotices } from "../../pageNotices/registry";
 
 // The pane mounts a live terminal surface per running Agent, which wants a
 // channel to main. The failure is drawn beside that, not by it, so the surface
@@ -28,17 +31,26 @@ vi.mock("../../agents/SmartButtons", () => ({
 vi.mock("../../agents/ConversationPane", () => ({
   ConversationPane: () => <div data-testid="conversation" />,
 }));
-const dispatch = vi.fn(() => Promise.resolve(undefined));
-const reportFailure = vi.fn();
-vi.mock("../../agents/AgentsContext", () => ({
-  useAgents: () => ({
+// Hoisted with the mock below, which reads them.
+const { dispatch, reportFailure, answerAgentFailure } = vi.hoisted(() => ({
+  dispatch: vi.fn(() => Promise.resolve(undefined)),
+  reportFailure: vi.fn(),
+  answerAgentFailure: vi.fn(() => Promise.resolve()),
+}));
+vi.mock("../../agents/AgentsContext", () => {
+  const value = {
     dispatch,
     reportFailure,
+    answerAgentFailure,
     repositoryStatus: { sequence: 0, workspaces: [] },
     agentActions: [],
     runAgentAction: vi.fn(),
-  }),
-}));
+  };
+  return {
+    useAgents: () => value,
+    useAgentsPart: (key: keyof typeof value) => value[key],
+  };
+});
 
 function snapshotWith(
   failure: AgentFailureStateWire | undefined,
@@ -82,18 +94,44 @@ function renderPane(
   presentation: "gui" | "tui" = "tui",
 ) {
   return render(
-    <AgentPane
-      holds={holdingAll(snapshotWith(failure, presentation))}
-      activeKey="agent:agent-1"
-      presentation={presentation}
-    />,
+    <InPage>
+      <AgentPane
+        holds={holdingAll(snapshotWith(failure, presentation))}
+        activeKey="agent:agent-1"
+        page="agent:agent-1"
+        presentation={presentation}
+      />
+    </InPage>,
   );
 }
 
-describe("a stopped Agent's pane", () => {
-  afterEach(cleanup);
+const PAGE = "page:workspace-1:agent:agent-1";
 
-  it("says in one line why it stopped, and asks nothing", () => {
+/** The Agent's page. */
+function InPage({ children }: { readonly children: ReactNode }) {
+  return <StatusPage.Provider value={PAGE}>{children}</StatusPage.Provider>;
+}
+
+/** The page's one notice, and its button labelled `label` pressed. */
+function notice() {
+  const all = pageNotices(PAGE);
+  expect(all).toHaveLength(1);
+  return all[0]!;
+}
+
+function press(label: string): void {
+  const action = notice().actions?.find((one) => one.label === label);
+  expect(action).toBeDefined();
+  action?.run();
+}
+
+describe("a stopped Agent's pane", () => {
+  afterEach(() => {
+    cleanup();
+    resetPageNotices();
+  });
+
+  it("says on its page why it stopped, with what can be done about it", () => {
     renderPane(
       {
         code: "conversation_not_signed_in",
@@ -101,34 +139,51 @@ describe("a stopped Agent's pane", () => {
       },
       "gui",
     );
-    const note = screen.getByRole("status");
-    expect(note).toHaveTextContent("認証に失敗");
-    expect(note).toHaveTextContent(
-      "このエージェントの CLI はサインアウトしているか",
-    );
-    // The detail and the buttons are the toast's.
-    expect(screen.queryByText(/Invalid API key/)).toBeNull();
+    const said = notice();
+    expect(said.key).toBe("agent-failure:agent-1");
+    expect(said.level).toBe("error");
+    const words = `${said.summary}\n${said.detail ?? ""}`;
+    expect(words).toContain("認証に失敗");
+    expect(words).toContain("このエージェントの CLI はサインアウトしているか");
+    expect(words).toMatch(/Invalid API key/);
     expect(screen.queryByRole("alertdialog")).toBeNull();
-    expect(screen.queryByRole("button")).toBeNull();
+    press("再試行");
+    expect(answerAgentFailure).toHaveBeenCalledWith("agent-1", "restart");
+    press("ターミナルを開いてサインイン");
+    expect(answerAgentFailure).toHaveBeenCalledWith("agent-1", "open_terminal");
+  });
+
+  it("hands a remedy's own failure to main rather than swallowing it", async () => {
+    const failure = new Error("no session");
+    answerAgentFailure.mockRejectedValueOnce(failure);
+    renderPane({ code: "conversation_failed" }, "gui");
+    press("ターミナルで続ける");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(reportFailure).toHaveBeenCalledWith(failure);
   });
 
   it("names the runtime rather than blaming it for everything", () => {
     renderPane({ code: "tmux_command_failed" });
-    expect(screen.getByRole("status")).toHaveTextContent(
+    const said = notice();
+    expect(`${said.summary}\n${said.detail ?? ""}`).toMatch(
       /操作を受け付けませんでした/,
     );
   });
 
   it("says nothing when the Agent has no failure, and stops when it clears", () => {
     const { rerender } = renderPane({ code: "agent_runtime_unavailable" });
-    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(pageNotices(PAGE)).toHaveLength(1);
     rerender(
-      <AgentPane
-        holds={holdingAll(snapshotWith(undefined, "tui"))}
-        activeKey="agent:agent-1"
-        presentation="tui"
-      />,
+      <InPage>
+        <AgentPane
+          holds={holdingAll(snapshotWith(undefined, "tui"))}
+          activeKey="agent:agent-1"
+          page="agent:agent-1"
+          presentation="tui"
+        />
+      </InPage>,
     );
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(pageNotices(PAGE)).toEqual([]);
   });
 });

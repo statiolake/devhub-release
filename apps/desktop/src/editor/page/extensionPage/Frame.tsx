@@ -15,9 +15,9 @@
  * (`<Esc><Esc>`), `pointer` (where the pointer moved in it, which the
  * window does not hear: said as a move over the iframe) and `error` (what the frame's
  * scripts threw or rejected and did not handle, with its stack). A file that
- * could not be had is said over the frame, never left blank; so is each
- * unhandled error, in order (the first is most often the cause), one that
- * comes again counted, until the person dismisses them.
+ * could not be had is said as the page's notice, never left blank; so is
+ * each unhandled error, in order (the first is most often the cause), one
+ * that comes again counted, until the person dismisses them.
  */
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
@@ -26,6 +26,7 @@ import type {
   Json,
 } from "../../../../../../packages/extension-api/devhub";
 import type { ExtensionPage } from "./surface";
+import { usePageNotices } from "../../../shell/pageNotices/registry";
 
 /** The scheme main serves frames on (`FRAME_SCHEME`). */
 const FRAME_SCHEME = "devhub-frame";
@@ -164,37 +165,43 @@ export function FrameView({
   }, [page, token, region, node.id]);
 
   const said = refused ?? failure;
+  // What went wrong with this frame is the page's notice (`usePageNotices`):
+  // a file that could not be had, never a blank frame; each unhandled
+  // error, in order (the first is most often the cause), one that comes
+  // again counted, until the person dismisses them.
+  usePageNotices(`frame:${region}:${node.id}`, [
+    ...(said === undefined
+      ? []
+      : [
+          {
+            key: `frame-files:${region}:${node.id}`,
+            level: "error" as const,
+            summary: "このフレームのファイルを読み取れませんでした。",
+            detail: said,
+          },
+        ]),
+    ...(thrown.length === 0
+      ? []
+      : [
+          {
+            key: `frame-thrown:${region}:${node.id}`,
+            level: "error" as const,
+            summary: "このフレームのスクリプトが失敗し、処理されませんでした。",
+            detail: thrown
+              .map((one) =>
+                one.times === 1
+                  ? one.text
+                  : `(${String(one.times)} 回) ${one.text}`,
+              )
+              .join("\n"),
+            close: () => {
+              setThrown([]);
+            },
+          },
+        ]),
+  ]);
   return (
     <div className="devhub-extension-page-frame" data-frame={node.id}>
-      {said === undefined ? null : (
-        <div
-          className="devhub-extension-page-status"
-          data-kind="failed"
-          role="alert"
-        >
-          このフレームのファイルを読み取れませんでした: {said}
-        </div>
-      )}
-      {thrown.length === 0 ? null : (
-        <div
-          className="devhub-extension-page-status devhub-extension-page-thrown"
-          data-kind="failed"
-          role="alert"
-        >
-          <ol>
-            {thrown.map((one) => (
-              <li key={one.text}>
-                このフレームのスクリプトが失敗し、処理されませんでした
-                {one.times === 1 ? "" : ` (${String(one.times)} 回)`}:{" "}
-                {one.text}
-              </li>
-            ))}
-          </ol>
-          <button type="button" onClick={() => setThrown([])}>
-            閉じる
-          </button>
-        </div>
-      )}
       {token === undefined ? null : (
         <iframe
           ref={iframe}

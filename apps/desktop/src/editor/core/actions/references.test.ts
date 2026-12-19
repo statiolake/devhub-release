@@ -11,7 +11,7 @@ import { currentBuffer, type Session, type Step } from "../../session/model";
 import { openPath } from "../../session/open";
 import {
   FakeLanguageFeatures,
-  FakeSymbols,
+  FakePickers,
   fakeLanguages,
 } from "../testing/languageFeatures";
 import { vim } from "../testing/vim";
@@ -28,9 +28,9 @@ function start(): Session {
 
 function setup(notation: string, provided: Feature[], session?: SessionStore) {
   const features = new FakeLanguageFeatures(new Set(provided), "fake-ls");
-  const symbols = new FakeSymbols();
+  const symbols = new FakePickers();
   const v = vim(notation, {
-    language: { languages: fakeLanguages, features, symbols },
+    language: { languages: fakeLanguages, features, pickers: symbols },
     options: { "editor.language": "rust" },
     session,
   });

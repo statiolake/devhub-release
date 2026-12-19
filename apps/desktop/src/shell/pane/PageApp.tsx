@@ -24,7 +24,14 @@
  */
 
 import { historyDirectionOfButton } from "../historyButtons";
-import { memo, useCallback, useEffect, useMemo, useState } from "react";
+import {
+  memo,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+} from "react";
 import { paneSlot } from "../window/slots";
 import { placingKeyboard } from "../window/keyboard";
 import { shellBridge } from "../window/bridge";
@@ -38,7 +45,8 @@ import {
   renderings,
   pageOf,
 } from "../../model/layoutTree";
-import { useStatusItems } from "../statusBar/registry";
+import { StatusPage, useStatusItems } from "../statusBar/registry";
+import { dropPageProps } from "../pageDrops/registry";
 import { useAgentAccessItems } from "../statusBar/agentAccess";
 import { BroadcastGlyph, PageKindGlyph } from "./PaneHandle";
 import type { PageKind } from "../../model/layoutTree";
@@ -75,6 +83,8 @@ export const PageApp = memo(function PageApp({
   readonly instance: number | undefined;
 }) {
   const bridge = useMemo(() => shellBridge(), []);
+  // The page's key: what a drop on it is handed to (`pageDrops/router.ts`).
+  const pageKey = useContext(StatusPage);
   // Where the kind's own renderer draws in this region (`slots.ts`).
   const slot = useCallback(
     (element: HTMLElement | null) => {
@@ -142,6 +152,7 @@ export const PageApp = memo(function PageApp({
       data-of={of}
       data-pane={view.pane}
       data-focused={focused ? "" : undefined}
+      {...dropPageProps(pageKey)}
       onMouseDown={(event) => {
         // The mouse's side buttons are Back and Forward
         // (`historyButtons.ts`), not a press on this pane.
@@ -268,6 +279,7 @@ function HeldAgent({
   return (
     <AgentPane
       activeKey={visible ? `agent:${agentId}` : undefined}
+      page={`agent:${agentId}`}
       presentation={presentation}
       holds={holds}
     />
@@ -363,6 +375,7 @@ function HeldLeader({ visible }: { readonly visible: boolean }) {
       )}
       <AgentPane
         activeKey={visible ? `agent:${fork ?? leader}` : undefined}
+        page={`agent:${fork ?? leader}`}
         presentation={presentation}
         holds={held}
         footerExtra={(agentId) =>

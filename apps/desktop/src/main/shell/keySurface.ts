@@ -9,6 +9,7 @@
  * `ShellWindow.focusedRegion`), and that region is the surface.
  */
 
+import type { Region } from "../../model/keybindings.js";
 import { SHELL_ORIGIN } from "./shellPageProtocol.js";
 
 /** A region of the window's document that can hold the keyboard. */
@@ -29,7 +30,11 @@ export type DocumentRegion =
 
 export type KeySurface =
 	| { readonly region: DocumentRegion }
-	| { readonly url: string };
+	| {
+			readonly url: string;
+			/** A browser tab's page (`BrowserHost.isTabPage`), not another page. */
+			readonly browserTab?: true;
+	  };
 
 /** Whether the surface is DevHub's own HTML: the document, or a window of DevHub's own. */
 export function isDevhubPage(surface: KeySurface): boolean {
@@ -39,4 +44,15 @@ export function isDevhubPage(surface: KeySurface): boolean {
 /** The document region a surface is, if it is one of the document's. */
 export function regionOf(surface: KeySurface): DocumentRegion | undefined {
 	return "region" in surface ? surface.region : undefined;
+}
+
+/**
+ * The place of the binding table a key on the surface is looked up in,
+ * beside `global`: its region of the document, `browser` for a browser
+ * tab's page, none for any other page (the Settings window, a Web
+ * Inspector).
+ */
+export function keyPlaceOf(surface: KeySurface): Region | undefined {
+	if ("region" in surface) return surface.region;
+	return surface.browserTab === true ? "browser" : undefined;
 }

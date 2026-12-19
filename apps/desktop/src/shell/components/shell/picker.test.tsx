@@ -18,6 +18,10 @@
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { hostPlatform } from "../../../model/keyNotation";
+
+/** The platform's chord for the alternate choice (`picker:alternate`): Command on the Mac, Control off it. */
+const CHORD = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
 import { Picker, type PickerItem } from "./Picker";
 
 const ITEMS: readonly PickerItem[] = [
@@ -64,11 +68,11 @@ describe("the picker", () => {
     });
   });
 
-  it("reports Command-Return as the alternate choice", () => {
+  it("reports the platform's Return chord as the alternate choice", () => {
     const { onChoose } = renderPicker({});
     fireEvent.keyDown(screen.getByRole("dialog"), {
       key: "Enter",
-      metaKey: true,
+      ...CHORD,
     });
     expect(onChoose).toHaveBeenCalledWith({
       id: "claude",
@@ -78,11 +82,11 @@ describe("the picker", () => {
     });
   });
 
-  it("reports Command-Shift-Return as the split choice", () => {
+  it("reports it with Shift as the split choice", () => {
     const { onChoose } = renderPicker({});
     fireEvent.keyDown(screen.getByRole("dialog"), {
       key: "Enter",
-      metaKey: true,
+      ...CHORD,
       shiftKey: true,
     });
     expect(onChoose).toHaveBeenCalledWith({
@@ -97,15 +101,19 @@ describe("the picker", () => {
     const { onChoose } = renderPicker({});
     const dialog = screen.getByRole("dialog");
     fireEvent.keyDown(dialog, { key: "Enter", altKey: true });
+    fireEvent.keyDown(dialog, {
+      key: "Enter",
+      ...(hostPlatform() === "mac" ? { ctrlKey: true } : { metaKey: true }),
+    });
     fireEvent.keyDown(dialog, { key: "v", ctrlKey: true });
     fireEvent.keyDown(dialog, { key: "x", ctrlKey: true });
     expect(onChoose).not.toHaveBeenCalled();
   });
 
-  it("carries Command from a click too", () => {
+  it("carries the chord from a click too", () => {
     const row = () => screen.getByRole("option", { name: /Codex/ });
     const { onChoose } = renderPicker({});
-    fireEvent.click(row(), { metaKey: true });
+    fireEvent.click(row(), CHORD);
     expect(onChoose).toHaveBeenLastCalledWith({
       id: "codex",
       split: false,
@@ -114,10 +122,10 @@ describe("the picker", () => {
     });
   });
 
-  it("carries Command-Shift from a click", () => {
+  it("carries the chord with Shift from a click", () => {
     const { onChoose } = renderPicker({});
     fireEvent.click(screen.getByRole("option", { name: /Codex/ }), {
-      metaKey: true,
+      ...CHORD,
       shiftKey: true,
     });
     expect(onChoose).toHaveBeenLastCalledWith({

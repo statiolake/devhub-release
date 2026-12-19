@@ -356,7 +356,7 @@ resize` of a pane that is not fixed trades with its siblings that are
   not, and is refused when every one is. Only a pane directly in a split
   holds its size: a split inside a split is never fixed. Fixing and
   freeing move nothing (freed, its split is weighted by the sizes it has
-  then). The file tree comes fixed at its 30 columns (`edgeSplit`).
+  then).
 - **Scratch's terminal** is a page like any other: a program left
   running in it survives a restart of DevHub (seen in simulated use, with
   a loop in Scratch and one in a Workspace's second tab, both ticking

@@ -268,8 +268,8 @@ draft`), not on the board; a second raise is another draft (never
    refused), `escalation edit N` amends one; once the member stops it is shown (to
    the leader's screening, then the board). News reaches a member whose
    escalation is shown and it starts running: the escalation is withdrawn
-   at once and the member told to `escalation reraise N` (only what
-   changed); the re-raise is a draft again, shown once it stops. A
+   at once and the member told to `escalation reraise N` (as it was;
+   changed words are a new `escalation new`); the re-raise is a draft again, shown once it stops. A
    permission prompt while a draft waits: DevHub's escalation is shown at
    once, answered, the leader passes it on (`agent answer`), the member
    resumes, and the draft is shown only after it stops again. A report

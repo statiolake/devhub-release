@@ -12,9 +12,11 @@
  * every call that fails is handed to the page's root.
  */
 
-import { displayKeys } from "../../model/keyNotation";
+import { displayKeys, hostPlatform } from "../../model/keyNotation";
+import { submitKeys } from "../../editor/page/personKeymap";
 import "@testing-library/jest-dom/vitest";
 import { readFileSync } from "node:fs";
+import { inputOf } from "../pageDrops/registry";
 import {
   act,
   cleanup,
@@ -140,8 +142,13 @@ function press(key: string, init: KeyboardEventInit = {}) {
   fireEvent.keyDown(composer(), { key, ...init });
 }
 
-/** The modifiers of the send key, ⌘Return. */
-const SEND = { metaKey: true } as const;
+/** The modifiers of the send key (`field:submit`): ⌘Return on the Mac, Ctrl+Enter off it. */
+const SEND =
+  hostPlatform() === "mac"
+    ? ({ metaKey: true } as const)
+    : ({ ctrlKey: true } as const);
+/** The other platform's chord, which sends nothing here. */
+const OTHER = hostPlatform() === "mac" ? { ctrlKey: true } : { metaKey: true };
 
 describe("skill names", () => {
   const backdrop = () =>
@@ -202,9 +209,9 @@ describe("sending", () => {
   it("sends on no other modifier with Return", () => {
     const { actions } = draw(withSession());
     type("not yet");
-    press("Enter", { ctrlKey: true });
+    press("Enter", OTHER);
     press("Enter", { altKey: true });
-    press("Enter", { metaKey: true, shiftKey: true });
+    press("Enter", { ...SEND, shiftKey: true });
     expect(actions.send).not.toHaveBeenCalled();
   });
 
@@ -226,12 +233,10 @@ describe("sending", () => {
     expect(COMPOSER_PLACEHOLDER).toBe("エージェントにメッセージ…");
     expect(
       document.querySelector(".conversation-empty .mac-empty-message"),
-    ).toHaveTextContent(
-      `${displayKeys("⌘↩")} で送信、${displayKeys("↩")} で改行`,
-    );
+    ).toHaveTextContent(`${submitKeys()} で送信、${displayKeys("↩")} で改行`);
     expect(screen.getByRole("button", { name: "送信" })).toHaveAttribute(
       "title",
-      `送信 (${displayKeys("⌘↩")})`,
+      `送信 (${submitKeys()})`,
     );
   });
 
@@ -1281,7 +1286,7 @@ describe("messages waiting to be sent", () => {
     expect(actions.editPending).toHaveBeenCalledOnce();
     expect(screen.getByRole("button", { name: "保存" })).toHaveAttribute(
       "title",
-      `保存 (${displayKeys("⌘↩")})`,
+      `保存 (${submitKeys()})`,
     );
   });
 
@@ -1405,10 +1410,7 @@ describe("a message to a subagent", () => {
     expect(actions.instruct).toHaveBeenCalledOnce();
     expect(
       screen.getByRole("button", { name: "Explorer に送信" }),
-    ).toHaveAttribute(
-      "title",
-      `このサブエージェントに送信（${displayKeys("⌘↩")}）`,
-    );
+    ).toHaveAttribute("title", `このサブエージェントに送信（${submitKeys()}）`);
   });
 
   it("is not offered on one that does not", () => {
@@ -1530,10 +1532,20 @@ describe("images", () => {
     );
   });
 
-  it("dropped on the box are attached, and can be sent without words", async () => {
+  it("the box is its page's input for a drop: pictures attached (sent without words), paths typed at the caret", async () => {
     const { actions } = draw(withSession());
-    fireEvent.drop(box(), {
-      dataTransfer: { files: [png("drop.png")], types: ["Files"] },
+    const drag = {
+      page: "page:w1:agent:a1",
+      element: document.body,
+      target: box(),
+      source: "os" as const,
+      copy: false,
+    };
+    const found = inputOf(drag);
+    expect(found?.element).toBe(box());
+    expect(found?.input.quoting).toBe("plain");
+    act(() => {
+      found?.input.attach?.([png("drop.png")]);
     });
     await waitFor(() =>
       expect(
@@ -1545,6 +1557,10 @@ describe("images", () => {
     expect(actions.send).toHaveBeenCalledWith("", [
       expect.objectContaining({ label: "drop.png" }),
     ]);
+    act(() => {
+      found?.input.insert("/Users/me/a b.png");
+    });
+    expect(composer()).toHaveValue("/Users/me/a b.png");
   });
 
   it("picked from the device with the picture button (the phone's) are attached, and go", async () => {

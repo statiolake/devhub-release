@@ -3,8 +3,8 @@
  * (docs/rendering-layers.md, "Manual z-ordering"): every layer over the
  * grid at a declared z.
  *
- * - The grid, and what is drawn on it: the notice, the cursor, the IME's
- *   preedit.
+ * - The grid, and what is drawn on it: the scrollback mode's label
+ *   (`notice`), the cursor, the IME's preedit.
  * - The surface's state (connecting, failed), which covers the dead
  *   terminal whole.
  */

@@ -96,7 +96,31 @@ export const CHAR_KEY: Key = "<Char>";
  */
 export const COMMIT_KEY: Key = "<Commit>";
 
-const NAMES = new Set([...Object.values(KEY_NAMES), "Char", "Commit"]);
+/**
+ * The Editor's edit acts as keys of their own, on every platform: what the
+ * clipboard's `cut` `copy` `paste` events (`editor/monaco/input.ts`) and the
+ * edit menu (`editor/page/editMenu.ts`) type, and what insert mode's GUI
+ * keys feed its one normal-mode command (`CTRL-O`). Each is a key of the
+ * act's entry beside the platform's own chords (`<D-c>` on the Mac), so an
+ * act that has no chord on a platform (Control's keys there are Vim's) is
+ * still done by the event and the menu. Never pressed: no key event reads
+ * as one.
+ */
+export const ACT_KEYS = {
+  cut: "<Cut>",
+  copy: "<Copy>",
+  paste: "<Paste>",
+  selectAll: "<SelectAll>",
+  save: "<Save>",
+  find: "<Find>",
+} as const satisfies Readonly<Record<string, Key>>;
+
+const NAMES = new Set([
+  ...Object.values(KEY_NAMES),
+  "Char",
+  "Commit",
+  ...Object.values(ACT_KEYS).map((key) => key.slice(1, -1)),
+]);
 
 /** Names `parseKeys` reads, lower-cased, and what they are. */
 type Alias = { readonly name?: string; readonly char?: string };

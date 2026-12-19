@@ -30,6 +30,7 @@ import {
 	type EditorPaneAskWire,
 	type EditorPathDoneWire,
 	type EditorTreeDoneWire,
+	type DropPlacementWire,
 	type EditorSearchEventWire,
 	type EditorShowExtensionWire,
 	type EditorStartWire,
@@ -53,6 +54,7 @@ import {
 	type PageHostAction,
 	type PageHostBridge,
 	type PageHostWire,
+	type PageNoticePressWire,
 	type ToastWire,
 	type WindowArrangementWire,
 	type ClosedLinkWire,
@@ -238,7 +240,6 @@ function editorBridge(instance: number): EditorBridge {
 			ipcRenderer.invoke(CHANNELS.readClipboard) as Promise<string>,
 		writeClipboard,
 		showContextMenu,
-		pathForFile: (file) => webUtils.getPathForFile(file),
 		runShell: (id, requests) =>
 			invokeFor<ShellOutcomeWire>(instance, CHANNELS.runShell, id, requests),
 		cancelShell: (id) => {
@@ -246,11 +247,12 @@ function editorBridge(instance: number): EditorBridge {
 		},
 		openEditorLink: (url) =>
 			invokeFor<void>(instance, CHANNELS.openEditorLink, url),
-		readEditorFile: (file, large, atMost) =>
+		readEditorFile: (file, decoding, large, atMost) =>
 			invokeFor<EditorFileReadWire>(
 				instance,
 				CHANNELS.readEditorFile,
 				file,
+				decoding,
 				large === true,
 				atMost,
 			),
@@ -436,6 +438,11 @@ function editorBridge(instance: number): EditorBridge {
 
 const api: ShellBridge = {
 	...pageBridge(),
+	tellPageNotices: (notices) => {
+		ipcRenderer.send(CHANNELS.pageNotices, notices);
+	},
+	onPageNoticePress: (listener) =>
+		on<PageNoticePressWire>(CHANNELS.pageNoticePress, listener),
 	...projectionBridge(),
 	...appearanceBridge(),
 	...repositoryStatusBridge(),
@@ -508,6 +515,16 @@ const api: ShellBridge = {
 	continueAgent,
 	attachContainer,
 	openLink,
+	readClipboard: () =>
+		ipcRenderer.invoke(CHANNELS.readClipboard) as Promise<string>,
+	pathForFile: (file) => webUtils.getPathForFile(file),
+	placeDroppedFiles: (workspaceId, paths, canAttach) =>
+		ipcRenderer.invoke(
+			CHANNELS.placeDroppedFiles,
+			workspaceId,
+			paths,
+			canAttach,
+		) as Promise<DropPlacementWire>,
 	writeClipboard,
 	writeClipboardImage,
 	showContextMenu,

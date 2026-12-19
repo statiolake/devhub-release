@@ -193,14 +193,20 @@ session. `AppController.showWorkspacePage` puts the Editor on screen and
   again is told the files still waited on (`EditorOpensWire.waited`). A page
   that goes — its Workspace closed — ends every wait it held.
 
-### Files dropped from the OS
+### Files dropped on the Editor
 
-A file dragged from Finder (any app that hands over files) and let go on
-the Editor opens **in the Editor window it was dropped on** (`page/drops.ts`,
-`session/drop.ts`, "Where a file opened from outside goes"):
+Each Editor window is a page, and takes a drop as the document's one drop
+router hands it ([page-drops.md](page-drops.md); `page/drops.ts`,
+`editorWindowDrop`, declared under the window's page key while it is
+drawn). A file dragged from Finder (any app that hands over files), or a
+row dragged from the file tree, and let go on the Editor opens **as it is,
+in the Editor window it was dropped on** — never a copy (`session/drop.ts`,
+"Where a file opened from outside goes"):
 
 - **On an Editor window** (its text or its title): it shows the file, as
-  `:e` would (a jump there), and takes the keys.
+  `:e` would (a jump there), and takes the keys. The open is the one road
+  every open from outside takes (`openOutside`), the same as `:e /abs/path`:
+  no road of its own.
 - **On a result list, a preview or the LSP trace**, pages never replaced
   (the owner: 「ペーンの中にマウントされたページは不変であって、そのページが
   変わることはない」): the window that shows the file already is gone to,
@@ -210,33 +216,35 @@ the Editor opens **in the Editor window it was dropped on** (`page/drops.ts`,
   picker reach them.
 - **On the file tree** nothing opens: it behaves as Finder and VS Code's
   Explorer (the owner: 「ここはエクスプローラやfinderのように振る舞ってくれ」,
-  statiolake/project-items#324; `page/fileTree/tree.ts`). Files from the OS
-  are **copied** into the folder under the pointer (a folder row; a file
-  row's folder; below the rows, the root), and a row of the tree dragged
-  onto a folder is **moved** there (Option: copied). While dragging, the
-  folder that would take it wears the drop mark and the row dragged is
-  dimmed. A name the folder already has is refused and said
-  (`… がすでにあります (上書きしません)`), never overwritten; a folder never
-  goes into itself. A move carries the open buffers of what moved, as a
-  rename does. The file operations have no undo. A Workspace on another
-  machine cannot take this Mac's files: a notice says so.
+  statiolake/project-items#324; `page/fileTree/tree.ts`, `dragOver`,
+  `dropped`). Files from the OS are **copied** into the folder under the
+  pointer (a folder row; a file row's folder; below the rows, the root), as
+  a file manager copies across disks, and a row of the tree dragged onto a
+  folder is **moved** there, **copied** with the platform's copy modifier
+  (Option on the Mac, Control on Windows and Linux: `copiesOnDrop`). While
+  dragging, the folder that would take it wears the drop mark and the row
+  dragged is dimmed. A name the folder already has gets a free name
+  (`a copy.txt`), never overwritten; a folder never goes into itself. A
+  move carries the open buffers of what moved, as a rename does. The file
+  operations have no undo. A Workspace on another machine cannot take this
+  Mac's files: the window's page notice says so.
 - The status line takes nothing; the tree's tab strip is not the Editor's.
 - **A folder** is not opened: `フォルダは開けません: lib` at the cursor of
   the window it was dropped on (the feedback's "where it happened"); files
   dropped with it still open.
 - **A file outside the Workspace folder** opens, as `:e /abs/path` does.
 - **A Workspace on another machine** (SSH, Tailscale) cannot open a path of
-  this Mac: a notice says so (`このワークスペースは <host> にあるため、この
-Mac のファイルは開けません`, the paths in its detail), and nothing else
-  is done. The page knows from `EditorStartWire.remote`.
-- **While dragging**, the window (or the strip) that would take the drop is
-  outlined in the accent over a faint wash of it (`.devhub-editor-drop`);
-  over a place that takes nothing the pointer says so. A file drag is never
-  typed into the buffer (`monaco/input.ts` leaves it to the page) and never
-  navigates the page.
+  this Mac: the window's page notice says so (`このワークスペースは <host>
+にあるため、この Mac のファイルは開けません`, the paths in its detail), and
+  nothing else is done. The page knows from `EditorStartWire.remote`. A
+  row of its own file tree is on that machine, and opens.
+- **While dragging**, the window that would take the drop wears the
+  router's drop mark (`.page-drop-mark`); over a place that takes nothing
+  the pointer says so. A drag of paths is never typed into the buffer (the
+  router takes it before `monaco/input.ts`) and never navigates the page.
 
 The path is this Mac's, read in the preload with Electron's
-`webUtils.getPathForFile` (`EditorBridge.pathForFile`; a `File` has no
+`webUtils.getPathForFile` (`ShellBridge.pathForFile`; a `File` has no
 `path` of its own since Electron 32). The Electron suite drops real files
 through Chromium's own drag path (CDP `Input.dispatchDragEvent` with
 `files`); a drag from Finder itself is not run there.
@@ -631,8 +639,8 @@ Vim's.
 | ------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `gb`                      | Add a cursor at the next match of the word under the primary (in visual mode: of the selected text, as typed), as whole word. Repeat it to add more. vim-visual-multi's `<C-n>` and VS Code's Cmd+D |
 | `gB`                      | Cursors at every match (VS Code's Cmd+Shift+L)                                                                                                                                                      |
-| `<D-d>` / `<D-S-l>`       | The same as `gb` / `gB`, for VS Code habits                                                                                                                                                         |
-| `<D-M-Down>` / `<D-M-Up>` | Add a cursor on the line below / above, at the same `wantX`                                                                                                                                         |
+| `<D-d>` / `<D-S-l>`       | The same as `gb` / `gB`, for VS Code habits, on the Mac. On Windows and Linux `<C-S-l>` is `gB`; VS Code's `<C-d>` is Vim's half page down there, so `gb` alone adds the next match                 |
+| `<D-M-Down>` / `<D-M-Up>` | Add a cursor on the line below / above, at the same `wantX`, on the Mac; `<C-M-Down>` / `<C-M-Up>` on Windows, `<M-S-Down>` / `<M-S-Up>` on Linux (VS Code's: its desktops take Control-Alt)        |
 | Alt+click                 | Add a cursor at the click (Monaco's `multiCursorModifier: "alt"`, reported to the engine)                                                                                                           |
 | `<C-v>` … `I` `A` `c`     | Block to cursors (above)                                                                                                                                                                            |
 | `<Esc>` in normal mode    | Back to the primary alone                                                                                                                                                                           |
@@ -1053,20 +1061,16 @@ windows (above).
 
 ## The file tree
 
-The Workspace's file tree is a pane of its layout tree, shown and hidden
-by DevHub's `toggle_file_tree` (`<D-b>` in the Editor, the tree's window
-included; the command line's from any pane of any tab, a tab of terminals
-alone included): at the left edge of the tab on screen, full height, with
-the keyboard; the key again takes it away. It comes as a new pane
-does, 30 columns wide: its room is taken from the tab's panes in
-proportion, and given back to each of them as it goes, so showing and
-hiding it leaves the tab exactly as it was, however often
-(`layoutTree.ts` `edgeSplit`). It comes fixed (`pane fix`,
-`docs/decisions/layout.md` "A fixed pane"): panes made, closed or
-resized beside it, the tab evened and the window resized leave its width
-as it is; only resizing it (`<D-q><Left>` `<D-q><Right>` in it, its
-border dragged) changes it, and `<D-q>F` frees it. Its width is kept
-with the tree. It is drawn by the Workspace's Editor (a
+The Workspace's file tree is a page like any other: a row of the one
+new-page picker (`<D-q>c` in a new tab, `<D-q>v` right, `<D-q>s` below;
+`pane split left --choose` on the command line), labelled ファイルツリー
+(`new:editor:files` from the CLI's `pane answer`), and placed, split,
+moved, resized, fixed, closed (`<D-q>x`, its own `q`) and kept across a
+restart as any pane is (`docs/window-and-pages.md`). No key of its own
+shows or hides it and it has no place of its own: it lands where the
+picker was asked for, and takes its room as any new pane does. Several
+panes may show it at once: one tree, its root (the Workspace's folder),
+folders and cursor kept once, drawn in each. It is drawn by the Workspace's Editor (a
 window on the session's `files` buffer, `session/fileTree.ts`,
 `page/fileTree/`), so its keys are nvim-tree's (`page/fileTree/model.ts`;
 `<C-d>` and `<C-u>` move half a page and scroll the view with the cursor,
@@ -1074,9 +1078,7 @@ as in a window; `/` and `?` search as a window does: the one command
 line, the pattern matched against each row's name with the Editor's case
 options, the cursor on the row it finds as it is typed, `<CR>` staying
 there and `<Esc>` going back, then `n` `N` to the next and previous row it
-finds; nothing is hidden) and `q` closes it; the
-Editor's engine binds no key to show it (`<D-b>` is DevHub's, in the
-`editor` place, before the engine). A file chosen opens as nvim-tree's
+finds; nothing is hidden) and `q` closes its pane. A file chosen opens as nvim-tree's
 `api.node.open` does (`TreeOpenWay`, `page/openOutside.ts`), its
 keys the master's (nvim-tree's defaults, which his `on_attach` keeps, and
 his `l`; `splitright` and `splitbelow` set the sides):
@@ -1125,26 +1127,33 @@ items, so a key and an item are one command (`model/fileTreeCommands.ts`,
 puts the cursor there first; below the rows, on the root). The tree has
 one cursor and no selection of several rows, so each acts on one row.
 
-| Command                  | Keys (defaults) | Does                                                                   |
-| ------------------------ | --------------- | ---------------------------------------------------------------------- |
-| `files:newFile`          | `a`             | 新しいファイル in the row's folder (a trailing `/` makes a folder)     |
-| `files:newFolder`        | `A`             | 新しいフォルダ there                                                   |
-| `files:cut`              | `<D-x>`, `x`    | 切り取り: kept for a paste (the row drawn dragged until then)          |
-| `files:copy`             | `<D-c>`, `c`    | コピー: kept for a paste                                               |
-| `files:paste`            | `<D-v>`, `p`    | 貼り付け into the row's folder: what was cut is moved (once), copied   |
-| `files:duplicate`        | `<D-d>`         | 複製 beside it (`a copy.txt`)                                          |
-| `files:rename`           | `r`, `<F2>`     | 名前を変更                                                             |
-| `files:trash`            | `d`, `<D-BS>`   | ゴミ箱に入れる, after a question whose first row (Return) is the trash |
-| `files:copyPath`         | `gy`            | パスをコピー (absolute)                                                |
-| `files:copyRelativePath` | `Y`             | 相対パスをコピー (from the tree's root)                                |
-| `files:revealInFinder`   |                 | Finder で表示 (this Mac's Workspace only)                              |
-| `files:openInTerminal`   |                 | ターミナルで開く: a terminal tab of the Workspace in the row's folder  |
+| Command                  | Keys (defaults)                                     | Does                                                                   |
+| ------------------------ | --------------------------------------------------- | ---------------------------------------------------------------------- |
+| `files:newFile`          | `a`                                                 | 新しいファイル in the row's folder (a trailing `/` makes a folder)     |
+| `files:newFolder`        | `A`                                                 | 新しいフォルダ there                                                   |
+| `files:cut`              | `x`, `<D-x>` (Mac)                                  | 切り取り: kept for a paste (the row drawn dragged until then)          |
+| `files:copy`             | `c`, `<D-c>` (Mac)                                  | コピー: kept for a paste                                               |
+| `files:paste`            | `p`, `<D-v>` (Mac)                                  | 貼り付け into the row's folder: what was cut is moved (once), copied   |
+| `files:duplicate`        | `<D-d>` (Mac)                                       | 複製 beside it (`a copy.txt`)                                          |
+| `files:rename`           | `r`, `<F2>`                                         | 名前を変更                                                             |
+| `files:trash`            | `d`, `<D-BS>` (Mac), `<Del>` (Windows, Linux)       | ゴミ箱に入れる, after a question whose first row (Return) is the trash |
+| `files:copyPath`         | `gy`                                                | パスをコピー (absolute)                                                |
+| `files:copyRelativePath` | `Y`                                                 | 相対パスをコピー (from the tree's root)                                |
+| `files:revealInFinder`   |                                                     | Finder で表示 (this Mac's Workspace only)                              |
+| `files:openInTerminal`   |                                                     | ターミナルで開く: a terminal tab of the Workspace in the row's folder  |
+| `files:setRoot`          | `;`, `+`, `<D-CR>` (Mac), `<C-CR>` (Windows, Linux) | ルートにする: the row's folder becomes the tree's root                 |
+
+The Mac's chords are Finder's and VS Code's Explorer's. On Windows and
+Linux Delete trashes, as Explorer's does; Control's letters stay the
+tree's (`<C-v>` `<C-x>` open in a split, `<C-c>` cancels), so cut, copy,
+paste and duplicate are `x` `c` `p` and the menu there.
 
 Return is not rename, as it is in Finder: in the tree it opens (the table
 above, nvim-tree's and the tree's since FT1), so rename is nvim-tree's `r`
 and VS Code's `<F2>`. A row's folder is a folder row itself, a file row's
 folder, and the root below the rows. A row dragged is moved, copied with
-Option (`event.altKey`), onto the folder that wears the drop mark; a folder
+the platform's copy modifier (Option on the Mac, Control on Windows and
+Linux), onto the folder that wears the drop mark; a folder
 the row cannot go into (itself, under itself) wears none and takes no
 drop. Files dragged from the OS are copied in.
 
@@ -1197,8 +1206,8 @@ contents, a line in `:marks`) and terminal output (`:!`). The layout is
   `読み取り専用` and `競合` (in the warning role), the diagnostics (each
   severity's icon and count); on the right
   the number of cursors when there is more than one (`カーソル 3 個`),
-  `4 行、2 列`, the indent (`スペース: 2` / `タブ幅: 4`), `UTF-8`
-  (decision 5), `LF` / `CRLF`, the language, and its language servers:
+  `4 行、2 列`, the indent (`スペース: 2` / `タブ幅: 4`), the file's
+  encoding (`UTF-8`, `Shift_JIS`, …: [Encodings](#encodings)), `LF` / `CRLF`, the language, and its language servers:
   one item a server (its name and its state's icon: serving, at work,
   off, warning, error), or one item `言語サーバー N` with the worst
   state's icon when there are more than two. Their reasons, capabilities
@@ -1320,8 +1329,8 @@ tests read); `page/feedback.ts` decides where each goes, and none reaches
 the person with Vim's code. Four places:
 
 1. **Nothing.** Not an error at all: the key simply does nothing (`n` with
-   no match, a mark that is not set, the end of the change list, `<C-s>`
-   with no picker to resume). Vim's beep, without the beep.
+   no match, a mark that is not set, the end of the change list, the
+   resume (`pickResume`) with no picker to resume). Vim's beep, without the beep.
 2. **Where it happened.** A reply to what was typed, said in that widget:
    - **The search field** (`/`, `?`) says what the pattern finds as it is
      typed — `2/3` (the match it goes to among all of them), `0/0` in the
@@ -1344,10 +1353,16 @@ the person with Vim's code. Four places:
    A state that holds is a fact under a key, one notice while it holds and
    resolved when it no longer does; a one-off is an event. A button is a
    closure in the page that main runs back by the notice's handle. A notice
-   with buttons — a question, or a remedy for a standing fact (a conflict,
-   a file gone, a failed write or read) — stays on screen until it is
-   answered, resolved or dismissed (`EditorNoticeWire.stays`, the notice
-   board's `stays`); a one-off without buttons times out as any notice.
+   with buttons — a question — stays on screen until it is answered or
+   dismissed (`EditorNoticeWire.stays`, the notice board's `stays`); a
+   one-off without buttons times out as any notice.
+   **A buffer's file facts are its page's notices**, not DevHub's: a
+   conflict, a file gone, a write or a read that failed are the trouble of
+   the window that shows the buffer, said as DevHub's notice naming that
+   window while they hold, with their remedies
+   (`EditorController.syncFileNotices`, `docs/page-notices.md`). A buffer no
+   window shows is said by the Editor's current window (else its first).
+   Never also an Editor notice.
 4. **A question.** A close that would lose unsaved changes asks as a
    notice whose buttons are the answers (保存して閉じる / 破棄して閉じる,
    or …開き直す for `:e`): the command again after `:w` (`:wa` for `:qa`),
@@ -1390,7 +1405,9 @@ What each says, by Vim's code (the core's wording, its code dropped;
 | `E: …` (comment string, rename here, the edit applier)                                            | a key's command that cannot run here                                                          | at the cursor                                                          | under the line                                 |
 | 割込まれました                                                                                    | `CTRL-C` stopped a wait                                                                       | nothing                                                                | nothing                                        |
 
-The page's own, each naming the file (`files.ts`):
+The page's own, each naming the file (`files.ts`); a notice under a
+buffer's key is the page notice of the window showing that buffer
+(above), the rest DevHub's notices:
 
 | What                                                                                                                                        | Where                                                                                                                                          | Buttons                                |
 | ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
@@ -1466,27 +1483,66 @@ gets to Monaco anyway: F0's Electron test (`test/editor/`) counts zero events
 at Monaco's textarea for every normal-mode key, and shows that with the
 listener removed the same key (`Ctrl/Cmd+A`) does reach Monaco's core.
 
-**Cmd keys the editor owns** (all modes unless noted): `<D-s>` (`:w` in
-visual and insert mode; in normal mode the last picker again),
-`<D-z>` / `<D-S-z>` (undo / redo), `<D-c>` `<D-x>` `<D-v>` (the GUI
-clipboard, [Registers](#registers)), `<D-a>` (the whole buffer in visual line
-mode), `<D-f>` (`/` in visual and insert mode; in normal mode live grep),
-`<D-e>` `<D-t>` (the files, the buffers, in the picker), `<D-d>` `<D-S-l>` `<D-M-Down>` `<D-M-Up>` (cursors). Any
-other Cmd key is swallowed by the editor, so later commands of main's can
-take it without colliding with anything.
+**GUI keys the editor owns** (`core/actions/gui.ts`, `history.ts`): each
+key of an entry is for every platform or for those it names (`EntryKey`,
+the binding table's `on`, `docs/keybindings.md`). On the Mac they are
+Command's, in every mode unless noted: `<D-s>` (`:w` in visual and insert
+mode; in normal mode the last picker again), `<D-z>` / `<D-S-z>` (undo /
+redo), `<D-c>` `<D-x>` `<D-v>` (the GUI clipboard, [Registers](#registers)),
+`<D-a>` (the whole buffer in visual line mode), `<D-f>` (`/` in visual and
+insert mode; in normal mode live grep), `<D-e>` `<D-t>` (the files, the
+buffers, in the picker), `<D-d>` `<D-S-l>` `<D-M-Down>` `<D-M-Up>`
+(cursors), insert mode's `<D-Right>` `<D-]>` `<D-[>` (ghost text). A key
+may name its modes too (`{ keys, on, in }`): the Mac's `<D-s>` and `<D-f>`
+are `guiWrite`'s and `guiSearch`'s in visual mode, `pickResume`'s and
+`pickGrep`'s in normal mode. On Windows and Linux they are Control's where
+the mode has no Vim key on it, as an editor with Vim's keys there has
+them, and Vim's Control keys stay:
 
-**CTRL keys are Vim's**: `CTRL-W` windows, `CTRL-R` redo, `CTRL-O` jumps,
-`CTRL-V` block and so on. A Mac's Cmd and Ctrl are separate keys, so there is
-no conflict. (On Linux, the development machine, `Ctrl+C`/`V` outside insert
-mode are Vim's, as in devhubVim's note; the GUI clipboard there is
-`Shift+Insert`.)
+| Act        | Normal, visual                           | Insert, replace                            |
+| ---------- | ---------------------------------------- | ------------------------------------------ |
+| undo, redo | `<C-z>`, `<C-S-z>` (and `u`, `<C-r>`)    | `<C-z>`, `<C-S-z>`                         |
+| write      | `<C-s>`                                  | `<C-s>` (the signature help keeps `<M-i>`) |
+| search     | none: `<C-f>` is left to Vim's page down | `<C-f>`                                    |
+| paste      | none: `<C-v>` is the visual block        | `<C-v>`                                    |
+| select all | none: `<C-a>` is increment               | none: `<C-a>` types the last insert again  |
+| copy       | none: `<C-c>` cancels                    | none: `<C-c>` cancels                      |
+| cut        | none: `<C-x>` is decrement               | none: `<C-x>` begins `<C-x><C-o>`          |
+
+Where every Control letter of an act is Vim's in normal mode, the act is
+Control and Shift, as a terminal's own keys are beside its program's:
+
+| Act                      | Windows, Linux (normal)                                                  |
+| ------------------------ | ------------------------------------------------------------------------ |
+| the pickers              | `<C-S-e>` files, `<C-S-f>` live grep, `<C-S-t>` buffers, `<C-S-s>` again |
+| cursors                  | `<C-S-l>` (`gB`); `gb`                                                   |
+| a cursor below / above   | `<C-M-Down>` `<C-M-Up>` (Windows), `<M-S-Down>` `<M-S-Up>` (Linux)       |
+| ghost text: a word of it | none: `<C-Right>` is insert mode's WORD forward; `<M-]>` `<M-[>` cycle   |
+
+Every act also has a key of its own on every platform (`ACT_KEYS`:
+`<Cut>` `<Copy>` `<Paste>` `<SelectAll>` `<Save>` `<Find>`), which no key
+event reads as: the clipboard's events and the edit menu type it, and
+insert mode's GUI keys are `CTRL-O` and it. So an act with no chord on a
+platform is still the menu's and the clipboard's. A row of the person's
+gives any act a chord on any platform. Any other Cmd key is swallowed by
+the editor, so later commands of main's can take it without colliding with
+anything.
+
+**CTRL keys are Vim's** (but the GUI keys above off the Mac): `CTRL-W`
+windows, `CTRL-R` redo, `CTRL-O` jumps, `CTRL-V` block and so on. A Mac's
+Cmd and Ctrl are separate keys, so there is no conflict. (In a picker's
+field, any key its line does not own is the field's: the platform's paste,
+`Shift+Insert` on Linux, its cursor keys. A command line's paste, by its
+event or by any key bound to the act, is one line: `page/linePaste.ts`,
+`docs/keybindings.md` "The command line".)
 
 ### Paste and the mouse
 
 - `paste`, `copy` and `cut` DOM events are taken in the capture phase on
   `window`, `preventDefault`ed, and given to the engine as the GUI paste,
-  copy or cut for the current mode: the keys `<D-v>`, `<D-c>` and `<D-x>`
-  (G1 binds them; `monaco/input.ts`). A paste's text goes to the page's
+  copy or cut for the current mode: the acts' own keys `<Paste>`, `<Copy>`
+  and `<Cut>` (G1 binds them in every mode on every platform;
+  `monaco/input.ts`). A paste's text goes to the page's
   clipboard copy first. A cancelled copy or cut writes its event's data to
   the system clipboard, so the event is given the page's copy after the
   engine has run, rather than nothing. Monaco never sees them. A drop is
@@ -1549,7 +1605,8 @@ engine's own commands, so the keyboard and the mouse cannot disagree.
   making it current.
 - A right-click opens the edit menu (`page/editMenu.ts`), outside the
   selection after moving the cursor there (Vim's `popup_setpos`): 切り取り,
-  コピー, 貼り付け, すべて選択 (`<D-x>` `<D-c>` `<D-v>` `<D-a>`), then
+  コピー, 貼り付け, すべて選択 (the acts' own keys, `<Cut>` `<Copy>`
+  `<Paste>` `<SelectAll>`, the same on every platform), then
   定義へ移動, 参照を検索, 名前の変更, コードアクション (`<C-]>` `gr` `gR`
   `g.`, as a normal-mode command from any mode). An item is the keys it
   types, greyed when it could not work: cutting, pasting and renaming in a
@@ -1853,15 +1910,15 @@ family (`model/fontFamily.ts`).
 Workspace's `Runtime` (`runtimeById`), so an SSH Workspace edits the files on its
 host:
 
-- **Read**: `runtime.stat`, the size (`wc -c` on the machine), then
-  `readTextFile` of that size; up to 256 MiB, and past VS Code's
-  large-file confirmation limit only once the person says so
-  ([Large files](#large-files)). A file with
-  a NUL byte, or one that is not valid UTF-8, is refused with a message
-  (`E…: binary or not UTF-8, not opened`). Other encodings come later
-  (decision 5: UTF-8 only in phase 1). A UTF-8 BOM and CRLF line ends are kept as the file had
-  them (`:set editor.line_ending` / `:set editor.bom`). The read returns the text and a `sha256`
-  of the bytes.
+- **Read**: `runtime.stat`, the size (`wc -c` on the machine), then its
+  bytes (`head -c` of that size through `runtime.exec`); up to 256 MiB,
+  and past VS Code's large-file confirmation limit only once the person
+  says so ([Large files](#large-files)). The bytes become text in DevHub,
+  whichever machine they are on ([Encodings](#encodings)); a binary file,
+  or one in no encoding the Editor reads, is refused with a message. The
+  BOM and CRLF line ends are kept as the file had them
+  (`:set editor.line_ending` / `:set editor.bom`). The read returns the
+  text, its encoding and a `sha256` of the bytes.
 - **Write**: `:w` sends the text and the hash the buffer was read at. Main
   takes the file's hash on its machine (`sha256sum`, or `shasum -a 256`:
   the file is not read over the link), and if it is different, refuses with
@@ -1890,10 +1947,8 @@ nofixeol` (`[noeol]` in the message). A buffer read as no lines (an empty
   truth; an edit a server makes through that final line end is the
   buffer's end (`core/buffer.ts` `fromDocument`, for formatting and
   workspace edits).
-  `readTextFile` decodes as UTF-8 with U+FFFD for what is not, so a file
-  holding a U+FFFD is refused as not UTF-8 (rare; refusing is the safe
-  side), and the hash is of the text as UTF-8, which is the file's bytes
-  for every file that opens. A file buffer's model is made empty and made
+  The hash is of the file's bytes, as its machine's `sha256sum` takes it,
+  whatever the encoding. A file buffer's model is made empty and made
   again from its text when it is read (Monaco decides a model's large-file
   mode only when it makes it): keys typed while it is read wait for it.
 - **Watching**: locally, `fs.watch` on the directory of each loaded buffer.
@@ -2108,6 +2163,55 @@ its `u` are Monaco's edits and undo of a million ranges; on lines of
 megabytes, each edit has Monaco wrap the line again (some 80 ms a key),
 and an external change of 50 MB is read, hashed and diffed whole.
 
+## Encodings
+
+The Editor reads and writes UTF-8, UTF-16 LE and BE, Shift_JIS (as
+Windows writes it: CP932, with the NEC and IBM extensions, `①`, `㈱`,
+`髙`) and EUC-JP: the one list is `model/textEncoding.ts`. A file's bytes
+become text in main, with iconv-lite's codecs
+(`main/editorHost/textEncoding.ts`), for every file — this Mac's, an SSH
+host's, a container's: the bytes come over as they are, and one decoder
+decides.
+
+- **Which encoding** a file is read in, when nothing names one: a byte
+  order mark (UTF-8, UTF-16 LE, UTF-16 BE) says it; else a file that is
+  valid UTF-8 is UTF-8 (a file of ASCII alone is); else a file with a NUL
+  is binary, and refused; else Shift_JIS and EUC-JP are each tried
+  strictly, and the one that reads it without an invalid sequence is its
+  encoding. A file that reads as both is opened in
+  `editor.fallback_encoding` (`shift_jis` by default), and the page's
+  notice says so, with a button to open it in the other. A file that reads
+  as neither is refused (`UTF-8 でも Shift_JIS でも EUC-JP でもないため開きません`):
+  never opened with replacement characters.
+- **`editor.encoding`** is the buffer's encoding, a fact of it
+  (`buffer` scope, as `editor.end_of_line`): the file's as it was read,
+  shown in the status line. `:set editor.encoding shift_jis` changes what
+  the next `:w` writes it in (a legacy encoding has no BOM: `editor.bom`
+  goes off), and the buffer is modified until it is written, so `:up`, a
+  quit and hot exit treat it as a change. Saving in another encoding is
+  this and `:w`: there is no second command for it.
+- **`:reopen[!] {encoding}`** reads the file again in `{encoding}`
+  (completed from the list): for a file the guess got wrong. A modified
+  buffer only with `!` (E37), its changes one `u` away as after `:e!`; a
+  file that is not valid in it is refused, and the buffer stays as it was.
+  Vim's `++enc=` is not taken (E474).
+- **Writing** is in the buffer's encoding, its BOM put back for a Unicode
+  one. A character the encoding does not have (an emoji, `¬` in
+  Shift_JIS) refuses the write, with the character, its code point, line
+  and column in the notice: the file is never written with a `?` for it.
+  In Shift_JIS a character with two codes in CP932 (the NEC and IBM
+  extensions' duplicates) is written with the one Windows writes, which
+  may not be the code the file had.
+- **Following a file** on disk: a change is read in the encoding the
+  page's last read asked for (found, or the one `:reopen` named), or, once
+  DevHub has written it, in the encoding it was written in.
+- **Hot exit** keeps the buffer's encoding with its BOM; a backup an
+  older DevHub kept (versions 1 to 3) was UTF-8, and comes back as UTF-8.
+
+Known edges: the Editor's search (`rg`) matches the bytes of UTF-8 files
+alone; an extension's reads of a file through DevHub
+(`main/extensions/services.ts`) are UTF-8.
+
 ## Settings
 
 The Editor's settings are declared once, in `model/editorSettings.ts`:
@@ -2213,9 +2317,10 @@ store writes the value in effect to each buffer's model
 The facts: `editor.line_ending` (`unix` / `dos`, the buffer's line ends)
 and `editor.bom` (the file's BOM as it was read, which the page provides)
 are shown and never set: the file is written back with the line ends and
-BOM it was read with. `editor.end_of_line` is bound to how the file was
-read, and setting it changes how it is written, as Vim's `eol`
-("The final line end", above); `editor.fix_end_of_line` (on) writes the
+BOM it was read with. `editor.encoding` and `editor.end_of_line` are bound
+to how the file was read, and setting them changes how it is written, as
+Vim's `fileencoding` and `eol` ([Encodings](#encodings); "The final
+line end", above); `editor.fix_end_of_line` (on) writes the
 last line ended whatever it says. `editor.language`
 (`core/options/filetype.ts`) is the text model's language id (`rust`,
 `plaintext`): the page binds it to the model (`OptionStore.bind`,
@@ -2315,6 +2420,8 @@ an unknown key. Each option is now:
 | `filetype` (`ft`)         | `editor.language`                                                                       | buffer (the file's)             |
 | `fileformat` (`ff`)       | `editor.line_ending`                                                                    | buffer (the file's, shown only) |
 | `bomb`                    | `editor.bom`                                                                            | buffer (the file's, shown only) |
+| `fileencoding` (`fenc`)   | `editor.encoding`                                                                       | buffer (the file's)             |
+| `fileencodings` (`fencs`) | `editor.fallback_encoding` (the tie between Shift_JIS and EUC-JP only)                  | global                          |
 | `wrap`                    | `editor.wrap`                                                                           | global, window                  |
 | `number` (`nu`)           | `editor.line_numbers`                                                                   | global, window                  |
 | `relativenumber` (`rnu`)  | `editor.relative_line_numbers`                                                          | global, window                  |
@@ -2537,7 +2644,7 @@ registered (they were not).
 | `:q` closed an editor group; `:qa` closed the Workspace                                                                   | `:q` closes a window (in the only one, its buffer). `:qa` returns to an empty editor; `:restart` restarts the Editor                     |
 | `:!cmd` in a terminal tab                                                                                                 | `:!cmd` output in its output buffer; filters as before, through `Runtime.exec`                                                           |
 | `:js` / `:jsdo` in the local extension host                                                                               | Not in this phase (no extension host)                                                                                                    |
-| Encodings were VS Code's (`:set fenc`, `++enc`)                                                                           | UTF-8 only in this phase                                                                                                                 |
+| Encodings were VS Code's (`:set fenc`, `++enc`)                                                                           | DevHub's own: found by the file, `editor.encoding`, `:reopen` ([Encodings](#encodings))                                                  |
 | Folds were VS Code's folding                                                                                              | Monaco's folding provider (indentation folding) with `zo zc za zR zM zj zk`; no `zf` until there is a fold model of DevHub's own         |
 | Undo was VS Code's, in Vim's steps                                                                                        | Undo is the Monaco model's, in Vim's steps, unchanged                                                                                    |
 | vim-surround built in                                                                                                     | Kept as a feature task (`ds cs cS ys yS yss S gS`), now multi-cursor                                                                     |
@@ -2607,7 +2714,8 @@ The design's open questions, as the master answered them:
 3. **After a block insert** the N cursors stay after `<Esc>`; a further
    `<Esc>` collapses them to one, as `<Esc>`'s order says.
 4. **Auto-pairs** are off by default.
-5. **Encodings**: UTF-8 only in phase 1.
+5. **Encodings**: UTF-8 only in phase 1; since then UTF-16, Shift_JIS and
+   EUC-JP too ([Encodings](#encodings)).
 6. **The LSP completion menu** is decided later; Monaco's suggest widget is
    fine if it causes no trouble. XM's spike found none: it is Monaco's
    widget, driven by commands (`editor-extensions.md`, "Completion:

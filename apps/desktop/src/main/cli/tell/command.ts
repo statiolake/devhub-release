@@ -49,7 +49,7 @@ import { decoyAnswer } from "../../../model/decoys.js";
 import {
 	TROUBLE_IS,
 	ESCALATION_IS,
-	REWRITE_WHOLE,
+	RAISE_NEW,
 	askHow,
 	helpEntry,
 	type DecoyName,
@@ -699,12 +699,9 @@ export type TellCommand =
 			readonly body?: true;
 	  }
 	| {
-			/** A withdrawn escalation raised again (`escalation reraise`). */
+			/** A withdrawn escalation raised again as it was (`escalation reraise`). */
 			readonly verb: "escalation-reraise";
 			readonly id: number;
-			/** `--title`, `--body`: both written whole again (`ReraiseChanges`); the rest is carried. */
-			readonly body: string;
-			readonly title: string;
 	  }
 	| {
 			readonly verb: "escalation-list";
@@ -1254,11 +1251,11 @@ ${helpEntry(
 ${helpEntry(
 	`  escalation new --task <t> --title <t> --body - [--step <s>]
                  [--agent <a>]`,
-	"代理回答したもの・差し戻されたものが実はマスターのもの (外への影響、マスターにしかないもの) だったときの、リーダー自身のマスターへの道: 本文にメンバーの報告と、なぜマスターのものかを書く。番が終わるまではタスクの下書きで、終わるとボードに出る。--agent: 報告元で答えの届くタスクのエージェント (エージェントのいるタスクでは必須)。エージェントの外 (マスターのターミナル、DevHub が起動していないプログラム) から上げたものも同じ道: スクリーナーを通らずボードに出て、答えはリーダーに届く。--agent は省ける",
+	"代理回答したもの・差し戻されたものが実はマスターのもの (外への影響、マスターにしかないもの) だったときの、リーダー自身のマスターへの道: 本文にメンバーの報告と、なぜマスターのものかを書く。番が終わるまではタスクの下書きで、終わるとスクリーナーが読み、マスターにしか決められないものだけがボードに出る (差し戻されたもの・リーダーが決められるとされたものは取り下げられて理由がリーダーに届く。--step 付きはそのままボードに出る)。--agent: 報告元で答えの届くタスクのエージェント (エージェントのいるタスクでは必須)。エージェントの外 (マスターのターミナル、DevHub が起動していないプログラム) から上げたものも同じ道で、答えも取り下げもリーダーに届く。--agent は省ける",
 )}
 ${helpEntry(
-	"  escalation reraise <id> --title <t> --body <text>|-",
-	`取り下げたエスカレーション (マスターの一括再確認、メンバーが動いた、差し戻し) を新しく上げ直す: ${REWRITE_WHOLE} (--body は新しい全文)。種類、工程かイベント、ボタン、推奨、リンク、添付、窓口は引き継がれる。タスクの下書きになり、番が終わると新しいものとして出る`,
+	"  escalation reraise <id>",
+	`取り下げられたエスカレーション (マスターの一括再確認、メンバーが動いた) を、同じ文面のまま新しく上げ直す。題、本文、種類、工程かイベント、ボタン、推奨、リンク、添付、窓口はそのまま。タスクの下書きになり、番が終わると新しいものとして出る。スクリーナーが差し戻したものは同じ文面では上げ直せない。文面は変えられない: 変えるなら ${RAISE_NEW}`,
 )}
 ${helpEntry("  escalation show <id> [--body]", "問い (--body: Markdown だけ)")}
 ${helpEntry(
@@ -1393,7 +1390,7 @@ export const RETIRED_FLAGS: Readonly<Record<string, () => string>> = {
 	"--clear-memo": () =>
 		"--clear-memo はなくなりました (タスクにメモはありません)。",
 	"--add": () =>
-		`--add はなくなりました。エスカレーションの文面には書き足しません: ${REWRITE_WHOLE}。`,
+		`--add はなくなりました。エスカレーションの文面には書き足しません: 文面を変えるなら ${RAISE_NEW}。`,
 	"--gui": () => presentationChosen("--gui"),
 	"--tui": () => presentationChosen("--tui"),
 };
@@ -2686,7 +2683,7 @@ function parseEscalation(
 				);
 			if (flags.values.has("--replaces"))
 				throw new Refusal(
-					"--replaces はなくなりました。上げたものは番が終わるまでタスクの下書き (タスクに 1 つ) なので、置き換えるものはありません。下書きは escalation edit <id> --title <t> --body - で直し、取り下げたものは escalation reraise <id> で上げ直してください。",
+					"--replaces はなくなりました。上げたものは番が終わるまでタスクの下書き (タスクに 1 つ) なので、置き換えるものはありません。下書きは escalation edit <id> --title <t> --body - で直し、取り下げたものは同じ文面のまま escalation reraise <id> で上げ直すか、文面を変えて escalation new で新しく上げてください。",
 				);
 			return {
 				verb: "escalation-new",
@@ -2715,7 +2712,7 @@ function parseEscalation(
 			const body = one(flags, "--body");
 			if (agent === undefined && title === undefined && body === undefined)
 				throw new Refusal(
-					"escalation edit には --title <t>、--body <text>|- (出る前の自分の下書きだけ。--body は新しい本文の全体)、--agent <id> (問いの元で答えの届くタスクのエージェント) のどれかを付けてください。出たあとは文面を変えられないので、別の問いは閉じてから上げ直してください (escalation reraise)。",
+					"escalation edit には --title <t>、--body <text>|- (出る前の自分の下書きだけ。--body は新しい本文の全体)、--agent <id> (問いの元で答えの届くタスクのエージェント) のどれかを付けてください。出たあとは文面を変えられないので、文面を変えるなら閉じてから escalation new で新しく上げてください。",
 				);
 			return {
 				verb: "escalation-edit",
@@ -2734,27 +2731,24 @@ function parseEscalation(
 		}
 		case "revise":
 			throw new Refusal(
-				`escalation revise はなくなりました。差し戻された・取り下げたエスカレーションは escalation reraise ID --title T --body - で新しく上げ直してください: ${REWRITE_WHOLE}。`,
+				`escalation revise はなくなりました。取り下げたエスカレーションを同じ文面のまま上げ直すなら escalation reraise ID、文面を変えるなら (差し戻されたものも) ${RAISE_NEW}。`,
 			);
 		case "reraise": {
+			// `--title` / `--body` are read only to say where changed words go.
 			const flags = readFlags(rest, {
 				values: ["--body", "--title"],
 				switches: [],
 			});
 			const [given] = positionals(flags, ["<id>"]);
 			const id = escalationId(given);
-			const title = one(flags, "--title");
-			const body = one(flags, "--body");
-			if (title === undefined || body === undefined)
+			if (
+				one(flags, "--title") !== undefined ||
+				one(flags, "--body") !== undefined
+			)
 				throw new Refusal(
-					`escalation reraise には --title <t> と --body <text>|- の両方を付けてください: ${REWRITE_WHOLE} (前の文面は escalation show ${String(id)} で読めます)。`,
+					`escalation reraise は文面を変えません: !${String(id)} を同じ文面のまま上げ直すだけです (--title、--body は付けない)。文面を変えるなら、上げ直さず ${RAISE_NEW} (前の文面は escalation show ${String(id)} で読めます)。`,
 				);
-			return {
-				verb: "escalation-reraise",
-				id,
-				title,
-				body,
-			};
+			return { verb: "escalation-reraise", id };
 		}
 		case "list": {
 			const flags = readFlags(rest, {

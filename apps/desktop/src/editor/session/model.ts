@@ -32,6 +32,7 @@
 
 import type { BufferId, CursorPlaces, Pos } from "../core/types";
 import { bufferTitle } from "../../model/editorSession";
+import type { TextEncoding } from "../../model/textEncoding";
 
 export type BufferNumber = BufferId;
 export type WindowId = number;
@@ -192,7 +193,12 @@ export type Effect =
       readonly at: Pos;
     }
   /** Take the file's text from disk again (F10, E3's `:e!`): one undo step, the changes one `u` away. */
-  | { readonly type: "reloadBuffer"; readonly buffer: BufferNumber }
+  | {
+      readonly type: "reloadBuffer";
+      readonly buffer: BufferNumber;
+      /** `:reopen`: read in this encoding, not the one found. */
+      readonly encoding?: TextEncoding;
+    }
   /** A list buffer's text was replaced (`list.text`, an output run again): its model takes it. */
   | { readonly type: "listText"; readonly buffer: BufferNumber }
   /**

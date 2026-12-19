@@ -1374,16 +1374,24 @@ exports.activate = (ctx) => ctx.log.info(
       await new Promise((resolve) => setTimeout(resolve, 50));
       mouse("mouseUp", at.right, at.y + at.row);
       await new Promise((resolve) => setTimeout(resolve, 100));
-      win.webContents.sendInputEvent({
-        type: "keyDown",
-        keyCode: "c",
-        modifiers: ["meta"],
-      });
-      win.webContents.sendInputEvent({
-        type: "keyUp",
-        keyCode: "c",
-        modifiers: ["meta"],
-      });
+      // The Mac's <D-c>; off it the copy has no chord (Control's `c` is
+      // Vim's), and a yank is the view's copy (`viewKeys.ts`).
+      if (process.platform === "darwin") {
+        win.webContents.sendInputEvent({
+          type: "keyDown",
+          keyCode: "c",
+          modifiers: ["meta"],
+        });
+        win.webContents.sendInputEvent({
+          type: "keyUp",
+          keyCode: "c",
+          modifiers: ["meta"],
+        });
+      } else {
+        win.webContents.sendInputEvent({ type: "keyDown", keyCode: "y" });
+        win.webContents.sendInputEvent({ type: "char", keyCode: "y" });
+        win.webContents.sendInputEvent({ type: "keyUp", keyCode: "y" });
+      }
       await until("copied", () => copied.length > 0, 5_000);
       assert.deepEqual(copied, ["two\nthree"]);
       assert.deepEqual(failures, []);
@@ -1665,38 +1673,50 @@ window.addEventListener("load", async () => {
       await until("the seed back", async () =>
         (await said()).some((m) => m.got?.seed === 7),
       );
-      // What the frame threw and did not handle is said over it, in its own
-      // words and with its stack, not as "Script error."; what it handled is
-      // not.
+      // What the frame threw and did not handle is said as the page's
+      // notice, in its own words and with its stack, not as "Script
+      // error."; what it handled is not.
+      const notice = `[data-page-notice^="frame-thrown:"]`;
       const thrown = () =>
         page(
-          `[...document.querySelectorAll(".page-host-page .devhub-extension-page-thrown li")].map((li) => li.textContent)`,
+          `document.querySelector('${notice} .toast-detail')?.textContent ?? null`,
         );
       const shown = await until(
-        "the frame's errors over it",
+        "the frame's errors in the page's notices",
         async () => {
           const now = await thrown();
-          return now.length >= 2 ? now : undefined;
+          return now !== null &&
+            now.includes("drawn wrong by the frame") &&
+            now.includes("rejected by the frame")
+            ? now
+            : undefined;
         },
         10_000,
       ).catch(async (error) => {
         throw new Error(`${String(error)}: ${JSON.stringify(await thrown())}`);
       });
-      assert.equal(shown.length, 2, JSON.stringify(shown));
-      assert.match(
-        shown[0],
-        /^このフレームのスクリプトが失敗し、処理されませんでした: Error: drawn wrong by the frame\n\s+at .*devhub-frame:\/\/[0-9a-f-]+\/app\.js:\d+:\d+/u,
+      assert.equal(
+        await page(
+          `document.querySelector('${notice} .toast-summary')?.textContent`,
+        ),
+        "このフレームのスクリプトが失敗し、処理されませんでした。",
       );
       assert.match(
-        shown[1],
-        /^このフレームのスクリプトが失敗し、処理されませんでした: 処理されない Promise の拒否: Error: rejected by the frame\n\s+at .*app\.js:\d+:\d+/u,
+        shown,
+        /^Error: drawn wrong by the frame\n\s+at .*devhub-frame:\/\/[0-9a-f-]+\/app\.js:\d+:\d+/u,
+      );
+      assert.match(
+        shown,
+        /\n処理されない Promise の拒否: Error: rejected by the frame\n\s+at .*app\.js:\d+:\d+/u,
       );
       await new Promise((resolve) => setTimeout(resolve, 300));
-      assert.equal((await thrown()).length, 2);
+      assert.equal(await thrown(), shown);
       await page(
-        `document.querySelector(".page-host-page .devhub-extension-page-thrown button").click()`,
+        `document.querySelector('${notice} button[aria-label="閉じる"]').click()`,
       );
-      assert.deepEqual(await thrown(), []);
+      await until("the notice closed", async () =>
+        (await thrown()) === null ? true : undefined,
+      );
       // The navigation (after 200 ms) was refused: the frame is still there.
       await new Promise((resolve) => setTimeout(resolve, 500));
       assert.equal(
@@ -2034,9 +2054,14 @@ window.addEventListener("load", async () => {
       await sleep(50);
       mouse("mouseUp", { x: at.right, y: at.y + at.row });
       await sleep(100);
-      await key("c", ["meta"]);
+      // The Mac's <D-c>, the selection kept; off it the copy has no
+      // chord, and a yank is the view's copy (`viewKeys.ts`): `gv` gives
+      // the selection back.
+      if (process.platform === "darwin") await key("c", ["meta"]);
+      else await type("y");
       await until("copied", () => copied.length > 0, 5_000);
       assert.deepEqual(copied, ["alpha\nbeta"]);
+      if (process.platform !== "darwin") await type("gv");
       // The drag is the diff's engine's visual selection and gives the
       // diff the keys; `c` hands it over in the view's lines with both
       // numbers, and `x` says under the view that it is read-only.

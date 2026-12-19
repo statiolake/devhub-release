@@ -23,6 +23,7 @@ import type {
   Json,
   Page,
   PageNode,
+  PageNotice,
   PartRole,
   PickedElement,
   RevealTarget,
@@ -274,6 +275,8 @@ export class PartContext {
         this.#subscribe("page.onDidClose", [id], fn),
       setBadge: (badge: number | string | undefined) =>
         this.#notify("page.setBadge", [id, badge ?? null]),
+      setNotices: (notices: readonly PageNotice[]) =>
+        this.#notify("page.setNotices", [id, notices]),
       reveal: (target?: RevealTarget) =>
         this.#notify("page.reveal", [id, target]),
       frame: (frame: string): FrameHandle => ({

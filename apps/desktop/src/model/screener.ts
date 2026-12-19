@@ -1,9 +1,11 @@
 /**
  * The screener (`docs/orchestrator.md`, "Screening: the screener, then the
- * leader"): a session of its own with no history that reads a member's
- * escalation before anyone else, on `[orchestrator.purposes] screener`'s
- * profile (unset: `quick_text`'s) as that profile is
- * (`main/orchestrator/quickAsk.ts`). It sees only what the escalation
+ * leader"): a session of its own with no history that reads an agent's
+ * escalation on its way up one level (a member's before the leader, the
+ * leader's own before the master), on `[orchestrator.purposes] screener`'s
+ * profile (unset: `quick_text`'s) as that profile is — a bare one as its
+ * CLI's one-shot mode (`main/orchestrator/oneShot.ts`), any other as a GUI
+ * session (`main/orchestrator/quickAsk.ts`). It sees only what the escalation
  * carries — its kind, title, body, buttons, links and how many files are
  * attached — and judges it by `SCREENER_CRITERIA` (`model/ruleCards.ts`):
  * back to its raiser, straight to the master, or to the leader. In the
@@ -41,6 +43,7 @@ export type ScreenedText = Pick<
   | "linkLabels"
   | "recommendation"
   | "suppress"
+  | "origin"
 >;
 
 /**
@@ -63,7 +66,9 @@ export function screenerPrompt(
       : "問い";
   const options = escalation.question.options ?? [];
   return [
-    "あなたはスクリーナー。チームのメンバーが上げたエスカレーション (マスターへの問い) を、下の文面だけで審査する。ツールは使わない。経緯は知らなくてよい: 文面だけで判断できるかを見るのが仕事。",
+    escalation.origin === "leader"
+      ? "あなたはスクリーナー。チームのリーダーが上げたエスカレーション (マスターへの問い) を、下の文面だけで審査する。ツールは使わない。経緯は知らなくてよい: 文面だけで判断できるかを見るのが仕事。リーダーが上げたものなので、return と leader はどちらもリーダーに返る (leader は、マスターではなくリーダーが自分で決められるという意味)。"
+      : "あなたはスクリーナー。チームのメンバーが上げたエスカレーション (マスターへの問い) を、下の文面だけで審査する。ツールは使わない。経緯は知らなくてよい: 文面だけで判断できるかを見るのが仕事。",
     "",
     "基準:",
     `1. ${selfContained.ja}。`,
@@ -201,3 +206,12 @@ export const SCREENER_BY = "screener";
  */
 export const SCREENER_RELEASE_NOTE =
   "スクリーナーの判定による (理由はスクリーナーの判定にある)";
+
+/**
+ * The release note of the leader's own escalation put on the board because
+ * the screener gave no verdict (`OrchestratorService.#screened`): the
+ * leader judged it the master's when it raised it, and the failure, with
+ * why, is on the screener's record (`Escalation.screener`), said on its row.
+ */
+export const SCREENER_FAILED_NOTE =
+  "スクリーナーが判定できなかったので、リーダーが上げたとおりに出した (理由はスクリーナーの記録にある)";

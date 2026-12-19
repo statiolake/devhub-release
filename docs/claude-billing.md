@@ -20,11 +20,14 @@ business (`main/agent/internalClaudeEnv.test.ts` holds DevHub to it).
 
 The page shows the same Claude Agent either way — the same row, the same
 conversation, its history continuous — with a small **API** tag on its row
-and a one-line band at the top of its conversation while it runs on the SDK.
+and its conversation's page notice while it runs on the SDK (said as
+DevHub's notice naming the Agent, a toast once and then in the notification
+history while it holds, `page-notices.md`; `apiBillingNotice` in
+`shell/agents/conversationNotices.ts`).
 
-## The API tag and band
+## The API tag and notice
 
-The tag and the band say one fact: **this Agent's session is billed to an
+The tag and the notice say one fact: **this Agent's session is billed to an
 API key**. One place decides it (`apiBillingOf`,
 `main/agent/claudeBilling.ts`), from main's snapshot projection, and the page
 draws it as long as the snapshot says it — level-triggered, not a turn's or
@@ -35,7 +38,7 @@ of DevHub. Two ways put a session there:
   Agent SDK backend while the subscription is out. The record is
   `claude-backend.json`, kept across a restart; it goes when the Agent is
   switched back (or starts on the CLI after all: no key readable, the
-  monthly limit, the bridge's fallback). The band reads _On the API key until
+  monthly limit, the bridge's fallback). The notice reads _On the API key until
   Claude's subscription resets_.
 - **The profile** (`billingVia: "profile"`): a Claude profile hands its CLI
   a key, `secrets = { ANTHROPIC_API_KEY = "<name>" }` (or
@@ -43,7 +46,7 @@ of DevHub. Two ways put a session there:
   Code in `-p` mode bills that key on every turn. It is read off the profile
   the Agent was launched with (its copy, kept from the launch), by the
   variable's **name** only: the value, and which secret holds it, never
-  reach the snapshot. The band reads _On the API key its profile gives it_.
+  reach the snapshot. The notice reads _On the API key its profile gives it_.
 
 Both say so on the Sidebar row's tag too. Only the switch disables _Continue
 in terminal_ (the subscription is out); a profile's key goes with the
@@ -72,8 +75,8 @@ was started with) and a Codex signed in with an API key.
   `"ask"`): what a stop at the **5-hour** limit does. The window is short and
   DevHub already resumes a stopped Agent when it resets
   (`[agents] resume_after_limit`), so by default it asks rather than spends:
-  - `ask`: each Agent stopped at that limit carries a banner at the top of
-    its conversation, _Claude's 5-hour limit until HH:MM_, with
+  - `ask`: each Agent stopped at that limit carries a page notice on its
+    conversation (`apiAskNotice`), _Claude's 5-hour limit until HH:MM_, with
     **「API で続ける」** (switch every Agent stopped at this limit to the API
     key now, and tell each to go on) and **「待つ」** (leave them for the
     reset). Both are plain buttons: Tab reaches them, Return or Space
@@ -229,7 +232,7 @@ sleep is:
   against it: they do not show every window that stops a turn (a per-model
   week, _7-day Opus_). Read so, an Agent a per-model week stopped was taken
   back while idle, stopped again at its next turn and switched again — on
-  the API only while a turn ran, its tag and band coming and going with
+  the API only while a turn ran, its tag and notice coming and going with
   each turn.
 - One notice and one log line (`[claude-billing] …`) per switch.
 

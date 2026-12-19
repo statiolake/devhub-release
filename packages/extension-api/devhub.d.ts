@@ -903,12 +903,40 @@ export interface Page {
   onDidHide(fn: () => void): Disposable;
   /** The `side` tab's badge (`undefined` clears it). */
   setBadge(badge: number | string | undefined): void;
+  /**
+   * What is wrong with the page, or stands about it: its whole set of
+   * notices, replacing the last (`[]` resolves them), said by DevHub as its
+   * notices, naming the page, as every page's are (`docs/page-notices.md`).
+   * The same `key` is the same notice, updated in place. A button pressed,
+   * or the close, is `onAction(name, {})`. What is wrong with the
+   * extension rather than one page is `ui.notify`.
+   */
+  setNotices(notices: readonly PageNotice[]): void;
   /** Shows the page, its tab or window, and moves the focus to `target` when given. */
   reveal(target?: RevealTarget): void;
   /** A `frame` node of this page, by its id. */
   frame(id: string): FrameHandle;
   /** The page was closed; nothing it renders is shown until it is opened again. */
   onDidClose(fn: () => void): Disposable;
+}
+
+/** One of a page's notices (`Page.setNotices`). */
+export interface PageNotice {
+  /** The trouble it is: unique among the page's notices. */
+  readonly key: string;
+  /** `error`: something failed; `info`: the rest. */
+  readonly level: "error" | "info";
+  /** What is wrong, in a sentence, in the person's terms. */
+  readonly summary: string;
+  /** Why, and the one thing to do. */
+  readonly detail?: string;
+  /** Its buttons, in reading order, its own answer last: pressing one is `onAction(action, {})`. */
+  readonly actions?: readonly {
+    readonly label: string;
+    readonly action: string;
+  }[];
+  /** The person may put it away: the action its close is (`onAction(close, {})`). */
+  readonly close?: string;
 }
 
 /** Where `reveal` moves the focus: a list row, a form field, or a line of a code or diff view. */

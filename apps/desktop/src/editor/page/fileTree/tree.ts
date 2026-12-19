@@ -64,10 +64,14 @@
  *   dragged) until pasted; a cut pasted is moved, once. A drop behaves as
  *   Finder and VS Code's Explorer do, never as an open
  *   (statiolake/project-items#324): a row dragged onto a folder is moved
- *   there, copied with Option; files dragged from the OS are copied there
- *   (this Mac's files: refused for a Workspace on another machine). The
- *   folder that would take it wears the drop mark; a folder a row cannot
- *   go into (itself, under itself) wears none.
+ *   there, copied with the platform's copy modifier (Option on the Mac,
+ *   Control on Windows and Linux: `copiesOnDrop`); files dragged from the
+ *   OS are copied there, as a file manager copies across disks (this Mac's
+ *   files: refused for a Workspace on another machine). The drop comes
+ *   through the document's one router (`shell/pageDrops/router.ts`), as
+ *   the tree window's page's handling (`editor/page/drops.ts`). The folder
+ *   that would take it wears the drop mark; a folder a row cannot go into
+ *   (itself, under itself) wears none.
  * - **Trash** puts the row in the Trash (`shell.trashItem`), after a
  *   question whose first row, the one Return takes, is the trash; nothing is
  *   deleted for good. A Workspace on another machine has no Trash: refused,
@@ -94,13 +98,12 @@ import {
 } from "../../../ipc/extensionManifest";
 import {
   FILE_TREE_COMMANDS,
-  fileTreeCommandName,
-  fileTreeCommandOf,
   transferPlan,
   type FileTreeCommandId,
   type TransferWay,
 } from "../../../model/fileTreeCommands";
-import { filesBindings, type FilesBinding } from "../personKeymap";
+import { lookupPlace, placeBindings, type PlaceBinding } from "../personKeymap";
+import { pageCommandId, pageCommandName } from "../../../model/pagePlaces";
 import type { Key } from "../../core/types";
 import type { CmdlineEnv } from "../../core/cmdline";
 import type { BoundCommands, SharedServices } from "../../core/execute";
@@ -130,6 +133,7 @@ import {
   parentOf,
   renamed,
   reveal,
+  rootAt,
   rowSearchCount,
   setRoot,
   shownDirectories,
@@ -144,6 +148,12 @@ import {
   type TreeStep,
 } from "./model";
 import { errorNotice, type EditorNotice } from "../notices";
+import { droppedElsewhere } from "../../../model/droppedPaths";
+import {
+  DropRefusal,
+  type DropLanding,
+  type DropSource,
+} from "../../../shell/pageDrops/registry";
 import type { EditorFileTreeViewWire } from "../../../ipc/contract";
 
 /** The tree's element (`FileTree.tsx`): what is dropped on it is the tree's. */
@@ -154,6 +164,15 @@ export function overTree(target: EventTarget | null): boolean {
   return (
     target instanceof Element &&
     target.closest(`.${TREE_ELEMENT_CLASS}`) !== null
+  );
+}
+
+/** The row of the tree under `target` (its path), or undefined below the rows. */
+export function treeRowAt(target: Element): string | undefined {
+  if (!overTree(target)) return undefined;
+  return (
+    target.closest<HTMLElement>("[data-path]")?.getAttribute("data-path") ??
+    undefined
   );
 }
 
@@ -180,8 +199,6 @@ export interface TreePorts {
   ): Promise<void>;
   watch(directories: readonly string[]): void;
   ask(request: QuickPickRequestWire): Promise<number | string>;
-  /** A file dragged from the OS: its path on this Mac (Electron's `webUtils.getPathForFile`). */
-  pathForFile(file: File): string;
   /** The Workspace's machine when it is not this Mac: the OS's files cannot be copied there. */
   readonly remote: string | undefined;
 }
@@ -232,6 +249,10 @@ export interface TreeView {
   readonly failed?: string;
   /** The row cut and not yet pasted (drawn as dragged). */
   readonly cut?: string;
+  /** The row being dragged (drawn as dragged). */
+  readonly dragged?: string;
+  /** The folder a drag over the tree would land in now (it wears the drop mark). */
+  readonly landing?: string;
   /**
    * The cursor moved and its row is shown: bring it into sight now
    * (`FileTree.sighted` says it was).
@@ -271,6 +292,9 @@ export class FileTree {
   private clipboard:
     | { readonly paths: readonly string[]; readonly way: TransferWay }
     | undefined;
+  /** The row being dragged, and the folder a drag over the tree lands in now. */
+  private draggedNow: string | undefined;
+  private landingNow: string | undefined;
 
   constructor(
     root: string,
@@ -407,14 +431,14 @@ export class FileTree {
   handleKey(key: Key): void {
     if (this.asking) return;
     const typed = [...this.typed, key];
-    const found = lookupFiles(filesBindings(), typed);
+    const found = lookupPlace("files", typed);
     if (found === "prefix") {
       this.typed = typed;
       return;
     }
     this.typed = [];
     if (found !== undefined) {
-      const id = fileTreeCommandOf(found.command);
+      const id = pageCommandId("files", found.command);
       if (id !== undefined) void this.command(id);
       return;
     }
@@ -598,6 +622,8 @@ export class FileTree {
       case "rename":
       case "trash":
         return path !== undefined && path !== this.state.root;
+      case "setRoot":
+        return path !== undefined;
     }
   }
 
@@ -661,6 +687,9 @@ export class FileTree {
         this.failed("Finder で表示できませんでした。", done);
         return;
       }
+      case "setRoot":
+        this.show(rootAt(this.state, at));
+        return;
       case "openInTerminal":
         try {
           await this.ports.runPane([
@@ -719,9 +748,9 @@ export class FileTree {
       ["cut", "copy", "paste", "duplicate"],
       ["rename", "trash"],
       ["copyPath", "copyRelativePath"],
-      ["revealInFinder", "openInTerminal"],
+      ["setRoot", "revealInFinder", "openInTerminal"],
     ];
-    const bindings = filesBindings();
+    const bindings = placeBindings("files");
     const items: ContextMenuItemWire[] = groups.flatMap((group, g) =>
       group.map((id, i): ContextMenuItemWire => {
         const command = FILE_TREE_COMMANDS.find((one) => one.id === id);
@@ -754,9 +783,7 @@ export class FileTree {
       }
       return;
     }
-    const id = fileTreeCommandOf(
-      fileTreeCommandName(chosen as FileTreeCommandId),
-    );
+    const id = pageCommandId("files", pageCommandName("files", chosen));
     if (id !== undefined) await this.command(id, path);
   }
 
@@ -775,29 +802,75 @@ export class FileTree {
     return folder;
   }
 
-  /** Rows of the tree dropped on `folder`: moved there, or copied (`way`). */
-  async dropRows(
-    paths: readonly string[],
-    folder: string,
-    way: TransferWay,
-  ): Promise<void> {
-    if (this.editor.waitsForKey()) return;
-    await this.transfer(paths, folder, way);
+  /** A row of the tree is dragged (drawn so), until `dragEnded`. */
+  dragStarted(path: string): void {
+    this.draggedNow = path;
+    this.changed();
   }
 
-  /** Files from the OS dropped on `folder`: copied there. */
-  async dropFiles(files: readonly File[], folder: string): Promise<void> {
-    const paths = files
-      .map((file) => this.ports.pathForFile(file))
-      .filter((path) => path !== "");
-    if (paths.length === 0) return;
-    if (this.ports.remote !== undefined) {
-      this.editor.report({
-        summary: `このワークスペースは ${this.ports.remote} にあるため、この Mac のファイルはコピーできません`,
-        detail: paths.join("\n"),
-      });
+  dragEnded(): void {
+    if (this.draggedNow === undefined && this.landingNow === undefined) return;
+    this.draggedNow = undefined;
+    this.landingNow = undefined;
+    this.changed();
+  }
+
+  /**
+   * A drag over the row at `row` (below the rows: undefined): the folder it
+   * would land in wears the drop mark, and how it lands — a row of this
+   * tree moved, or copied with the copy modifier (`copy`); the OS's files
+   * copied. Undefined where nothing takes it (a row over itself).
+   */
+  dragOver(
+    row: string | undefined,
+    source: DropSource,
+    copy: boolean,
+  ): DropLanding | undefined {
+    const folder = this.dropFolder(
+      row,
+      source === "tree" ? this.draggedNow : undefined,
+    );
+    if (folder !== this.landingNow) {
+      this.landingNow = folder;
+      this.changed();
+    }
+    if (folder === undefined) return undefined;
+    return { effect: source === "os" || copy ? "copy" : "move" };
+  }
+
+  /** The drag left the tree: no folder wears the mark. */
+  dragLeft(): void {
+    if (this.landingNow === undefined) return;
+    this.landingNow = undefined;
+    this.changed();
+  }
+
+  /**
+   * `paths` let go over the row at `row`: rows of a tree moved into its
+   * folder, or copied (`copy`); the OS's files copied there (this Mac's:
+   * refused for a Workspace elsewhere, with why).
+   */
+  async dropped(
+    row: string | undefined,
+    source: DropSource,
+    copy: boolean,
+    paths: readonly string[],
+  ): Promise<void> {
+    const folder = this.dropFolder(
+      row,
+      source === "tree" ? paths[0] : undefined,
+    );
+    this.dragEnded();
+    if (folder === undefined || this.editor.waitsForKey()) return;
+    if (source === "tree") {
+      await this.transfer(paths, folder, copy ? "copy" : "move");
       return;
     }
+    if (this.ports.remote !== undefined)
+      throw new DropRefusal(
+        droppedElsewhere(this.ports.remote),
+        paths.join("\n"),
+      );
     await this.transfer(paths, folder, "copy", true);
   }
 
@@ -1193,29 +1266,10 @@ export class FileTree {
       ...(this.clipboard?.way === "move"
         ? { cut: this.clipboard.paths[0] }
         : {}),
+      ...(this.draggedNow === undefined ? {} : { dragged: this.draggedNow }),
+      ...(this.landingNow === undefined ? {} : { landing: this.landingNow }),
     };
   }
-}
-
-/** What `typed` comes to in the `files` table: a binding, the start of one (`"prefix"`), or none. */
-function lookupFiles(
-  table: readonly FilesBinding[],
-  typed: readonly Key[],
-): FilesBinding | "prefix" | undefined {
-  let prefix = false;
-  for (const binding of table) {
-    const n = Math.min(binding.keys.length, typed.length);
-    let same = true;
-    for (let i = 0; i < n; i++)
-      if (binding.keys[i] !== typed[i]) {
-        same = false;
-        break;
-      }
-    if (!same) continue;
-    if (binding.keys.length === typed.length) return binding;
-    if (binding.keys.length > typed.length) prefix = true;
-  }
-  return prefix ? "prefix" : undefined;
 }
 
 const ACCELERATOR_KEYS: Readonly<Record<string, string>> = {
@@ -1237,12 +1291,13 @@ const ACCELERATOR_KEYS: Readonly<Record<string, string>> = {
  * accelerator; none when only a sequence (`gy`) runs it.
  */
 function acceleratorOf(
-  table: readonly FilesBinding[],
+  table: readonly PlaceBinding[],
   id: FileTreeCommandId,
 ): string | undefined {
   const keys = table
     .filter(
-      (one) => one.command === fileTreeCommandName(id) && one.keys.length === 1,
+      (one) =>
+        one.command === pageCommandName("files", id) && one.keys.length === 1,
     )
     .map((one) => one.keys[0]!)
     .sort((a, b) => Number(b.startsWith("<")) - Number(a.startsWith("<")));

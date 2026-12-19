@@ -13,12 +13,19 @@ import {
   defineOption,
   defineState,
   defineTextObject,
+  keyNotation,
   Registry,
+  type Entry,
   type When,
 } from "./registry";
 import { vim } from "./testing/vim";
+import { viewRegistry } from "./view/mode";
+import { PLATFORMS, type Platform } from "../../model/keyNotation";
 import { VIM_WINDOW_ENTRIES } from "./testing/windowKeys";
 import type { Cursor, Pos } from "./types";
+
+/** A registry of `entries` alone, its keymap the Mac's. */
+const registryOf = (entries: readonly Entry[]) => new Registry(entries, "mac");
 
 /** A motion of this file's own: to the next `;` on the line. */
 const nextSemicolon = defineMotion({
@@ -61,8 +68,71 @@ const MODES: readonly KeymapMode[] = [
   "replace",
 ];
 
+describe("the built-in keymap on each platform", () => {
+  it("is made, and a view's, for every platform", () => {
+    for (const platform of PLATFORMS) {
+      const registry = builtinRegistry(platform);
+      expect(registry.platform).toBe(platform);
+      expect(viewRegistry(registry, []).platform).toBe(platform);
+    }
+  });
+
+  it("binds a key for some platforms on those alone", () => {
+    const on = (platform: Platform, table: string, keys: string) =>
+      builtinRegistry(platform)
+        .bindings()
+        .find((b) => b.table === table && printKeys(b.keys) === keys)
+        ?.sources.join(" ");
+    expect(on("mac", "insert", "<D-v>")).toBe("insert guiPasteInsert");
+    expect(on("linux", "insert", "<D-v>")).toBeUndefined();
+    expect(on("linux", "insert", "<C-v>")).toBe("insert guiPasteInsert");
+    expect(on("windows", "insert", "<C-v>")).toBe("insert guiPasteInsert");
+    expect(on("mac", "insert", "<C-v>")).toBeUndefined();
+    // Vim's Control keys stay where they are Vim's.
+    expect(on("linux", "normal", "<C-a>")).toBe("action increment");
+    expect(on("linux", "visual", "<C-v>")).toBe("action visualBlock");
+    // An act's own key is on every platform.
+    for (const platform of PLATFORMS)
+      expect(on(platform, "insert", "<Paste>")).toBe("insert guiPasteInsert");
+  });
+
+  it("binds a key naming its modes in those alone", () => {
+    const on = (platform: Platform, table: string, keys: string) =>
+      builtinRegistry(platform)
+        .bindings()
+        .find((b) => b.table === table && printKeys(b.keys) === keys)
+        ?.sources.join(" ");
+    expect(on("mac", "visual", "<D-s>")).toBe("action guiWrite");
+    expect(on("mac", "normal", "<D-s>")).toBe("action pickResume");
+    expect(on("mac", "visual", "<D-f>")).toBe("alias guiSearch");
+    expect(on("mac", "normal", "<D-f>")).toBe("action pickGrep");
+    expect(on("linux", "normal", "<C-S-f>")).toBe("action pickGrep");
+    expect(on("linux", "normal", "<C-s>")).toBe("action guiWrite");
+  });
+
+  it("refuses a key in a mode its entry has not, on every platform", () => {
+    const bad = defineMotion({
+      id: "test.badMode",
+      keys: [{ keys: "<F9>", in: ["insert"], on: ["windows"] }],
+      type: "exclusive",
+      run: (_ctx, c) => c.head,
+    });
+    expect(() => new Registry([bad], "mac")).toThrow(/not a mode/u);
+  });
+
+  it("checks a key for another platform all the same", () => {
+    const bad = defineMotion({
+      id: "test.bad",
+      keys: [{ keys: "<C-W>", on: ["windows"] }],
+      type: "exclusive",
+      run: (_ctx, c) => c.head,
+    });
+    expect(() => new Registry([bad], "mac")).toThrow(/canonical/u);
+  });
+});
+
 describe("the built-in keymap", () => {
-  const bindings = builtinRegistry().bindings();
+  const bindings = builtinRegistry("mac").bindings();
 
   it("never has two entries on one key in one table, but for a pair on one option's two values", () => {
     for (const b of bindings) {
@@ -156,7 +226,7 @@ describe("the built-in keymap", () => {
 
 describe("the built-in ex commands", () => {
   it("each says what it does, one line: the completion menu's details have it", () => {
-    const untitled = builtinRegistry()
+    const untitled = builtinRegistry("mac")
       .exCommands()
       .filter(
         (entry) =>
@@ -179,70 +249,68 @@ describe("the registry checks what it is given", () => {
     defineOperator({ id, keys, run: () => undefined });
 
   it("two entries on one key", () => {
-    expect(
-      () => new Registry([motion("a", ["q"]), action("b", ["q"])]),
-    ).toThrow(/motion a and action b both claim q in normal mode/u);
+    expect(() => registryOf([motion("a", ["q"]), action("b", ["q"])])).toThrow(
+      /motion a and action b both claim q in normal mode/u,
+    );
   });
 
   it("a key that is a prefix of another", () => {
-    expect(
-      () => new Registry([motion("a", ["g"]), motion("b", ["gg"])]),
-    ).toThrow(/prefix/u);
+    expect(() => registryOf([motion("a", ["g"]), motion("b", ["gg"])])).toThrow(
+      /prefix/u,
+    );
   });
 
   it("a key not in the canonical form", () => {
-    expect(() => new Registry([motion("a", ["<C-W>"])])).toThrow(/canonical/u);
-    expect(() => new Registry([motion("a", [" "])])).toThrow(/canonical/u);
-    expect(() => new Registry([motion("a", [""])])).toThrow(/canonical/u);
+    expect(() => registryOf([motion("a", ["<C-W>"])])).toThrow(/canonical/u);
+    expect(() => registryOf([motion("a", [" "])])).toThrow(/canonical/u);
+    expect(() => registryOf([motion("a", [""])])).toThrow(/canonical/u);
   });
 
   it("a key of the grammar's", () => {
-    expect(() => new Registry([motion("a", ["5"])])).toThrow(/grammar's own/u);
-    expect(() => new Registry([motion("a", ['"x'])])).toThrow(/grammar's own/u);
-    expect(() => new Registry([motion("a", ["i"])])).toThrow(
+    expect(() => registryOf([motion("a", ["5"])])).toThrow(/grammar's own/u);
+    expect(() => registryOf([motion("a", ['"x'])])).toThrow(/grammar's own/u);
+    expect(() => registryOf([motion("a", ["i"])])).toThrow(
       /grammar's own in visual/u,
     );
     // 0 is a motion's key
-    expect(() => new Registry([motion("a", ["0"])])).not.toThrow();
+    expect(() => registryOf([motion("a", ["0"])])).not.toThrow();
   });
 
   it("an action repeatable in visual mode (a visual change . repeats is an operator)", () => {
-    expect(
-      () =>
-        new Registry([
-          defineAction({
-            id: "a",
-            keys: ["q"],
-            modes: ["normal", "visual"],
-            repeatable: true,
-            run: () => undefined,
-          }),
-        ]),
+    expect(() =>
+      registryOf([
+        defineAction({
+          id: "a",
+          keys: ["q"],
+          modes: ["normal", "visual"],
+          repeatable: true,
+          run: () => undefined,
+        }),
+      ]),
     ).toThrow(/repeatable in visual mode/u);
   });
 
   it("a plain character in insert mode", () => {
-    expect(
-      () =>
-        new Registry([
-          defineInsertAction({ id: "a", keys: ["x"], run: () => undefined }),
-        ]),
+    expect(() =>
+      registryOf([
+        defineInsertAction({ id: "a", keys: ["x"], run: () => undefined }),
+      ]),
     ).toThrow(/plain characters are <Char>'s/u);
   });
 
   it("two entries with one id, or one setting twice", () => {
-    expect(
-      () => new Registry([motion("a", ["q"]), motion("a", ["Q"])]),
-    ).toThrow(/two motion entries named "a"/u);
+    expect(() => registryOf([motion("a", ["q"]), motion("a", ["Q"])])).toThrow(
+      /two motion entries named "a"/u,
+    );
     const opt = () => defineOption<boolean>({ setting: "editor.wrap" });
-    expect(() => new Registry([opt(), opt()])).toThrow(
+    expect(() => registryOf([opt(), opt()])).toThrow(
       /two option entries named "editor.wrap"/u,
     );
   });
 
   it("lets two entries share a key while an option is on and off", () => {
     const tildeop = defineOption<boolean>({ setting: "editor.tilde_operator" });
-    const registry = new Registry([
+    const registry = registryOf([
       tildeop,
       defineAction({
         id: "toggle",
@@ -269,28 +337,27 @@ describe("the registry checks what it is given", () => {
       binding: { kind: "operator", id: "toggleOp" },
     });
     // but not two entries both on while the option is on
-    expect(
-      () =>
-        new Registry([
-          tildeop,
-          defineAction({
-            id: "a",
-            keys: ["~"],
-            when: { option: tildeop, is: true },
-            run: () => undefined,
-          }),
-          defineAction({
-            id: "b",
-            keys: ["~"],
-            when: { option: tildeop, is: true },
-            run: () => undefined,
-          }),
-        ]),
+    expect(() =>
+      registryOf([
+        tildeop,
+        defineAction({
+          id: "a",
+          keys: ["~"],
+          when: { option: tildeop, is: true },
+          run: () => undefined,
+        }),
+        defineAction({
+          id: "b",
+          keys: ["~"],
+          when: { option: tildeop, is: true },
+          run: () => undefined,
+        }),
+      ]),
     ).toThrow(/both claim/u);
   });
 
   it("continues an operator's keys, and looks its own keys up before the motions", () => {
-    const registry = new Registry([
+    const registry = registryOf([
       operator("format", ["gw"]),
       motion("word", ["w"]),
       motion("top", ["gg"]),
@@ -541,9 +608,10 @@ describe("aliases, hooks and state", () => {
 describe('the keys that act on DevHub\'s UI (docs/keybindings.md, "The prefix")', () => {
   it("are under the prefix: the Editor binds no <C-w> key and no gt or gT of its own", () => {
     // Insert mode's `<C-w>` deletes a word: text, not DevHub's UI.
-    const taken = builtinRegistry().entries.flatMap((entry) =>
+    const taken = builtinRegistry("mac").entries.flatMap((entry) =>
       "keys" in entry && entry.kind !== "insert"
         ? entry.keys
+            .map(keyNotation)
             .filter((keys) => {
               const first = printKeys(parseKeys(keys).slice(0, 1));
               return first === "<C-w>" || keys === "gt" || keys === "gT";
@@ -555,7 +623,7 @@ describe('the keys that act on DevHub\'s UI (docs/keybindings.md, "The prefix")'
   });
 
   it("stay entries a person can bind: the window actions, each with no key", () => {
-    const registry = builtinRegistry();
+    const registry = builtinRegistry("mac");
     for (const entry of VIM_WINDOW_ENTRIES) {
       if (entry.kind !== "action") throw new Error("a window key's entry");
       const builtin = registry.entries.find(

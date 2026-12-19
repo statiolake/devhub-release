@@ -88,8 +88,11 @@ const { DEVHUB_THEMES } = await import(
 const { shellPaletteOfTheme } = await import(
   new URL("main-out/model/themes/theme.js", OUT).href
 );
-const { editorKeybindingsWire } = await import(
+const { editorKeybindingsWire, MainKeymap } = await import(
   new URL("main-out/model/keybindings.js", OUT).href
+);
+const { hostPlatform } = await import(
+  new URL("main-out/model/keyNotation.js", OUT).href
 );
 const { answerTheTree } = await import(
   new URL("tree.mjs", import.meta.url).href
@@ -161,7 +164,14 @@ const TEXT = [
 
 const REACHED_NONE = { keydown: 0, keypress: 0, beforeinput: 0, input: 0 };
 
-const MOD = process.platform === "darwin" ? "meta" : "control";
+const MAC = process.platform === "darwin";
+const MOD = MAC ? "meta" : "control";
+/**
+ * The pickers' openers in normal mode (`core/actions/pickers.ts`): `<D-e>`
+ * `<D-f>` `<D-t>` `<D-s>` on the Mac, Control and Shift off it (Control's
+ * letters are Vim's there).
+ */
+const PICKER = MAC ? ["meta"] : ["control", "shift"];
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 let failed = 0;
@@ -240,9 +250,6 @@ const menus = [];
 let menuAnswer;
 /** The page that raised the notices: a button pressed is sent back to it. */
 let noticePage;
-/** The open fact whose key starts with `prefix`, if one is. */
-const openNotice = (prefix) =>
-  [...openNotices.entries()].find(([key]) => key.startsWith(prefix))?.[1];
 /** Press button `index` of `notice`, as the toast's button does. */
 const pressNotice = (notice, index) => {
   noticePage.send(CHANNELS.editorNoticeAction, {
@@ -658,13 +665,14 @@ function answerTheEditorPage() {
     return {
       kind: "text",
       text: bom ? raw.slice(1) : raw,
+      encoding: "utf-8",
       bom,
       hash: hash(raw),
     };
   };
   // Each followed file's hash, by `on:path`.
   const known = new Map();
-  ipcMain.handle(CHANNELS.readEditorFile, (_event, file, large) => {
+  ipcMain.handle(CHANNELS.readEditorFile, (_event, file, _decoding, large) => {
     // A file named `*.asked` is past the large-file confirmation limit, as
     // main says of a file over 10 MB on another machine (`files.ts`).
     if (file.path.endsWith(".asked") && large !== true)
@@ -971,10 +979,14 @@ let editorSettingsTo;
 /**
  * The person's bindings in the Editor's modes, as main sends them
  * (`EditorKeybindingsWire`): none, until a test binds some (`bindKeys`);
- * the file tree's table, DevHub's defaults.
+ * the page places' tables (the tree, the picker, a field), DevHub's
+ * defaults on this platform, as main sends them.
  */
-const FILES_TABLE = editorKeybindingsWire([], { bindings: [] }).files;
-let personBindings = { bindings: [], taken: [], files: FILES_TABLE };
+const PLACE_TABLES = editorKeybindingsWire(
+  [],
+  new MainKeymap([], hostPlatform()),
+).places;
+let personBindings = { bindings: [], taken: [], places: PLACE_TABLES };
 /** Each `--persist` the page asked: `[key, value, language]`. */
 const persistedSettings = [];
 /** The bound commands the page asked main to run (`runBoundCommand`). */
@@ -1071,7 +1083,7 @@ async function main() {
         ...one,
       })),
       taken: [],
-      files: FILES_TABLE,
+      places: PLACE_TABLES,
     };
     win.webContents.send(CHANNELS.editorKeybindingsChanged, personBindings);
     // The page hears it in order with what is asked of it next.
@@ -1100,6 +1112,21 @@ async function main() {
     })()`);
     if ("thrown" in got) throw new Error(`${call} threw: ${got.thrown}`);
     return got.value;
+  };
+  /**
+   * The page notice of the Editor's files whose key starts with `prefix`,
+   * if one is: a window's page notices (`fileNotices`), never a toast.
+   */
+  const fileNotice = async (prefix) =>
+    (await probe("fileNotices()")).find((one) => one.key.startsWith(prefix));
+  /** Press button `index` of a file's page notice, as its pane's button does. */
+  const pressFileNotice = async (notice, index) => {
+    assert.equal(
+      await probe(
+        `pressFileNotice(${JSON.stringify(notice.key)}, ${String(index)})`,
+      ),
+      true,
+    );
   };
   /**
    * Wear a theme as DevHub does: the Editor's theme and the window's
@@ -1305,23 +1332,30 @@ async function main() {
     ]) {
       await key(k);
     }
+    // The platform's `<D-f>` in normal mode is the Editor's: live grep in
+    // the picker, which owns the keys until it is closed; `<Esc>` closes
+    // it, and the keys after are the engine's again.
+    const grepOpenedAndClosed = async () => {
+      await until(
+        "the platform's <D-f>: the grep picker",
+        async () => (await probe("picker()"))?.source === "grep",
+      );
+      await key("Escape");
+      await until(
+        "the picker closed",
+        async () => (await probe("picker()")) === undefined,
+      );
+    };
     for (const modifier of ["meta", "control"]) {
       for (const k of ["f", "a", "d", "h"]) {
         await key(k, [modifier]);
-        if (modifier !== "meta" || k !== "f") continue;
-        // `<D-f>` in normal mode is the page's: live grep in the picker,
-        // which owns the keys until it is closed; `<Esc>` closes it, and
-        // the keys after are the engine's again.
-        await until(
-          "<D-f>: the grep picker",
-          async () => (await probe("picker()"))?.source === "grep",
-        );
-        await key("Escape");
-        await until(
-          "the picker closed",
-          async () => (await probe("picker()")) === undefined,
-        );
+        if (MAC && modifier === "meta" && k === "f")
+          await grepOpenedAndClosed();
       }
+    }
+    if (!MAC) {
+      await key("f", PICKER);
+      await grepOpenedAndClosed();
     }
     await key("F1");
     await key("F3");
@@ -1521,7 +1555,7 @@ async function main() {
 
   // ---- the clipboard events -------------------------------------------------
 
-  await test("paste, copy and cut never reach Monaco: they are the engine's <D-v> <D-c> <D-x>", async () => {
+  await test("paste, copy and cut never reach Monaco: they are the engine's <Paste> <Copy> <Cut>", async () => {
     await probe(`setValue("ab\\n")`);
     await page(`(() => {
       const input = document.querySelector("textarea.inputarea");
@@ -2237,12 +2271,15 @@ async function main() {
     assert.equal((await probe("buffer()")).modified, true);
 
     // Unmodified and reloaded: nothing to tell beyond the status bar.
-    assert.equal(openNotice("conflict:"), undefined);
+    assert.equal(await fileNotice("conflict:"), undefined);
     // Modified: a conflict, a notice while it holds; :w is refused, :w! overwrites.
     writeFileSync(path, "an Agent's\n");
     await until("the conflict", async () => (await probe("buffer()")).conflict);
-    await until("the conflict's notice", () => !!openNotice("conflict:"));
-    const conflict = openNotice("conflict:");
+    await until(
+      "the conflict's notice",
+      async () => !!(await fileNotice("conflict:")),
+    );
+    const conflict = await fileNotice("conflict:");
     assert.match(
       conflict.summary,
       /notes\.txt がディスク上で変更されました。エディタにも保存していない変更があります$/u,
@@ -2282,9 +2319,16 @@ async function main() {
         .filter((one) => one.key?.startsWith("conflict:")).length,
       0,
     );
+    // The buffer's file facts are its page's notices, never a toast.
+    assert.equal(
+      notices.filter((one) =>
+        /^(?:conflict|gone|read|write):/u.test(one.key ?? ""),
+      ).length,
+      0,
+    );
     // 再読み込み on the notice (`:e!`): the disk's text, the buffer's one u
     // away, and the conflict over: its notice closes.
-    pressNotice(conflict, 0);
+    await pressFileNotice(conflict, 0);
     await until(
       "the disk's text",
       async () => (await value()) === "an Agent's",
@@ -2294,7 +2338,10 @@ async function main() {
       modified: false,
       conflict: false,
     });
-    await until("the conflict's notice closed", () => !openNotice("conflict:"));
+    await until(
+      "the conflict's notice closed",
+      async () => !(await fileNotice("conflict:")),
+    );
     await probe(`key("u")`);
     assert.equal(await value(), "ne\ntwo");
     assert.equal((await probe("buffer()")).modified, true);
@@ -2310,37 +2357,43 @@ async function main() {
 
     // Deleted: kept, modified, a notice while it is gone; 保存 writes it back.
     unlinkSync(path);
-    await until("the gone notice", () => !!openNotice("gone:"));
-    const gone = openNotice("gone:");
+    await until("the gone notice", async () => !!(await fileNotice("gone:")));
+    const gone = await fileNotice("gone:");
     assert.match(gone.summary, /notes\.txt はディスク上から削除されました$/u);
     assert.deepEqual(gone.actions, ["保存"]);
     assert.equal((await probe("buffer()")).modified, true);
-    pressNotice(gone, 0);
+    await pressFileNotice(gone, 0);
     await until(
       "written back",
       () => existsSync(path) && readFileSync(path, "utf8") === "ne\ntwo\n",
     );
-    await until("the gone notice closed", () => !openNotice("gone:"));
+    await until(
+      "the gone notice closed",
+      async () => !(await fileNotice("gone:")),
+    );
 
     // A write that fails: a notice of the buffer's with 再試行, until it is written.
     await probe(`key("x")`);
     const unsaved = await value();
     chmodSync(path, 0o444);
     await probe(`ex("w")`);
-    await until("the failed write's notice", () => !!openNotice("write:"));
-    const failedWrite = openNotice("write:");
+    await until(
+      "the failed write's notice",
+      async () => !!(await fileNotice("write:")),
+    );
+    const failedWrite = await fileNotice("write:");
     assert.match(failedWrite.summary, /notes\.txt を保存できませんでした$/u);
     assert.deepEqual(failedWrite.actions, ["再試行"]);
     assert.equal((await probe("buffer()")).modified, true);
     chmodSync(path, 0o644);
-    pressNotice(failedWrite, 0);
+    await pressFileNotice(failedWrite, 0);
     await until(
       "the retried write",
       () => readFileSync(path, "utf8") === `${unsaved}\n`,
     );
     await until(
       "the failed write's notice closed",
-      () => !openNotice("write:"),
+      async () => !(await fileNotice("write:")),
     );
     assert.equal((await probe("buffer()")).modified, false);
 
@@ -2350,16 +2403,25 @@ async function main() {
     writeFileSync(path, "the Agent again\n");
     await until(
       "the second conflict's notice",
-      () => !!openNotice("conflict:"),
+      async () => !!(await fileNotice("conflict:")),
     );
     unlinkSync(path);
-    await until("the deleted notice", () => !!openNotice("gone:"));
-    await until("the conflict's notice closed", () => !openNotice("conflict:"));
+    await until(
+      "the deleted notice",
+      async () => !!(await fileNotice("gone:")),
+    );
+    await until(
+      "the conflict's notice closed",
+      async () => !(await fileNotice("conflict:")),
+    );
     assert.equal((await probe("buffer()")).conflict, false);
     assert.equal((await probe("buffer()")).modified, true);
     await probe(`ex("w")`);
     await until("written back", () => existsSync(path));
-    await until("the deleted notice closed", () => !openNotice("gone:"));
+    await until(
+      "the deleted notice closed",
+      async () => !(await fileNotice("gone:")),
+    );
     assert.equal(await probe("outsideChanges()"), 0);
     assert.deepEqual(await probe("errors()"), []);
   });
@@ -2947,8 +3009,8 @@ async function main() {
     assert.equal((await probe("session()")).tabs, tabsBefore);
     assert.equal(await value(), "hello");
     assert.equal((await probe("buffer()")).modified, true);
-    await until("the conflict's notice for agent.txt", () =>
-      [...openNotices.values()].some(
+    await until("the conflict's notice for agent.txt", async () =>
+      (await probe("fileNotices()")).some(
         (one) =>
           one.key.startsWith("conflict:") &&
           /agent\.txt がディスク上で変更されました/u.test(one.summary),
@@ -3024,7 +3086,7 @@ async function main() {
     try {
       const windows = await textareas();
       await key("Escape");
-      await key("e", ["meta"]);
+      await key("e", PICKER);
       await until("the files listed", async () => {
         const p = await picker();
         return p?.source === "files" && !p.status.loading;
@@ -3070,7 +3132,7 @@ async function main() {
 
   await test("the picker's keys: <C-n> <C-p> move, <C-w> edits the query, <Esc> closes, <D-s> resumes it", async () => {
     try {
-      await key("e", ["meta"]);
+      await key("e", PICKER);
       await until("the files listed", async () => {
         const p = await picker();
         return p?.source === "files" && !p.status.loading;
@@ -3092,7 +3154,7 @@ async function main() {
       const chosen = (await picker()).rows[1];
       await key("Escape");
       assert.equal(await picker(), undefined);
-      await key("s", ["meta"]);
+      await key("s", PICKER);
       p = await picker();
       assert.equal(p.source, "files");
       assert.equal(p.query, "ed ");
@@ -3109,7 +3171,7 @@ async function main() {
       await until("README open", async () =>
         (await probe("value()")).includes("A folder to search"),
       );
-      await key("t", ["meta"]);
+      await key("t", PICKER);
       let p = await picker();
       assert.equal(p.source, "buffers");
       // the alternate (fuzzy.ts) first, the current one (README.md) last
@@ -3119,7 +3181,7 @@ async function main() {
       assert.equal(names[0], "fuzzy.ts");
       assert.equal(names.at(-1), "README.md");
       const before = (await probe("session()")).windows;
-      await key("Enter", ["meta"]);
+      await key("Enter", [MOD]);
       assert.equal(await picker(), undefined);
       await until(
         "a split",
@@ -3140,7 +3202,7 @@ async function main() {
 
   await test("live grep: <D-f> searches as the query changes, <CR> opens at the match", async () => {
     try {
-      await key("f", ["meta"]);
+      await key("f", PICKER);
       let p = await picker();
       assert.equal(p.source, "grep");
       assert.equal(p.count, 0);
@@ -3192,7 +3254,7 @@ async function main() {
     try {
       const windows = (await probe("session()")).windows;
       const origin = (await probe("where()")).path;
-      await key("f", ["meta"]);
+      await key("f", PICKER);
       await type("a -- -g *.md");
       await until("the grep's rows", async () => {
         const now = await picker();
@@ -3206,7 +3268,7 @@ async function main() {
         ),
         true,
       );
-      await key("l", ["meta"]);
+      await key("l", [MOD]);
       assert.equal(await picker(), undefined);
       await until(
         "the result list",
@@ -3294,7 +3356,7 @@ async function main() {
     }
   });
 
-  await test("the file tree: shown by the workspace (<D-q>b), its keys, opening a file, pane focus left and right, create, rename, trash", async () => {
+  await test("the file tree: made from the new-page picker, its keys, opening a file, pane focus left and right, create, rename, trash", async () => {
     const root = mkdtempSync(join(scratch, "tree-"));
     mkdirSync(join(root, "src"));
     writeFileSync(join(root, "src", "a.ts"), "export const a = 1;\n");
@@ -3309,7 +3371,7 @@ async function main() {
     const placesBefore = await page(
       `document.querySelectorAll(".editor-test-place").length`,
     );
-    await workspaceTree.toggleFileTree();
+    await workspaceTree.openFileTree();
     await until(
       "the tree listed",
       async () => (await tree()).rows.length === 3,
@@ -3318,8 +3380,8 @@ async function main() {
     assert.equal(t.open, true);
     assert.equal(t.focused, true);
     assert.deepEqual(t.rows, ["src", ".env", "README.md"]);
-    // Its window is a place of the tree, at the left edge at its width,
-    // and drawn there, left of the windows.
+    // Its window is a place of the tree, made left of the windows like any
+    // pane, and drawn there.
     const [files, text] =
       await page(`[...document.querySelectorAll(".editor-test-place")]
       .map((place) => place.getBoundingClientRect())
@@ -3800,7 +3862,7 @@ async function main() {
     await probe("tabNew()");
     await probe(`setValue("x x")`);
     await probe("setCursors([[1, 1]])");
-    await workspaceTree.toggleFileTree();
+    await workspaceTree.openFileTree();
     await until("the tree listed", async () => (await tree()).rows.length > 0);
     await pane("go", "right");
     // A key is taken when the page gets to it: on a loaded machine, later
@@ -5475,12 +5537,12 @@ async function main() {
     await caretsLookRight("two windows, page unfocused", false);
     await pageFocus();
     await caretsLookRight("two windows, page focused again");
-    // the file tree takes the keys and gives them back: it is shown at
-    // the left edge, with the keys
+    // the file tree takes the keys and gives them back: it is made at the
+    // left, with the keys
     const root = mkdtempSync(join(scratch, "caret-tree-"));
     writeFileSync(join(root, "a.txt"), "a\n");
     await probe(`treeRoot(${JSON.stringify(root)})`);
-    await workspaceTree.toggleFileTree();
+    await workspaceTree.openFileTree();
     await until(
       "the tree listed",
       async () => (await probe("tree()")).rows.length > 0,
@@ -5558,7 +5620,7 @@ async function main() {
 
   await test("outside insert mode no caret but DevHub's: the picker and its preview", async () => {
     try {
-      await key("e", ["meta"]);
+      await key("e", PICKER);
       await until(
         "the picker",
         async () => (await probe("picker()")) !== undefined,
@@ -6768,7 +6830,17 @@ async function main() {
       assert.equal(await probe("value()"), "let x = 42;\nlet x = 42;\n");
       await sleep(200);
       assert.equal(fakeHost.inline.length, asked);
-      // <D-Right> accepts a word; <C-]> dismisses the rest.
+      // <D-Right> accepts a word on the Mac; off it no key does (`<C-Right>`
+      // is insert mode's WORD forward), so the person binds one; <C-]>
+      // dismisses the rest.
+      if (!MAC)
+        await bindKeys([
+          {
+            keys: "<M-Right>",
+            place: "insert",
+            command: "insert:inlineAcceptWord",
+          },
+        ]);
       fakeHost.inlineText = "foo bar";
       await key("j");
       await key("i");
@@ -6777,7 +6849,7 @@ async function main() {
         "the ghost text again",
         async () => (await ghost()) === "foo bar",
       );
-      await key("Right", ["meta"]);
+      await key("Right", [MAC ? "meta" : "alt"]);
       assert.equal(await probe("value()"), "let x = 42;\nlet x = 42;\nyfoo");
       await until("partly accepted, told", () =>
         fakeHost.inlineEvents.some((one) => one.kind === "partiallyAccepted"),
@@ -6803,6 +6875,7 @@ async function main() {
       await noLeak("CP1");
     } finally {
       fakeHost.inlineSlow = false;
+      if (!MAC) await bindKeys([]);
       if ((await probe("mode()")) !== "normal") await key("Escape");
       fakeHost.provides = { name: "fake-ls", features: ["hover"] };
       fakeHost.servers = [];
@@ -7214,7 +7287,7 @@ async function main() {
         }, true);`);
     const outline = () =>
       page(`(() => {
-        const el = document.querySelector(".devhub-editor-drop");
+        const el = document.querySelector(".page-drop-mark");
         if (!el || el.hidden) return { heard: heardDrags.slice(-6) };
         const r = el.getBoundingClientRect();
         return { shown: true, x: r.x, width: r.width, heard: heardDrags.slice(-6) };
@@ -7464,7 +7537,7 @@ async function main() {
       await pane("go", "down");
       await probe("close()");
       await fresh();
-      await key("e", ["meta"]);
+      await key("e", PICKER);
       await until("the files listed", async () => {
         const p = await probe("picker()");
         return p?.source === "files" && !p.status.loading;
@@ -7473,7 +7546,7 @@ async function main() {
       await key("Down");
       await shot(`${base}-picker-files`);
       await key("Escape");
-      await key("f", ["meta"]);
+      await key("f", PICKER);
       await type("fuzzy");
       await until("the grep's rows", async () => {
         const p = await probe("picker()");
@@ -7508,7 +7581,7 @@ async function main() {
       await fresh();
       const base = name.endsWith("Light") ? "light" : "dark";
       if (!(await probe("tree()")).open) {
-        await workspaceTree.toggleFileTree();
+        await workspaceTree.openFileTree();
         await until(
           "listed",
           async () => (await probe("tree()")).rows.length > 0,

@@ -7,9 +7,11 @@
  * type them, never a second implementation — so what it does is what the
  * key does, and an item that could not work is shown greyed:
  *
- * - 切り取り `<D-x>`, コピー `<D-c>`, 貼り付け `<D-v>`, すべて選択 `<D-a>`:
- *   the GUI keys, in every mode (`core/actions/gui.ts`). Cutting and pasting
- *   are greyed in a read-only buffer.
+ * - 切り取り, コピー, 貼り付け, すべて選択: the GUI acts' own keys
+ *   (`<Cut>` `<Copy>` `<Paste>` `<SelectAll>`, `ACT_KEYS`), which every mode
+ *   binds on every platform beside the platform's chords (`core/actions/gui.ts`),
+ *   so the menu types no platform's key. Cutting and pasting are greyed in
+ *   a read-only buffer.
  * - 定義へ移動 `<C-]>`, 参照を検索 `gr`, 名前の変更 `gR`, コードアクション
  *   `g.`: the language server's keys, greyed when no server of the
  *   buffer provides the feature. They are normal-mode keys, so visual mode
@@ -24,6 +26,7 @@
  */
 
 import type { Feature } from "../core/languageFeatures";
+import { ACT_KEYS } from "../core/keys";
 import type { Key, Mode } from "../core/types";
 
 /** What decides which items can be chosen. */
@@ -71,17 +74,22 @@ export function editMenu(
     {
       id: "cut",
       label: "切り取り",
-      keys: ["<D-x>"],
+      keys: [ACT_KEYS.cut],
       enabled: facts.modifiable,
     },
-    { id: "copy", label: "コピー", keys: ["<D-c>"], enabled: true },
+    { id: "copy", label: "コピー", keys: [ACT_KEYS.copy], enabled: true },
     {
       id: "paste",
       label: "貼り付け",
-      keys: ["<D-v>"],
+      keys: [ACT_KEYS.paste],
       enabled: facts.modifiable,
     },
-    { id: "selectAll", label: "すべて選択", keys: ["<D-a>"], enabled: true },
+    {
+      id: "selectAll",
+      label: "すべて選択",
+      keys: [ACT_KEYS.selectAll],
+      enabled: true,
+    },
     {
       ...server("definition", "定義へ移動", "definition", ["<C-]>"]),
       separatorBefore: true,

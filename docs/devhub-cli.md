@@ -175,7 +175,7 @@ and a verb added without an entry does not compile). Today: `agent send`,
 `notify`, `orchestrator emit`, `agent answer`, `escalation screen` and
 `memory edit` their `--text`; `agent new`, `issue assign`,
 `agent resume` and `orchestrator start` their `--prompt`; `escalation new`,
-`escalation edit`, `escalation reraise`, `task done`, `trouble new` and `trouble edit` their
+`escalation edit`, `task done`, `trouble new` and `trouble edit` their
 `--body`; `trouble separate` and `escalation screen` their `--reason`;
 `agent forward`, `escalation withdraw` and `task gate new|pass|wait|edit`
 their `--note`. `browser` and `secrets set` read stdin on their own terms.

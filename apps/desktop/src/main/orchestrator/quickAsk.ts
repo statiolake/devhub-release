@@ -14,21 +14,25 @@
  * report of its own); a duplicate check that gives no verdict files the
  * report unchecked and is a trouble of its own, one per cause.
  *
- * Each question is a GUI session of its own, run as every Agent is — the
- * same adapters, host, accounting and visibility (`docs/orchestrator.md`,
+ * On a bare profile (`[[agent_profiles]] bare`) a question is its CLI's
+ * one-shot mode (`oneShot.ts`, statiolake/project-items#361). On any other
+ * it is a GUI session of its own, run as every Agent is — the same
+ * adapters, host, accounting and visibility (`docs/orchestrator.md`,
  * "quick_text steps"): DevHub starts a fresh session on the profile with the
  * question as its first message (`QuickSessionPorts.start`), reads the
  * answer off its conversation once that turn is over (`quickReplyOf`), and
  * closes it. A fresh session per question: no question carries an earlier
- * one's context, and a bare profile (`[[agent_profiles]] bare`) makes the
- * session's own prompt one line, so there is nothing worth keeping warm.
+ * one's context.
  */
 
 import type { Transcript } from "../../model/conversation.js";
 import { turnWordsAfter } from "../../model/turns.js";
 import type { OtherEscalation } from "./events.js";
 
-/** The longest a `quick_text` step may take, its session's start included. */
+/**
+ * The longest a `quick_text` step may take: a one-shot run whole, or a GUI
+ * session's start and answer.
+ */
 export const QUICK_ASK_TIMEOUT_MS = 60_000;
 
 /** How often a question's conversation is read for its answer. */
@@ -37,11 +41,10 @@ export const QUICK_READ_EVERY_MS = 500;
 /** How DevHub runs one question's session. */
 export interface QuickSessionPorts {
 	/**
-	 * Start a fresh GUI session on the `quick_text` purpose's first usable
-	 * profile (no fallback), `prompt` queued as its first message: its agent
-	 * id. Undefined: no usable profile — the step is skipped.
+	 * Start a fresh GUI session on the step's profile, `prompt` queued as
+	 * its first message: its agent id.
 	 */
-	readonly start: (prompt: string) => Promise<string | undefined>;
+	readonly start: (prompt: string) => Promise<string>;
 	/** Its conversation as it stands. */
 	readonly transcript: (
 		agentId: string,
@@ -94,15 +97,14 @@ export function quickReplyOf(
 }
 
 /**
- * Ask `prompt` in a session of its own: its answer; undefined when there is
- * no usable `quick_text` profile. Rejects — with the reason — when the
- * session could not start, failed, or did not answer within
- * `QUICK_ASK_TIMEOUT_MS`. The session is closed either way.
+ * Ask `prompt` in a session of its own: its answer. Rejects — with the
+ * reason — when the session could not start, failed, or did not answer
+ * within `QUICK_ASK_TIMEOUT_MS`. The session is closed either way.
  */
 export async function quickAsk(
 	ports: QuickSessionPorts,
 	prompt: string,
-): Promise<string | undefined> {
+): Promise<string> {
 	const now = ports.now ?? Date.now;
 	const sleep =
 		ports.sleep ??
@@ -112,7 +114,6 @@ export async function quickAsk(
 			}));
 	const deadline = now() + QUICK_ASK_TIMEOUT_MS;
 	const agentId = await ports.start(prompt);
-	if (agentId === undefined) return undefined;
 	try {
 		for (;;) {
 			const reply = quickReplyOf(await ports.transcript(agentId));

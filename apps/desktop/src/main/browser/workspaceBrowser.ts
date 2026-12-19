@@ -138,7 +138,7 @@ export interface WorkspaceBrowserOptions {
 	 * (`handOut`).
 	 */
 	external(url: string, tab: BrowserTab): void;
-	/** Keys the pane answers itself, on a tab's page (`browserKeys.ts`). */
+	/** A key on a tab's page the table did not take: the Mac's editing keys (`BrowserHost.keys`). */
 	keys(tab: BrowserTab, event: Electron.Event, input: Electron.Input): void;
 	/** The mouse's side button released over a tab's page: Back or Forward in it. */
 	history(tab: BrowserTab, direction: "back" | "forward"): void;

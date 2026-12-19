@@ -1,17 +1,12 @@
-/** Files dropped from the OS: which window takes them, and what is done. */
+/** Files dropped on an Editor window: what is done. */
 
 import { describe, expect, it } from "vitest";
 import { openPath } from "../session/open";
 import { bufferOf, windowOf, type Session, type Step } from "../session/model";
 import { openWindow } from "../session/windows";
 import { oneWindow } from "../core/testing/tree";
-import {
-  carryOutDrop,
-  dropWindowAt,
-  type DropTarget,
-  type DropWindow,
-} from "./drops";
-import type { EditorNotice } from "./notices";
+import { carryOutDrop, type DropTarget } from "./drops";
+import { DropRefusal } from "../../shell/pageDrops/registry";
 
 /** Window 1 on `a.ts` (current), window 2 on `b.ts`. */
 function world(): Session {
@@ -20,15 +15,8 @@ function world(): Session {
     .session;
 }
 
-/** Window 1 at the left half of the places, window 2 at the right. */
-const DRAWN: readonly DropWindow[] = [
-  { window: 1, rect: { x: 0, y: 0, width: 400, height: 578 } },
-  { window: 2, rect: { x: 400, y: 0, width: 400, height: 578 } },
-];
-
 class FakeTarget implements DropTarget {
   said: string[] = [];
-  notices: EditorNotice[] = [];
   focused = 0;
   jumps: number[] = [];
   constructor(public session: Session) {}
@@ -37,9 +25,6 @@ class FakeTarget implements DropTarget {
   }
   markJump(window: number) {
     this.jumps.push(window);
-  }
-  dropWindows() {
-    return DRAWN;
   }
   runStep(step: Step) {
     expect(step.error).toBeUndefined();
@@ -55,27 +40,7 @@ class FakeTarget implements DropTarget {
   whenRead() {
     return Promise.resolve();
   }
-  report(notice: EditorNotice) {
-    this.notices.push(notice);
-  }
 }
-
-describe("where a drop lands", () => {
-  it("the window drawn under the pointer, or nothing", () => {
-    expect(dropWindowAt(DRAWN, 100, 300)?.window).toBe(1);
-    expect(dropWindowAt(DRAWN, 700, 300)?.window).toBe(2);
-    expect(dropWindowAt(DRAWN, 400, 0)?.window).toBe(2);
-    // Below the places (the status line, another pane) takes nothing.
-    expect(dropWindowAt(DRAWN, 100, 590)).toBeUndefined();
-  });
-
-  it("a window held off screen (no size) takes nothing", () => {
-    const held: DropWindow[] = [
-      { window: 1, rect: { x: 0, y: 0, width: 0, height: 0 } },
-    ];
-    expect(dropWindowAt(held, 0, 0)).toBeUndefined();
-  });
-});
 
 describe("carrying out a drop", () => {
   it("opens the first file in the Editor window dropped on (a jump there), the rest as buffers, focuses the page, and says a folder is not opened", async () => {
@@ -105,26 +70,28 @@ describe("carrying out a drop", () => {
     await new Promise((settle) => setTimeout(settle, 0));
     expect(target.said).toEqual(["フォルダは開けません: lib"]);
     expect(target.focused).toBe(1);
-    expect(target.notices).toEqual([]);
   });
 
-  it("a remote Workspace: a notice says this Mac's files cannot be opened there, and nothing else happens", () => {
+  it("a remote Workspace: refused, saying this Mac's files cannot be opened there, and nothing else happens", () => {
     const before = world();
     const target = new FakeTarget(before);
-    carryOutDrop(
-      target,
-      1,
-      [{ path: "/Users/me/notes.md", folder: false }],
-      "nas",
+    let refused: unknown;
+    try {
+      carryOutDrop(
+        target,
+        1,
+        [{ path: "/Users/me/notes.md", folder: false }],
+        "nas",
+      );
+    } catch (error: unknown) {
+      refused = error;
+    }
+    expect(refused).toBeInstanceOf(DropRefusal);
+    expect((refused as DropRefusal).message).toBe(
+      "このワークスペースは nas にあるため、この Mac のファイルは開けません",
     );
+    expect((refused as DropRefusal).detail).toBe("/Users/me/notes.md");
     expect(target.session).toBe(before);
-    expect(target.notices).toEqual([
-      {
-        summary:
-          "このワークスペースは nas にあるため、この Mac のファイルは開けません",
-        detail: "/Users/me/notes.md",
-      },
-    ]);
     expect(target.focused).toBe(0);
   });
 

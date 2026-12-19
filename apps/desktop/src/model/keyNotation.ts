@@ -242,28 +242,47 @@ export function formatKeys(text: string): string {
 }
 
 /**
- * Which keyboard a person is reading hints for. DevHub keeps every key in
- * the Mac's notation above, and `displayKeys` writes it for the machine it is
- * shown on, so this is the one place that knows the two apart.
+ * The operating systems DevHub runs on: what a binding's `on` names
+ * (`model/keybindings.ts`), and what the host is (`hostPlatform`).
  */
-export type KeyPlatform = "mac" | "other";
+export const PLATFORMS = ["mac", "windows", "linux"] as const;
+export type Platform = (typeof PLATFORMS)[number];
 
 /**
  * The platform this code runs on: the renderer's user agent. Main has no
  * user agent worth reading (Node's own `navigator` says `Node.js`), so there
- * `process.platform` decides.
+ * `process.platform` decides. The one place that tells the host's
+ * platform; everything else derives from it.
  */
-export function hostKeyPlatform(): KeyPlatform {
+export function hostPlatform(): Platform {
   const host = (
     globalThis as { process?: { platform?: string; type?: string } }
   ).process;
-  if (host?.type === "browser")
-    return host.platform === "darwin" ? "mac" : "other";
+  const fromNode = (platform: string | undefined): Platform =>
+    platform === "darwin" ? "mac" : platform === "win32" ? "windows" : "linux";
+  if (host?.type === "browser") return fromNode(host.platform);
   const agent =
     typeof navigator === "undefined" ? undefined : navigator.userAgent;
   if (agent !== undefined && agent !== "")
-    return agent.includes("Mac") ? "mac" : "other";
-  return host?.platform === "darwin" ? "mac" : "other";
+    return agent.includes("Mac")
+      ? "mac"
+      : agent.includes("Windows")
+        ? "windows"
+        : "linux";
+  return fromNode(host?.platform);
+}
+
+/**
+ * Which keyboard a person is reading hints for. DevHub keeps every key in
+ * the Mac's notation above, and `displayKeys` writes it for the machine it is
+ * shown on: the Mac's signs, or the names a PC's keys carry (the same on
+ * Windows and Linux).
+ */
+export type KeyPlatform = "mac" | "other";
+
+/** The host's keyboard, as `displayKeys` writes for it (`hostPlatform`). */
+export function hostKeyPlatform(): KeyPlatform {
+  return hostPlatform() === "mac" ? "mac" : "other";
 }
 
 /**

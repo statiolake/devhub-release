@@ -85,6 +85,7 @@ const ARGUMENT_KINDS: Readonly<Record<string, readonly ArgumentKind[]>> = {
   "page.onDidHide": ["name"],
   "page.onDidClose": ["name"],
   "page.setBadge": ["name", "shown"],
+  "page.setNotices": ["name", "size"],
   "page.reveal": ["name", "size"],
   "frame.post": ["name", "name", "size"],
   "frame.onMessage": ["name", "name"],

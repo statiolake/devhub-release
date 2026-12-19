@@ -34,7 +34,7 @@ import { FakeTree, oneWindow } from "./testing/tree";
 import type { Pos } from "./types";
 
 // `<C-w>w` as Vim has it: the Editor binds no window key by default.
-const registry = builtinRegistry().with(VIM_WINDOW_ENTRIES);
+const registry = builtinRegistry("mac").with(VIM_WINDOW_ENTRIES);
 
 function must(step: Step): Session {
   expect(step.error).toBeUndefined();

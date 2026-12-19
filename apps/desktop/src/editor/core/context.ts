@@ -33,7 +33,7 @@ import type {
   InlineSuggestions,
   Language,
   Floats,
-  SymbolPicker,
+  Pickers,
   Prompts,
   LanguageFeatures,
   WorkspaceEdits,
@@ -301,8 +301,8 @@ export interface CommandContext {
   readonly features: LanguageFeatures;
   /** The page's float (`K`'s hover, diagnostics, signature help). */
   readonly floats: Floats;
-  /** The page's picker of symbols (`gO`). */
-  readonly symbols: SymbolPicker;
+  /** The page's pickers (`gO`'s symbols, `<D-e>`'s files). */
+  readonly pickers: Pickers;
   /** DevHub's quick pick (`grn`'s name, `gra`'s actions). */
   readonly prompts: Prompts;
 }

@@ -58,6 +58,7 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 		text: "ne\ntwo\n",
 		base: "abc",
 		bom: false,
+		encoding: "shift_jis",
 		cursor: { lineNumber: 2, column: 3 },
 	};
 	const untitled: EditorHotExitBufferWire = {
@@ -66,8 +67,14 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 		text: "scratch",
 		base: null,
 		bom: false,
+		encoding: "utf-8",
 		cursor: { lineNumber: 1, column: 7 },
 	};
+	/** A record as the first format kept it: no encoding. */
+	const firstFormat = ({
+		encoding: _encoding,
+		...rest
+	}: EditorHotExitBufferWire) => rest;
 	/** A record as the page sends it: its text in chunks. */
 	const sent = (
 		record: EditorHotExitBufferWire,
@@ -105,13 +112,14 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 			unknown
 		>;
 		expect(header).toMatchObject({
-			version: 3,
+			version: 4,
 			key: A,
 			number: 1,
 			kind: "file",
 			path: notes.path,
 			base: "abc",
 			bom: false,
+			encoding: "shift_jis",
 			cursor: notes.cursor,
 			length: notes.text.length,
 		});
@@ -120,7 +128,7 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 		expect(files().some((one) => one.endsWith(".part"))).toBe(false);
 	});
 
-	it("keeps a container file's side (CW6), reads version 2, and refuses a version-2 header that names one", () => {
+	it("keeps a container file's side (CW6), reads version 2 as UTF-8, and refuses a version-2 header that names one", () => {
 		const container: EditorHotExitBufferWire = {
 			...notes,
 			number: 3,
@@ -131,14 +139,15 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 		kept.backup(A, sent(notes));
 		kept.backup(A, sent(container));
 		expect(new EditorHotExit(dir).get(A)).toEqual([notes, container]);
-		// A version-2 backup (before container files) is read as it is.
+		// A version-2 backup (before container files and encodings) is read
+		// as it is, in UTF-8.
 		const one = join(folderOf(A), "1.backup");
 		const raw = readFileSync(one, "utf8");
 		const end = raw.indexOf("\n");
 		const header = JSON.parse(raw.slice(0, end)) as Record<string, unknown>;
 		writeFileSync(
 			one,
-			`${JSON.stringify({ ...header, version: 2 })}${raw.slice(end)}`,
+			`${JSON.stringify({ ...header, version: 2, encoding: undefined })}${raw.slice(end)}`,
 		);
 		// A version-2 header cannot name a container file.
 		const three = join(folderOf(A), "3.backup");
@@ -147,11 +156,11 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 		const header3 = JSON.parse(raw3.slice(0, end3)) as Record<string, unknown>;
 		writeFileSync(
 			three,
-			`${JSON.stringify({ ...header3, version: 2 })}${raw3.slice(end3)}`,
+			`${JSON.stringify({ ...header3, version: 2, encoding: undefined })}${raw3.slice(end3)}`,
 		);
 		const again = new EditorHotExit(dir);
-		expect(again.get(A)).toEqual([notes]);
-		expect(again.refused).toMatch(/not version 2 or 3/u);
+		expect(again.get(A)).toEqual([{ ...notes, encoding: "utf-8" }]);
+		expect(again.refused).toMatch(/not version 2, 3 or 4/u);
 		expect(() => hotExitBackup({ ...sent(untitled), on: "toolchain" })).toThrow(
 			/is not one/u,
 		);
@@ -233,14 +242,16 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 		const old = join(root(), `${name.slice(0, 32)}.json`);
 		writeFileSync(
 			old,
-			`${JSON.stringify({ version: 1, key: A, buffers: [notes, untitled] })}\n`,
+			`${JSON.stringify({ version: 1, key: A, buffers: [firstFormat(notes), firstFormat(untitled)] })}\n`,
 		);
+		// The first format was written when the Editor read UTF-8 alone.
+		const read = [{ ...notes, encoding: "utf-8" }, untitled];
 		const kept = new EditorHotExit(dir);
 		expect(kept.refused).toBeUndefined();
-		expect(kept.get(A)).toEqual([notes, untitled]);
+		expect(kept.get(A)).toEqual(read);
 		expect(existsSync(old)).toBe(false);
 		expect(files()).toHaveLength(2);
-		expect(new EditorHotExit(dir).get(A)).toEqual([notes, untitled]);
+		expect(new EditorHotExit(dir).get(A)).toEqual(read);
 	});
 
 	it("keeps the first format's file when its backups cannot be written", () => {
@@ -249,7 +260,7 @@ describe("hot exit: the Editor's unsaved buffers, a backup each", () => {
 		const old = join(root(), `${name.slice(0, 32)}.json`);
 		writeFileSync(
 			old,
-			`${JSON.stringify({ version: 1, key: A, buffers: [notes] })}\n`,
+			`${JSON.stringify({ version: 1, key: A, buffers: [firstFormat(notes)] })}\n`,
 		);
 		// Where its backups go is taken by a file.
 		writeFileSync(join(root(), name.slice(0, 32)), "");

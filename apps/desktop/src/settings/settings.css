@@ -97,37 +97,6 @@ body {
   color: var(--accent);
 }
 
-/*
- * A problem with the file itself, said once at the top of the window.
- *
- * It is not an alert: nothing is waiting on an answer, and the person can keep
- * working. It stays until the condition it describes is gone.
- */
-.settings-notice {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
-  margin: 0;
-  padding: var(--space-2) var(--space-4);
-  background: var(--severity-warning-wash);
-  color: var(--primary);
-  font-size: var(--text-small);
-}
-
-/*
- * A note is the same strip in a quieter colour.
- *
- * Same shape on purpose: it sits in the same place and says the same kind of
- * thing about the same file. Only the urgency differs, so only the ground
- * differs — a second layout would be a second thing to notice.
- */
-.settings-notice.is-note {
-  background: var(--severity-info-wash);
-  color: var(--secondary);
-}
-
 /* ---------------------------------------------------------------- body */
 
 /* The page is a card on the surface under the toolbar, the inset in from

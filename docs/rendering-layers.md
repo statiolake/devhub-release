@@ -35,8 +35,8 @@ computation was off by one something else broke:
    and every leaf is sized and placed on whole device pixels.
 3. **Chrome is never painted into a cell canvas** — borders, outlines,
    badges, tabs — so a scroll or a grid redraw cannot touch it.
-4. **Overlays stack by declared z-order** (a notice, the cursor, the
-   preedit, the surface's state). Nothing hides or clears another layer to make room.
+4. **Overlays stack by declared z-order** (the scrollback mode's label,
+   the cursor, the preedit, the surface's state). Nothing hides or clears another layer to make room.
 5. **A layer's colours come from its own data**, never from sampling its
    neighbours.
 
@@ -49,7 +49,9 @@ What follows the rule in code:
   `prepend` or `lastElementChild` in `painter.ts`.
 - The terminal surface's order is one table (`control/stacking.ts`
   `CONTROL_Z`), as CSS custom properties on the surface (`--control-z-*`)
-  and as the painter's levels: the terminal's grid, a notice over it, the
+  and as the painter's levels: the terminal's grid, the scrollback mode's
+  label over it (`notice`; what the terminal answers of a moment is its
+  page's notice, said as DevHub's notice: `docs/page-notices.md`), the
   cursor, the IME's preedit, then the surface's state (a failure, a
   restart). A guard test holds the order and fails on a numeric z-index in
   the surface's CSS.

@@ -113,6 +113,12 @@ export interface CommandDeclaration {
   readonly pane?: PaneLine;
   /** Its overloads; none: it takes nothing. */
   readonly signatures?: readonly Signature[];
+  /**
+   * It cannot run here now (nothing for it to act on, no Editor for an
+   * Editor's command): still named, its completion item disabled, and a
+   * line naming it is refused, saying why, where it runs.
+   */
+  readonly disabled?: true;
 }
 
 /** A `pane` line an Editor's command stands for where there is no Editor. */
@@ -978,6 +984,11 @@ export interface CompletionItem {
   readonly signature?: string;
   /** What it does or means, at length (Markdown): the details panel under the signature. */
   readonly description?: string;
+  /**
+   * It is offered but cannot be taken now: the menu draws it disabled,
+   * moving passes over it and accepting it types nothing.
+   */
+  readonly disabled?: true;
 }
 
 export interface Completions {
@@ -1086,6 +1097,7 @@ export function complete(
         ...(c.title === undefined ? {} : { detail: c.title }),
         signature: helpUsage(c),
         ...(description === "" ? {} : { description }),
+        ...(c.disabled === true ? { disabled: true } : {}),
       };
     });
     return {

@@ -2,9 +2,10 @@
  * The file tree's buffer (`docs/editor.md` "The file tree"): the session
  * has one `files` buffer, made the first time it is asked for; a window
  * that shows it is drawn as the tree by the page (`page/fileTree/`), at its
- * place in the Workspace's tree like any window. DevHub shows and hides
- * it (`toggle_file_tree`, `<D-b>` in the Editor): a pane at the left edge of the tab on
- * screen, whatever that tab holds.
+ * place in the Workspace's tree like any window. It is made as every page
+ * is, from the new-page picker (`<D-q>c`, `v`, `s`: ファイルツリー), and
+ * closed as every pane is. Several windows may show it: one tree, its
+ * root, folders and cursor the Workspace's, drawn in each.
  */
 
 import {
@@ -32,7 +33,10 @@ export function withFilesBuffer(session: Session): {
   return addEntry(session, { kind: "files", readOnly: true });
 }
 
-/** The window that shows the file tree, if one does. */
+/**
+ * The window of the file tree the keys go to: the current one when it
+ * shows the tree (`windowsShowing` puts it first), else the first that does.
+ */
 export function filesWindow(session: Session): WindowId | undefined {
   const buffer = filesBuffer(session);
   return buffer === undefined ? undefined : windowsShowing(session, buffer)[0];

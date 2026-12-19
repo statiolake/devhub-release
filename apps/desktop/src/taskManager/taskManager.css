@@ -409,17 +409,3 @@ body {
 .tm-columns .tm-num {
   color: inherit;
 }
-
-/* -------------------------------------------------------------- footer */
-
-.tm-message {
-  display: flex;
-  flex: none;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-4);
-  border-top: var(--hairline) solid var(--line-soft);
-  background: var(--chrome);
-  color: var(--severity-error);
-}

@@ -12,8 +12,8 @@
  * it.** With no `default` among the answers Return is Cancel, and the person
  * reaches the others with Tab or the pointer. Escape and a press on the
  * scrim are always Cancel. With a `field`, Return in it answers with what
- * was typed; in a field of several lines Return is a newline and Cmd+Return
- * answers.
+ * was typed; in a field of several lines Return is a newline and
+ * `field:submit` (⌘Return on the Mac, Ctrl+Enter off it) answers.
  *
  * **An answer can fail.** `onChoose` may return a promise: the answer's
  * button is busy until it settles, and a rejection worded for the person
@@ -42,6 +42,7 @@ import { createPortal } from "react-dom";
 import { useFloatHost } from "./floatHost";
 import { useInitialFocus } from "../../picker/initialFocus";
 import { isImeComposing } from "../../accessibility/ime";
+import { submitsField } from "../../../editor/page/personKeymap";
 import { spokenFailure } from "../../failure";
 import { useKeysOffPanes } from "../../window/keysOffPanes";
 
@@ -106,7 +107,7 @@ export interface DialogProps {
   /**
    * Typing: the default answer answers with what is in it (`onChoose`'s
    * `text`). One line, where Return answers; or `multiline`, where Return
-   * is a newline and Cmd+Return answers.
+   * is a newline and `field:submit` answers.
    */
   readonly field?: {
     readonly label: string;
@@ -206,14 +207,19 @@ export function Dialog({
       if (taken === undefined) onCancel();
       return;
     }
-    if (event.key === "Enter") {
-      // Return on a button is that button; anywhere else, the default (in
-      // the field: with what was typed).
-      // A select opens on it; in a field of several lines it is a newline,
-      // and Cmd+Return answers.
-      const target = event.target as HTMLElement;
+    const target = event.target as HTMLElement;
+    // In a field of several lines Return is a newline, and `field:submit`
+    // answers with what was typed.
+    if (target.tagName === "TEXTAREA" && submitsField(event.nativeEvent)) {
+      event.preventDefault();
+      event.stopPropagation();
+      take(fallback);
+      return;
+    }
+    if (event.key === "Enter" && target.tagName !== "TEXTAREA") {
+      // Return on a button is that button, and a select opens on it;
+      // anywhere else, the default (in the field: with what was typed).
       if (target.tagName === "BUTTON" || target.tagName === "SELECT") return;
-      if (target.tagName === "TEXTAREA" && !event.metaKey) return;
       event.preventDefault();
       event.stopPropagation();
       take(fallback);

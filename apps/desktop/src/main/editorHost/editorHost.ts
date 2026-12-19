@@ -22,6 +22,7 @@
  */
 
 import type {
+	EditorDecodingWire,
 	EditorFileWriteWire,
 	EditorNoticeWire,
 	FileRef,
@@ -42,8 +43,17 @@ import type {
 	ShellOutcomeWire,
 	ShellRequestWire,
 	EditorPathDoneWire,
+	EditorTreeDoneWire,
 	EditorTreeOpWire,
 } from "../../ipc/contract.js";
+import { posix } from "node:path";
+import { DROPPED_FILES, droppedElsewhere } from "../../model/droppedPaths.js";
+import { prepareDevhubFolder } from "../shell/devhubFolder.js";
+import {
+	FALLBACK_ENCODINGS,
+	isTextEncoding,
+} from "../../model/textEncoding.js";
+import { failureText } from "../../model/wire.js";
 import type { EditorCommandWire } from "../../ipc/extensionBroker.js";
 import type {
 	FileTreeCommandContextWire,
@@ -61,6 +71,7 @@ import type { Theme } from "../../model/themes/theme.js";
 import type { Runtime, ToolchainRuntime } from "../runtime/runtime.js";
 import {
 	EditorFiles,
+	plainReason,
 	type FileChange,
 	type FilesRuntime,
 	type TreeRuntime,
@@ -277,9 +288,9 @@ export class EditorHost {
 	private readonly flushedViews = new Map<number, Kept>();
 	/**
 	 * Each open notice the pages said, by its key on the board (`noticeKey`):
-	 * what each page that holds it said, by its instance. A page's own fact
-	 * has one holder; a shared one, every page that says it. It is resolved
-	 * when its last holder resolves it or goes.
+	 * what each page that holds it said, by its instance — every page that
+	 * says it, since a keyed fact is the document's, the same in every
+	 * Editor. It is resolved when its last holder resolves it or goes.
 	 */
 	private readonly notices = new Map<string, Map<number, Notice>>();
 	/** Each window's view as a discarded page went, by session key, for the page made again. */
@@ -544,10 +555,17 @@ export class EditorHost {
 		);
 		handle(
 			CHANNELS.readEditorFile,
-			(event, file: unknown, large: unknown, atMost: unknown) => {
+			(
+				event,
+				file: unknown,
+				decoding: unknown,
+				large: unknown,
+				atMost: unknown,
+			) => {
 				const ref = fileRef(file);
 				return this.sideOf(event.sender, ref).read(
 					ref.path,
+					decodingOf(decoding),
 					large === true,
 					typeof atMost === "number" ? atMost : undefined,
 				);
@@ -659,8 +677,8 @@ export class EditorHost {
 			if (typeof id === "number")
 				this.searches.get(event.sender.id)?.cancel(id);
 		});
-		// The page's errors and warnings: DevHub's notices, its facts under
-		// keys of its own and the document's under one key for every page
+		// The page's errors and warnings that are not one page's: DevHub's
+		// notices, the document's facts under one key for every page
 		// (`noticeKey`), their buttons run back in a page that said them.
 		listen(CHANNELS.editorNotice, (event, notice: unknown) => {
 			const said = editorNotice(notice);
@@ -694,7 +712,7 @@ export class EditorHost {
 				this.ports.report(told);
 				return;
 			}
-			const onBoard = noticeKey(contents.id, key, said.shared === true);
+			const onBoard = noticeKey(key);
 			const holders = this.notices.get(onBoard) ?? new Map<number, Notice>();
 			this.notices.set(onBoard, holders);
 			holders.set(contents.id, { key: onBoard, ...told });
@@ -703,9 +721,7 @@ export class EditorHost {
 		listen(CHANNELS.resolveEditorNotice, (event, key: unknown) => {
 			if (typeof key !== "string")
 				throw new Error("the Editor's resolved notice has no key");
-			const page = event.sender.id;
-			for (const shared of [false, true])
-				this.letGo(page, noticeKey(page, key, shared));
+			this.letGo(event.sender.id, noticeKey(key));
 		});
 		listen(CHANNELS.editorModified, (event, names: unknown) => {
 			if (
@@ -785,6 +801,57 @@ export class EditorHost {
 			workspace.root,
 			new Set(this.hotExit.get(key).map((one) => one.number)),
 		);
+	}
+
+	/**
+	 * Files from this Mac copied into `workspaceId`'s folder, under
+	 * `DROPPED_FILES` (an Agent's 「ワークツリーにコピーして挿入」,
+	 * `docs/page-drops.md`): the file tree's own copy from outside
+	 * (`EditorFiles.treeOp`, `transfer`), each under a free name, never over
+	 * a file, in the Workspace's `.devhub/` kept out of git
+	 * (`prepareDevhubFolder`). A Workspace on another machine cannot take
+	 * this Mac's files: each is refused, with why.
+	 */
+	async copyDropped(
+		workspaceId: string,
+		paths: readonly string[],
+	): Promise<EditorTreeDoneWire> {
+		const workspace = this.ports.workspace(workspaceId);
+		if (workspace === undefined)
+			throw new Error(`the workspace ${workspaceId} is no longer open`);
+		const refused = (reason: string): EditorTreeDoneWire => ({
+			done: [],
+			failed: paths.map((path) => ({ path, reason })),
+		});
+		if (workspace.machine !== "local")
+			return refused(
+				droppedElsewhere(workspace.runtime.where.replace(/^ on /u, "")),
+			);
+		const folder = posix.join(workspace.root, DROPPED_FILES);
+		try {
+			prepareDevhubFolder(workspace.root);
+			await workspace.runtime.makeDirectory(folder);
+		} catch (error: unknown) {
+			return refused(
+				`${DROPPED_FILES} を作れません: ${plainReason(failureText(error))}`,
+			);
+		}
+		const files = new EditorFiles<TreeRuntime>(
+			() => Promise.resolve(workspace.runtime),
+			{
+				local: true,
+				pollMs: workspace.runtime.cadence.repositoryPollMs,
+				onChange: () => undefined,
+			},
+		);
+		return files.treeOp({
+			kind: "transfer",
+			root: workspace.root,
+			way: "copy",
+			paths,
+			folder,
+			outside: true,
+		});
 	}
 
 	/** Whether the tree waits on `workspaceId`'s page about its windows: its page lives. */
@@ -1353,6 +1420,21 @@ function searchRequest(request: unknown): EditorSearchRequestWire {
 	throw new Error("the Editor's search is not a search");
 }
 
+function decodingOf(decoding: unknown): EditorDecodingWire {
+	const d = decoding as Partial<EditorDecodingWire> | null;
+	if (
+		typeof d !== "object" ||
+		d === null ||
+		!(FALLBACK_ENCODINGS as readonly unknown[]).includes(d.fallback) ||
+		(d.encoding !== undefined && !isTextEncoding(d.encoding))
+	)
+		throw new Error("the Editor's read does not say how to decode it");
+	return {
+		fallback: d.fallback!,
+		...(d.encoding === undefined ? {} : { encoding: d.encoding }),
+	};
+}
+
 function writeRequest(request: unknown): EditorFileWriteWire {
 	const r = request as Partial<EditorFileWriteWire> | null;
 	if (
@@ -1360,6 +1442,7 @@ function writeRequest(request: unknown): EditorFileWriteWire {
 		r === null ||
 		typeof r.text !== "string" ||
 		typeof r.bom !== "boolean" ||
+		!isTextEncoding(r.encoding) ||
 		typeof r.force !== "boolean" ||
 		(r.hash !== null && typeof r.hash !== "string")
 	)
@@ -1367,6 +1450,7 @@ function writeRequest(request: unknown): EditorFileWriteWire {
 	return {
 		file: fileRef(r.file),
 		text: r.text,
+		encoding: r.encoding,
 		bom: r.bom,
 		hash: r.hash,
 		force: r.force,
@@ -1424,11 +1508,12 @@ export function askRequest(request: unknown): QuickPickRequestWire {
 }
 
 /**
- * A notice key as the board keeps it: a page's own fact under the page, a
- * shared one (`EditorNoticeWire.shared`) under the Editor alone.
+ * A notice key as the board keeps it: the document's fact
+ * (`EditorNoticeWire.key`), under the Editor alone. A page's own facts are
+ * its page notices, never the board's.
  */
-function noticeKey(page: number, key: string, shared: boolean): string {
-	return shared ? `editor:${key}` : `editor:${String(page)}:${key}`;
+function noticeKey(key: string): string {
+	return `editor:${key}`;
 }
 
 /** What the page sent as a notice, checked. */
@@ -1439,8 +1524,6 @@ export function editorNotice(value: unknown): EditorNoticeWire {
 		v === null ||
 		typeof v.summary !== "string" ||
 		(v.key !== undefined && typeof v.key !== "string") ||
-		(v.shared !== undefined &&
-			(typeof v.shared !== "boolean" || v.key === undefined)) ||
 		(v.detail !== undefined && typeof v.detail !== "string") ||
 		(v.technical !== undefined && typeof v.technical !== "string") ||
 		(v.handle !== undefined && typeof v.handle !== "string") ||
@@ -1455,7 +1538,6 @@ export function editorNotice(value: unknown): EditorNoticeWire {
 	return {
 		summary: v.summary,
 		...(v.key === undefined ? {} : { key: v.key }),
-		...(v.shared === true ? { shared: true } : {}),
 		...(v.detail === undefined ? {} : { detail: v.detail }),
 		...(v.technical === undefined ? {} : { technical: v.technical }),
 		...(v.actions === undefined

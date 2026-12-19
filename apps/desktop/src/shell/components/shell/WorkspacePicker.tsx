@@ -50,7 +50,13 @@ import {
 import { searchText } from "../../../model/fuzzy";
 import type { BranchListWire, WorkspacePlaceWire } from "../../../ipc/contract";
 import { relativeTime } from "./sessionRows";
-import { displayKeys } from "../../../model/keyNotation";
+import { placeKeys } from "../../../editor/page/personKeymap";
+
+/** What the alternate choice (`picker:alternate`) does here, under its keys. */
+function withAgentNote(): string | undefined {
+  const keys = placeKeys("picker", "alternate");
+  return keys === undefined ? undefined : `${keys} エージェント付きで開く`;
+}
 
 export interface WorkspacePickerProps {
   readonly onDismiss: () => void;
@@ -755,7 +761,8 @@ export function WorkspacePicker({ onDismiss }: WorkspacePickerProps) {
       }
       onQueryChange={search}
       step={1}
-      note={`${displayKeys("⌘↩")} エージェント付きで開く`}
+      // The alternate choice's keys as the person bound them; no keys, no hint.
+      note={withAgentNote()}
       onChoose={(choice) => {
         // What the row means, in the same terms whichever row it was — so the
         // modifier is read once, here, rather than by each of the three things

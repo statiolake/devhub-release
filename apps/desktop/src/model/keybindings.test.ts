@@ -4,6 +4,7 @@ import {
   commandOwner,
   conflicts,
   defaultBindings,
+  defaultRows,
   editorKeybindingsWire,
   extensionCommandId,
   extensionCommandOf,
@@ -12,11 +13,14 @@ import {
   parseFedKeys,
   placeTable,
   readKeybindings,
+  rebindCommand,
   REGIONS,
+  resetCommand,
   USER_COMMANDS_REPOSITORY,
   type KeybindingSpec,
 } from "./keybindings.js";
-import { parseKeys } from "./vimKeys.js";
+import { PLATFORMS, type Platform } from "./keyNotation.js";
+import { parseKeys, printKeys } from "./vimKeys.js";
 
 const spec = (
   keys: string,
@@ -31,7 +35,7 @@ const spec = (
 });
 
 describe("DevHub's defaults", () => {
-  for (const platform of ["mac", "other"] as const) {
+  for (const platform of PLATFORMS) {
     it(`are canonical and conflict-free in every place on ${platform}`, () => {
       // `defaultBindings` throws on a default not written canonically.
       const defaults = defaultBindings(platform);
@@ -47,12 +51,121 @@ describe("DevHub's defaults", () => {
     });
   }
 
-  it("are the same on both platforms (none is bound on one alone)", () => {
-    const keys = (platform: "mac" | "other") =>
-      defaultBindings(platform).map(
-        (b) => `${b.place} ${b.keys.join("")} ${b.command}`,
-      );
-    expect(keys("other")).toEqual(keys("mac"));
+  it("bind every command that has a key on one platform on each", () => {
+    // The keys may differ by platform (a browser's Control off the Mac);
+    // no command is keyless on one of them, but the tree's duplicate:
+    // Finder's ⌘D on the Mac, the menu alone off it, where Control's
+    // letters are the tree's own (`model/fileTreeCommands.ts`).
+    const MAC_ONLY = new Set(["files:duplicate"]);
+    const commands = (platform: Platform) =>
+      [...new Set(defaultBindings(platform).map((b) => b.command))]
+        .filter((command) => !MAC_ONLY.has(command))
+        .sort();
+    for (const platform of PLATFORMS)
+      expect(commands(platform), platform).toEqual(commands("mac"));
+    expect(
+      PLATFORMS.filter((platform) =>
+        defaultBindings(platform).some((b) => b.command === "files:duplicate"),
+      ),
+    ).toEqual(["mac"]);
+  });
+
+  it("are rows of the person's shape from every source, read as theirs are", () => {
+    const rows = defaultRows();
+    // Each source ships rows of the one table: a command's, a pane line's, the tree's.
+    for (const command of ["show_browser", "pane", "files:copy"])
+      expect(
+        rows.some((row) => row.command === command),
+        command,
+      ).toBe(true);
+    for (const platform of PLATFORMS) {
+      const read = readKeybindings(rows, platform);
+      expect(read.problems, platform).toEqual([]);
+      expect(
+        read.bindings.map((b) => ({ ...b, source: "default" })),
+        platform,
+      ).toEqual(defaultBindings(platform));
+    }
+    // A read binding keeps its row's platforms.
+    expect(
+      defaultBindings("linux").find(
+        (b) => b.command === "browser_reload" && b.place === "browser",
+      )?.on,
+    ).toEqual(["windows", "linux"]);
+  });
+
+  it("are a browser's own keys on each platform", () => {
+    const reload = (platform: Platform) =>
+      defaultBindings(platform)
+        .filter((b) => b.command === "browser_reload" && b.place === "browser")
+        .map((b) => printKeys(b.keys));
+    expect(reload("mac")).toEqual(["<D-r>", "<D-S-r>"]);
+    expect(reload("linux")).toEqual(["<C-r>", "<C-S-r>"]);
+    expect(reload("windows")).toEqual(["<C-r>", "<C-S-r>"]);
+  });
+});
+
+describe("a row for some platforms (on)", () => {
+  const on = (row: KeybindingSpec, platforms: string[]): KeybindingSpec => ({
+    ...row,
+    on: platforms,
+  });
+
+  it("binds only on the platforms it names, checked on every one", () => {
+    const specs = [
+      on(spec("<D-q>9", "global", "show_terminal"), ["linux", "windows"]),
+      on(spec("<D-q>8", "global", "teleport"), ["mac"]),
+    ];
+    const onLinux = readKeybindings(specs, "linux");
+    expect(onLinux.bindings.map((b) => b.source)).toEqual(["keybindings[0]"]);
+    // A row for the Mac is still read on Linux: its mistake is said here too.
+    expect(onLinux.problems.map((p) => [p.code, p.path])).toEqual([
+      ["unknown_command", "keybindings[1].command"],
+    ]);
+    expect(readKeybindings(specs.slice(0, 1), "mac").bindings).toEqual([]);
+  });
+
+  it("refuses a platform DevHub does not know, and none", () => {
+    const { problems, bindings } = readKeybindings(
+      [
+        on(spec("x", "global", "show_terminal"), ["macos"]),
+        on(spec("x", "global", "show_terminal"), []),
+      ],
+      "mac",
+    );
+    expect(bindings).toEqual([]);
+    expect(problems.map((p) => [p.code, p.path])).toEqual([
+      ["unknown_platform", "keybindings[0].on"],
+      ["unknown_platform", "keybindings[1].on"],
+    ]);
+    expect(problems[0].detail).toMatch(/mac, windows, linux/);
+  });
+
+  it("replaces or removes a default on its platforms only, as any row does", () => {
+    const person = (platform: Platform) =>
+      readKeybindings([on(spec("<C-r>", "browser", ""), ["linux"])], platform)
+        .bindings;
+    const reloads = (platform: Platform) =>
+      placeTable(defaultBindings(platform), person(platform), "browser")
+        .filter((b) => b.command === "browser_reload")
+        .map((b) => printKeys(b.keys));
+    expect(reloads("linux")).toEqual(["<C-S-r>"]);
+    expect(reloads("windows")).toEqual(["<C-r>", "<C-S-r>"]);
+    expect(reloads("mac")).toEqual(["<D-r>", "<D-S-r>"]);
+  });
+
+  it("says a conflict on some platforms naming them; disjoint rows are none", () => {
+    // `<C-l>` is the browser's address off the Mac only: `<C-l>x` could
+    // never run there.
+    const some = checkKeybindings([spec("<C-l>x", "browser", "show_terminal")]);
+    expect(some.map((p) => p.code)).toEqual(["conflicting_keys"]);
+    expect(some[0].detail).toMatch(/\(on windows, linux\)$/);
+    expect(
+      checkKeybindings([
+        on(spec("<D-q>9", "global", "show_terminal"), ["mac"]),
+        on(spec("<D-q>9", "global", "show_browser"), ["linux", "windows"]),
+      ]),
+    ).toEqual([]);
   });
 });
 
@@ -102,9 +215,10 @@ describe("keys' argument", () => {
 
 describe("reading the person's table", () => {
   it("reads one binding per place", () => {
-    const read = readKeybindings([
-      spec("Y", ["normal", "visual"], "user:copyPath", ["--line"]),
-    ]);
+    const read = readKeybindings(
+      [spec("Y", ["normal", "visual"], "user:copyPath", ["--line"])],
+      "mac",
+    );
     expect(read.problems).toEqual([]);
     expect(read.bindings.map((b) => [b.place, b.source])).toEqual([
       ["normal", "keybindings[0]"],
@@ -113,18 +227,21 @@ describe("reading the person's table", () => {
   });
 
   it("refuses each wrong entry, naming its field", () => {
-    const { problems, bindings } = readKeybindings([
-      spec("<Ecs>", "global", "show_terminal"),
-      spec("x", [], "show_terminal"),
-      spec("x", "somewhere", "show_terminal"),
-      spec("x", "global", "teleport"),
-      spec("x", "global", "show_review"),
-      spec("x", "shell", "action:undo"),
-      spec("x", "normal", "keys"),
-      spec("x", "normal", "keys", ["<Cmd><CR>"]),
-      spec("x", "global", "show_terminal", ["extra"]),
-      spec("x", "global", "", ["extra"]),
-    ]);
+    const { problems, bindings } = readKeybindings(
+      [
+        spec("<Ecs>", "global", "show_terminal"),
+        spec("x", [], "show_terminal"),
+        spec("x", "somewhere", "show_terminal"),
+        spec("x", "global", "teleport"),
+        spec("x", "global", "show_review"),
+        spec("x", "shell", "action:undo"),
+        spec("x", "normal", "keys"),
+        spec("x", "normal", "keys", ["<Cmd><CR>"]),
+        spec("x", "global", "show_terminal", ["extra"]),
+        spec("x", "global", "", ["extra"]),
+      ],
+      "mac",
+    );
     expect(bindings).toEqual([]);
     expect(problems.map((p) => [p.code, p.path])).toEqual([
       ["invalid_key", "keybindings[0].keys"],
@@ -144,7 +261,8 @@ describe("reading the person's table", () => {
 
   it("passes an extension's or the person's command its arguments", () => {
     expect(
-      readKeybindings([spec("x", "global", "ext:o/r:go", ["a"])]).problems,
+      readKeybindings([spec("x", "global", "ext:o/r:go", ["a"])], "mac")
+        .problems,
     ).toEqual([]);
   });
 });
@@ -153,9 +271,10 @@ describe("one table: the person's word over DevHub's", () => {
   const defaults = defaultBindings("mac");
 
   it("replaces the default on the same keys in the same place", () => {
-    const person = readKeybindings([
-      spec("<D-q><D-j>", "global", "show_browser"),
-    ]).bindings;
+    const person = readKeybindings(
+      [spec("<D-q><D-j>", "global", "show_browser")],
+      "mac",
+    ).bindings;
     const global = placeTable(defaults, person, "global");
     const on = global.filter((b) => b.keys.join() === "<D-q>,<D-j>");
     expect(on.map((b) => [b.command, b.source])).toEqual([
@@ -164,7 +283,10 @@ describe("one table: the person's word over DevHub's", () => {
   });
 
   it('removes it with command = ""', () => {
-    const person = readKeybindings([spec("<D-q><D-j>", "global", "")]).bindings;
+    const person = readKeybindings(
+      [spec("<D-q><D-j>", "global", "")],
+      "mac",
+    ).bindings;
     const global = placeTable(defaults, person, "global");
     expect(global.some((b) => b.command === "toggle_workspace_agent")).toBe(
       false,
@@ -177,7 +299,10 @@ describe("one table: the person's word over DevHub's", () => {
   });
 
   it("leaves the default in other places alone", () => {
-    const person = readKeybindings([spec("<D-0>", "terminal", "")]).bindings;
+    const person = readKeybindings(
+      [spec("<D-0>", "terminal", "")],
+      "mac",
+    ).bindings;
     expect(
       placeTable(defaults, person, "agents").some(
         (b) => b.command === "terminal_zoom_reset" && b.keys[0] === "<D-0>",
@@ -193,48 +318,38 @@ describe("one table: the person's word over DevHub's", () => {
 
 describe("conflicts", () => {
   it("says a binding that is a prefix of a default, naming the way out", () => {
-    const problems = checkKeybindings(
-      [spec("<D-q>", "shell", "show_terminal")],
-      "mac",
-    );
+    const problems = checkKeybindings([
+      spec("<D-q>", "shell", "show_terminal"),
+    ]);
     expect(problems.map((p) => p.code)).toContain("conflicting_keys");
     expect(problems[0].path).toBe("keybindings[0].keys");
     expect(problems[0].detail).toMatch(/command = ""/);
   });
 
   it("says two of the person's own on the same keys in one place", () => {
-    const problems = checkKeybindings(
-      [
-        spec("<D-q>9", "global", "show_terminal"),
-        spec("<D-q>9", "global", "show_browser"),
-      ],
-      "mac",
-    );
+    const problems = checkKeybindings([
+      spec("<D-q>9", "global", "show_terminal"),
+      spec("<D-q>9", "global", "show_browser"),
+    ]);
     // `<D-q>9` is free; the two collide only with each other, said once.
     expect(problems.filter((p) => p.code === "duplicate_key")).toHaveLength(1);
   });
 
   it("says a global binding shadowing a region's", () => {
-    const problems = checkKeybindings(
-      [
-        spec("<D-k>", "global", "show_terminal"),
-        spec("<D-k>", "sidebar", "show_browser"),
-      ],
-      "mac",
-    );
+    const problems = checkKeybindings([
+      spec("<D-k>", "global", "show_terminal"),
+      spec("<D-k>", "sidebar", "show_browser"),
+    ]);
     expect(problems.map((p) => p.code)).toEqual(["conflicting_keys"]);
   });
 
   it("accepts a table that only replaces and adds", () => {
     expect(
-      checkKeybindings(
-        [
-          spec("<D-q><D-j>", "global", "show_browser"),
-          spec("<D-q><D-b>", "global", "show_terminal"),
-          spec(">", "visual", "keys", [">gv"]),
-        ],
-        "mac",
-      ),
+      checkKeybindings([
+        spec("<D-q><D-j>", "global", "show_browser"),
+        spec("<D-q><D-b>", "global", "show_terminal"),
+        spec(">", "visual", "keys", [">gv"]),
+      ]),
     ).toEqual([]);
   });
 });
@@ -299,27 +414,67 @@ describe("the file tree's place (files)", () => {
       spec("y", "files", "files:copy"),
     ];
     const wire = editorKeybindingsWire(specs, new MainKeymap(specs, "mac"));
-    const copy = wire.files
+    const copy = wire.places.files
       .filter((b) => b.command === "files:copy")
       .map((b) => b.keys);
     expect(copy).toEqual(["c", "y"]);
-    expect(wire.files.map((b) => b.keys)).toContain("<D-BS>");
-    expect(checkKeybindings(specs, "mac")).toEqual([]);
+    expect(wire.places.files.map((b) => b.keys)).toContain("<D-BS>");
+    expect(checkKeybindings(specs)).toEqual([]);
+  });
+
+  it("has the platform's keys: Command's on the Mac, Delete off it", () => {
+    const linux = editorKeybindingsWire([], new MainKeymap([], "linux"));
+    const keys = linux.places.files.map((b) => `${b.keys} ${b.command}`);
+    expect(keys).toContain("<Del> files:trash");
+    expect(keys).toContain("x files:cut");
+    expect(keys.some((k) => k.startsWith("<D-"))).toBe(false);
+  });
+});
+
+describe("the picker's and a field's places", () => {
+  it("are the page places' tables, by platform", () => {
+    const mac = editorKeybindingsWire([], new MainKeymap([], "mac"));
+    const pc = editorKeybindingsWire([], new MainKeymap([], "windows"));
+    const of = (wire: typeof mac, place: "picker" | "field", command: string) =>
+      wire.places[place]
+        .filter((b) => b.command === command)
+        .map((b) => b.keys);
+    expect(of(mac, "picker", "picker:alternate")).toEqual(["<D-CR>"]);
+    expect(of(pc, "picker", "picker:alternate")).toEqual(["<C-CR>"]);
+    expect(of(pc, "picker", "picker:send")).toEqual(["<C-l>"]);
+    expect(of(mac, "field", "field:submit")).toEqual(["<D-CR>"]);
+    expect(of(pc, "field", "field:submit")).toEqual(["<C-CR>"]);
+  });
+
+  it("take one key: a sequence there is refused", () => {
+    expect(
+      checkKeybindings([spec("gg", "picker", "picker:down")]).map(
+        (p) => p.code,
+      ),
+    ).toEqual(["invalid_key"]);
+  });
+
+  it("hold their own commands only", () => {
+    expect(
+      checkKeybindings([spec("<C-k>", "field", "picker:up")]).map(
+        (p) => p.code,
+      ),
+    ).toEqual(["misplaced_command"]);
   });
 
   it("refuses a file operation elsewhere and another command in files", () => {
     expect(
-      checkKeybindings([spec("<D-c>", "normal", "files:copy")], "mac").map(
+      checkKeybindings([spec("<D-c>", "normal", "files:copy")]).map(
         (p) => p.code,
       ),
     ).toEqual(["misplaced_command"]);
     expect(
-      checkKeybindings([spec("t", "files", "show_terminal")], "mac").map(
+      checkKeybindings([spec("t", "files", "show_terminal")]).map(
         (p) => p.code,
       ),
     ).toEqual(["misplaced_command"]);
     expect(
-      checkKeybindings([spec("x", "files", "files:nothing")], "mac").map(
+      checkKeybindings([spec("x", "files", "files:nothing")]).map(
         (p) => p.code,
       ),
     ).toEqual(["unknown_command"]);
@@ -327,9 +482,132 @@ describe("the file tree's place (files)", () => {
 
   it("says a key main's layer takes first, never reaching the tree", () => {
     expect(
-      checkKeybindings([spec("<D-b>", "files", "files:copy")], "mac").map(
+      checkKeybindings([spec("<D-b>", "files", "files:copy")]).map(
         (p) => p.code,
       ),
     ).toEqual(["conflicting_keys"]);
+  });
+});
+
+describe("an edit in Settings on one platform", () => {
+  const keysOf = (
+    specs: readonly KeybindingSpec[],
+    command: string,
+    platform: Platform,
+  ) =>
+    new MainKeymap(specs, platform).bindings
+      .filter((b) => b.command === command)
+      .map((b) => `${b.place} ${printKeys(b.keys)}`);
+  const rebind = (
+    specs: readonly KeybindingSpec[],
+    command: string,
+    keys: string | undefined,
+    platform: Platform,
+  ) =>
+    rebindCommand(
+      specs,
+      new MainKeymap(specs, platform).bindings.filter(
+        (b) => b.command === command,
+      ),
+      command,
+      keys === undefined ? undefined : parseKeys(keys),
+      platform,
+    );
+  const reset = (
+    specs: readonly KeybindingSpec[],
+    command: string,
+    platform: Platform,
+  ) =>
+    resetCommand(
+      specs,
+      command,
+      defaultBindings(platform).filter((b) => b.command === command),
+      platform,
+    );
+
+  it("of a binding for some platforms changes it on that platform alone", () => {
+    const specs = rebind([], "browser_reload", "<D-q>9", "mac");
+    expect(specs.every((row) => row.on?.join() === "mac")).toBe(true);
+    expect(keysOf(specs, "browser_reload", "mac")).toEqual(["global <D-q>9"]);
+    expect(keysOf(specs, "browser_reload", "linux")).toEqual(
+      keysOf([], "browser_reload", "linux"),
+    );
+    expect(checkKeybindings(specs)).toEqual([]);
+  });
+
+  it("of a binding for every platform writes rows for every one, as before", () => {
+    const specs = rebind([], "next_tab", "<D-q>9", "mac");
+    expect(specs.length).toBeGreaterThan(1);
+    expect(specs.every((row) => row.on === undefined)).toBe(true);
+    for (const platform of PLATFORMS)
+      expect(keysOf(specs, "next_tab", platform), platform).toEqual([
+        "global <D-q>9",
+      ]);
+  });
+
+  it("keeps the person's row and the defaults on the other platforms", () => {
+    const mine: KeybindingSpec = {
+      ...spec("<D-q>9", "global", "next_tab"),
+      on: ["mac", "linux"],
+    };
+    const shipped = (platform: Platform) => keysOf([], "next_tab", platform);
+    const specs = rebind([mine], "next_tab", undefined, "mac");
+    // The defaults are stopped on the Mac alone.
+    expect(
+      specs.filter((row) => row.command === "").map((row) => row.on),
+    ).toEqual(shipped("mac").map(() => ["mac"]));
+    expect(keysOf(specs, "next_tab", "mac")).toEqual([]);
+    expect(keysOf(specs, "next_tab", "linux")).toEqual([
+      ...shipped("linux"),
+      "global <D-q>9",
+    ]);
+    expect(keysOf(specs, "next_tab", "windows")).toEqual(shipped("windows"));
+    // Reset on the Mac gives it back its defaults, Linux's row untouched.
+    const back = reset(specs, "next_tab", "mac");
+    expect(keysOf(back, "next_tab", "mac")).toEqual(shipped("mac"));
+    expect(keysOf(back, "next_tab", "linux")).toEqual([
+      ...shipped("linux"),
+      "global <D-q>9",
+    ]);
+  });
+
+  it("resets a removal for some platforms on that platform alone", () => {
+    // Only a row removing a default names platforms: the command still
+    // differs by platform, so a reset on the Mac keeps Linux's removal.
+    const removal: KeybindingSpec = {
+      ...spec("<D-q>n", "global", ""),
+      on: ["mac", "linux"],
+    };
+    const back = reset([removal], "next_tab", "mac");
+    expect(back).toEqual([{ ...removal, on: ["linux"] }]);
+    expect(keysOf(back, "next_tab", "mac")).toEqual(
+      keysOf([], "next_tab", "mac"),
+    );
+    expect(keysOf(back, "next_tab", "linux")).not.toContain("global <D-q>n");
+  });
+
+  it("resets on that platform alone", () => {
+    const onMac = rebind([], "browser_reload", "<D-q>9", "mac");
+    const both = rebind(onMac, "browser_reload", "<D-q>8", "linux");
+    const back = reset(both, "browser_reload", "mac");
+    expect(keysOf(back, "browser_reload", "mac")).toEqual(
+      keysOf([], "browser_reload", "mac"),
+    );
+    expect(keysOf(back, "browser_reload", "linux")).toEqual(["global <D-q>8"]);
+  });
+
+  it("is not refused for a conflict only on platforms its row is not for", () => {
+    // `<C-l>` is the browser's address off the Mac: a row for the Mac on it
+    // conflicts nowhere, one for every platform conflicts on those.
+    expect(
+      checkKeybindings(rebind([], "browser_reload", "<C-l>", "mac")),
+    ).toEqual([]);
+    // `browser` and `pageHost` both have it: a problem for each.
+    const everywhere = checkKeybindings(rebind([], "next_tab", "<C-l>", "mac"));
+    expect(everywhere.length).toBeGreaterThan(0);
+    for (const problem of everywhere) {
+      expect(problem.code).toBe("conflicting_keys");
+      expect(problem.detail).toMatch(/\(on windows, linux\)$/);
+    }
   });
 });

@@ -263,7 +263,7 @@ describe("DevHub's raise beside the task's escalations (no tracking task for a t
 });
 
 describe("raising one again (escalation reraise)", () => {
-  it("raises a withdrawn one with its kind, title, body, links and contact; refuses an answered or pending one", () => {
+  it("raises a withdrawn one as it was: its kind, title, body, links and contact; refuses an answered or pending one", () => {
     const first = raise(
       fileWith(1),
       ask(1, {
@@ -272,9 +272,7 @@ describe("raising one again (escalation reraise)", () => {
         step: "publish",
       }),
     );
-    expect(() =>
-      reraiseRequest(first.file, 1, { title: "t", markdown: "b" }),
-    ).toThrow(/screening/u);
+    expect(() => reraiseRequest(first.file, 1)).toThrow(/screening/u);
     const withdrawn = withdrawInFile(
       first.file,
       1,
@@ -282,24 +280,19 @@ describe("raising one again (escalation reraise)", () => {
       20,
     ).file;
     const other = raise(withdrawn, leaderAsk(1));
-    const again = reraiseRequest(other.file, 1, {
-      title: "書き直した題",
-      markdown: "変わったこと",
-    });
+    const again = reraiseRequest(other.file, 1);
     expect(again).toMatchObject({
       taskId: 1,
       kind: "approval",
       step: "publish",
-      title: "書き直した題",
-      markdown: "変わったこと",
+      title: first.escalation.title,
+      markdown: first.escalation.question.markdown,
       links: [PULL],
       agentId: "w",
     });
     const answered = answerInFile(other.file, 2, "済ませた", 30, heads).file;
-    expect(() =>
-      reraiseRequest(answered, 2, { title: "t", markdown: "b" }),
-    ).toThrow(
-      /答えが出ています。続きの問いは escalation new で新しく上げてください/u,
+    expect(() => reraiseRequest(answered, 2)).toThrow(
+      /答えが出ています。続きの問いは escalation new で新しいエスカレーションとして上げてください/u,
     );
   });
 
@@ -307,9 +300,14 @@ describe("raising one again (escalation reraise)", () => {
     const first = raise(fileWith(1), ask(1, { agentId: "w" }));
     // In screening: not amended in place, raised again once withdrawn.
     expect(() => editDraft(first.file, 1, "w", { title: "x" })).toThrow(
-      /screening: 審査中[^]*escalation reraise 1/u,
+      /screening: 審査中[^]*escalation new/u,
     );
-    // Sent back (withdrawn): reraise, written whole again, never edit.
+    // Another's (the leader in its screening turn): never rewritten, sent
+    // back to its raiser to fix and raise anew (#368).
+    expect(() => editDraft(first.file, 1, "leader-1", { title: "x" })).toThrow(
+      /ほかの者 \(w\) が上げたもの[^]*リーダーはマスターの代理で、メンバーのエスカレーションの文面を直しません[^]*escalation screen 1 answer --text[^]*escalation new/u,
+    );
+    // Withdrawn: reraise as it was, or a new one for changed words; never edit.
     const back = withdrawInFile(
       first.file,
       1,
@@ -317,16 +315,40 @@ describe("raising one again (escalation reraise)", () => {
       20,
     ).file;
     expect(() => editDraft(back, 1, "w", { title: "x" })).toThrow(
-      /取り下げられています \(withdrawn: スクリーナーが差し戻し: 題に番号だけ\)[^]*escalation reraise 1 --title "…" --body -[^]*前の文面に書き足すのではなく/u,
+      /取り下げられています \(withdrawn: スクリーナーが差し戻し: 題に番号だけ\)[^]*escalation reraise 1 で上げ直せます[^]*escalation new で新しいエスカレーションとして[^]*前の文面に書き足すのではなく/u,
     );
-    expect(
-      reraiseRequest(back, 1, { title: "言葉の題", markdown: "全文" }),
-    ).toMatchObject({ title: "言葉の題", markdown: "全文" });
+    expect(reraiseRequest(back, 1)).toMatchObject({
+      title: first.escalation.title,
+      markdown: first.escalation.question.markdown,
+    });
+    // The screener sent it back: the same words would be judged the same.
+    const returned = {
+      ...back,
+      escalations: back.escalations.map((one) =>
+        one.id === 1
+          ? {
+              ...one,
+              screener: {
+                at: 15,
+                verdict: "return" as const,
+                reason: "題に番号だけ",
+              },
+            }
+          : one,
+      ),
+    };
+    expect(() => reraiseRequest(returned, 1)).toThrow(
+      /スクリーナーが差し戻したものなので、同じ文面のままでは上げ直せません \(題に番号だけ\)[^]*escalation new/u,
+    );
+    // And edit says the same: never naming a reraise it would refuse.
+    expect(() => editDraft(returned, 1, "w", { title: "x" })).toThrow(
+      /スクリーナーが差し戻したものなので、同じ文面のままでは上げ直せません/u,
+    );
     // A draft: edit, not reraise.
     const draft = raiseEscalation(fileWith(1), ask(1), 10, { by: "w" });
-    expect(() =>
-      reraiseRequest(draft.file, 1, { title: "t", markdown: "b" }),
-    ).toThrow(/下書き \(draft\) です。上げ直すのではなく escalation edit 1/u);
+    expect(() => reraiseRequest(draft.file, 1)).toThrow(
+      /下書き \(draft\) です。上げ直すのではなく escalation edit 1/u,
+    );
   });
 });
 
@@ -353,17 +375,12 @@ describe("raised again, it is the same question, complete on its own (#204)", ()
   };
   const BODY = "## 実行結果\n```\nok\n```\nレビューを公開してよいか";
 
-  it("carries every field it was raised with but its words: buttons, recommendation, links, contact; its title and body are the ones written again (#345)", () => {
-    expect(
-      reraiseRequest(withdrawnOne(), 1, {
-        title: "公開してよいか (CI 通過後)",
-        markdown: `${BODY}\nCI も通った。公開してよいか`,
-      }),
-    ).toMatchObject({
+  it("carries every field it was raised with, its words among them: buttons, recommendation, links, contact (changed words are a new escalation)", () => {
+    expect(reraiseRequest(withdrawnOne(), 1)).toMatchObject({
       taskId: 1,
       kind: "question",
-      title: "公開してよいか (CI 通過後)",
-      markdown: `${BODY}\nCI も通った。公開してよいか`,
+      title: "q on 1",
+      markdown: BODY,
       options: ["公開する", "待つ"],
       recommendation: REC,
       links: [PULL],

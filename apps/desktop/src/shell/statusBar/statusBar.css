@@ -202,7 +202,9 @@
    over the bar; the page's own ground and corners are the card's. */
 .status-page-card {
   position: relative;
+  display: flex;
   overflow: hidden;
+  flex-direction: column;
   width: min(var(--float-width), calc(100vw - 2 * var(--gutter)));
   height: min(
     var(--float-page-height),
@@ -212,6 +214,12 @@
     )
   );
   border-radius: inherit;
+}
+
+/* The page has the whole card. */
+.status-page-card > * {
+  flex: 1 1 0;
+  min-height: 0;
 }
 
 .status-bar-icon svg {

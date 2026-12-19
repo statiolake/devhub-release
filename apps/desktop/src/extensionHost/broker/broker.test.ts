@@ -706,6 +706,7 @@ describe("pages (XT6)", () => {
     const drawn: unknown[] = [];
     surface.on("page/render", (params) => drawn.push(["render", params]));
     surface.on("page/badge", (params) => drawn.push(["badge", params]));
+    surface.on("page/notices", (params) => drawn.push(["notices", params]));
     surface.on("page/reveal", (params) => drawn.push(["reveal", params]));
     surface.on("frame/post", (params) => drawn.push(["frame", params]));
     return {
@@ -742,6 +743,60 @@ describe("pages (XT6)", () => {
       ["render", { pageId: "tab", regions: [{ type: "text", text: "hi" }] }],
       ["badge", { pageId: "tab", badge: 3 }],
     ]);
+  });
+
+  it("sends a page's notices to its surface, checked whole, and refuses a set it cannot draw", async () => {
+    const t = pages();
+    await t.surface.request(
+      "page/open",
+      { extension: "me/pager", pageId: "tab" },
+      1000,
+    );
+    await settle();
+    await t.call("page.setNotices", [
+      "p1",
+      [
+        {
+          key: "sync",
+          level: "error",
+          summary: "同期できませんでした。",
+          detail: "",
+          actions: [{ label: "再試行", action: "retry" }],
+          close: "dismiss",
+        },
+      ],
+    ]);
+    await settle();
+    expect(t.drawn).toEqual([
+      [
+        "notices",
+        {
+          pageId: "tab",
+          notices: [
+            {
+              key: "sync",
+              level: "error",
+              summary: "同期できませんでした。",
+              actions: [{ label: "再試行", action: "retry" }],
+              close: "dismiss",
+            },
+          ],
+        },
+      ],
+    ]);
+    for (const bad of [
+      "not a list",
+      [{ key: "a", level: "warning", summary: "x" }],
+      [{ key: "a", level: "info" }],
+      [
+        { key: "a", level: "info", summary: "x" },
+        { key: "a", level: "info", summary: "y" },
+      ],
+      [{ key: "a", level: "info", summary: "x", actions: [{ label: "x" }] }],
+    ])
+      await expect(t.call("page.setNotices", ["p1", bad])).rejects.toThrow(
+        /page\.setNotices takes a list of notices/u,
+      );
   });
 
   it("sends a page's events to its own subscriptions, and says shown at once to a late onDidShow", async () => {

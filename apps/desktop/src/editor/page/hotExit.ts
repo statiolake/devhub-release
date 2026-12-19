@@ -116,6 +116,7 @@ export function restoreFile(
   const file: FileState = {
     status: "ready",
     base: record.base,
+    encoding: record.encoding,
     bom: record.bom,
     // Not read by the policy: only the hash decides.
     eol: true,
@@ -150,7 +151,7 @@ export function restoreFile(
 export function hotExitBackup(
   entry: BufferEntry,
   chunks: readonly string[],
-  file: Pick<FileState, "base" | "bom"> | undefined,
+  file: Pick<FileState, "base" | "encoding" | "bom"> | undefined,
   cursor: EditorHotExitBufferWire["cursor"],
 ): EditorBackupWire {
   // A list's text is the session's own (it is never modified); the
@@ -176,6 +177,7 @@ export function hotExitBackup(
     chunks,
     base: file?.base ?? null,
     bom: file?.bom ?? false,
+    encoding: file?.encoding ?? "utf-8",
     cursor,
   };
 }

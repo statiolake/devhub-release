@@ -5,19 +5,23 @@
  * host.
  *
  * - **Read**: `stat` and the file's size (`wc -c` on its machine), then
- *   `readTextFile` of that size (and a little more, to tell a file that grew
- *   while it was read: it is read again). Past `MAX_FILE_BYTES` a file is
- *   refused; past `confirmBytes` (VS Code's large-file confirmation limit,
- *   by machine) it is said to be large (`kind: "large"`) unless the read
- *   says it may be (`large: true`): the page asks first. A file with a NUL, or
- *   one that is not UTF-8, is refused: `readTextFile` decodes as UTF-8 with
- *   U+FFFD for what is not, so a U+FFFD in the text refuses it too (a
- *   valid file holding that character is refused with it; it is rare, and
- *   refusing is the safe side). A UTF-8 BOM is taken off the text and said
- *   (`bom`), to be put back on a write; line ends stay as the file has them
- *   (Monaco keeps a file's CRLF). The hash is the sha256 of the text as
- *   UTF-8, BOM included: the file's bytes, for every file that is read.
- * - **Write**: the file's hash is taken first (`sha256sum`, or
+ *   its bytes (`head -c` of that size and a little more, to tell a file
+ *   that grew while it was read: it is read again), through `Runtime.exec`
+ *   as a write's bytes go. Past `MAX_FILE_BYTES` a file is refused; past
+ *   `confirmBytes` (VS Code's large-file confirmation limit, by machine) it
+ *   is said to be large (`kind: "large"`) unless the read says it may be
+ *   (`large: true`): the page asks first. The bytes become text here, in
+ *   DevHub, whichever machine they are on (`textEncoding.ts`, `decodeFile`:
+ *   a BOM, else UTF-8, else Shift_JIS or EUC-JP; binary or undecidable,
+ *   refused). The BOM is taken off the text and said (`bom`), to be put
+ *   back on a write, with the encoding (`encoding`); line ends stay as the
+ *   file has them (Monaco keeps a file's CRLF). The hash is the sha256 of
+ *   the file's bytes, as its machine takes it.
+ *   A followed file read again in the background decodes as the page's
+ *   last read of it asked, or in the encoding DevHub last wrote it in.
+ * - **Write**: the text in the buffer's encoding (`encodeText`: a
+ *   character it does not have refuses the write, named, never a `?`),
+ *   with its BOM. The file's hash is taken first (`sha256sum`, or
  *   `shasum -a 256`, on its machine: the file is not read here), and when it
  *   is not the one the buffer was read at (or the file is there when the buffer was
  *   new) the write is refused as changed (`E949`), unless `force` (`:w!`).
@@ -95,6 +99,7 @@ import {
 	transferPlan,
 } from "../../model/fileTreeCommands.js";
 import { PROBE_LIMITS } from "../runtime/remoteShellRuntime.js";
+import { decodeFile, encodeText, type Decoding } from "./textEncoding.js";
 import type { Runtime, ToolchainRuntime } from "../runtime/runtime.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
@@ -117,16 +122,14 @@ export const CONFIRM_REMOTE_BYTES = 10 * 1024 * 1024;
 export const CONFIRM_LOCAL_BYTES = 1024 * 1024 * 1024;
 /** How long after a directory's event its files are read again. */
 const SETTLE_MS = 100;
-/** How long a write may go without an answer: 2 minutes, or 128 KiB/s for a large one. */
-function writeDeadlineMs(bytes: number): number {
+/** How long a read or a write of a file may go without an answer: 2 minutes, or 128 KiB/s for a large one. */
+function transferDeadlineMs(bytes: number): number {
 	return Math.max(120_000, Math.ceil(bytes / (128 * 1024)) * 1000);
 }
 /** How long a size or a hash may take on the file's machine (a hash reads the whole file there). */
 const PROBE_DEADLINE_MS = 60_000;
 /** How many times a file that changes while it is read is read again. */
 const READ_TRIES = 3;
-
-const BOM = "﻿";
 
 export type FileRead = EditorFileReadWire;
 /** A write, by its path on the side this `EditorFiles` works on. */
@@ -160,20 +163,20 @@ export interface EditorFilesOptions {
 /** How long a create, rename or delete may take. */
 const PATH_DEADLINE_MS = 30_000;
 
-/** The hash a file's text has (its bytes, for a UTF-8 file). */
-export function hashText(text: string): string {
-	return createHash("sha256").update(text, "utf8").digest("hex");
+/** The hash a file's bytes have: what its machine's `sha256sum` says. */
+export function hashBytes(bytes: Uint8Array): string {
+	return createHash("sha256").update(bytes).digest("hex");
 }
+
+/** How a read decodes when nothing says otherwise: by what the file is, Shift_JIS on a tie. */
+export const DETECT: Decoding = { fallback: "shift_jis" };
 
 /**
  * What reading, writing and following files needs of where they are: a
  * `ToolchainRuntime` has it, so a container's files are read and written
  * the same way.
  */
-export type FilesRuntime = Pick<
-	ToolchainRuntime,
-	"exec" | "stat" | "readTextFile" | "readdir"
->;
+export type FilesRuntime = Pick<ToolchainRuntime, "exec" | "stat" | "readdir">;
 /** What the file tree's create, rename and delete need too: a machine's `Runtime`. */
 export type TreeRuntime = FilesRuntime &
 	Pick<Runtime, "makeDirectory" | "removeTree" | "realpath">;
@@ -184,6 +187,8 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 	 * was last read or written; `null`: not there.
 	 */
 	private readonly known = new Map<string, string | null>();
+	/** How each followed path is decoded when it is read again (`check`): as last read, or as last written. */
+	private readonly decodings = new Map<string, Decoding>();
 	private watched = new Set<string>();
 	/** Where the last read, write or tree act found the files (`resolve`). */
 	private held: Promise<R> | undefined;
@@ -228,9 +233,15 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 	 * The file's text; one over `confirmBytes` only with `large` (the person
 	 * said yes), and one over `atMost` bytes never (it is said to be large).
 	 */
-	async read(path: string, large = false, atMost?: number): Promise<FileRead> {
-		const read = await this.look(this.resolve, path, large, atMost);
+	async read(
+		path: string,
+		decoding: Decoding = DETECT,
+		large = false,
+		atMost?: number,
+	): Promise<FileRead> {
+		const read = await this.look(this.resolve, path, decoding, large, atMost);
 		await this.know(this.resolve, path, read);
+		this.decodings.set(path, decoding);
 		return read;
 	}
 
@@ -274,12 +285,14 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 					reason: now.slice("failed:".length) || "読み込めませんでした",
 				};
 			if (!request.force && now !== request.hash) return { kind: "changed" };
-			const full = (request.bom ? BOM : "") + request.text;
-			const bytes = Buffer.from(full, "utf8");
+			const encoded = encodeText(request.text, request.encoding, request.bom);
+			if (encoded.kind === "refused")
+				return { kind: "failed", reason: encoded.reason };
+			const bytes = encoded.bytes;
 			const result = await runtime.exec({
 				argv: ["/bin/sh", "-c", 'cat > "$1"', "sh", path],
 				stdin: bytes,
-				deadline: OperationDeadline.in(writeDeadlineMs(bytes.length)),
+				deadline: OperationDeadline.in(transferDeadlineMs(bytes.length)),
 				cancel: new CancellationToken(),
 				limits: PROBE_LIMITS,
 			});
@@ -292,8 +305,12 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 						"書き込めませんでした",
 				};
 			}
-			const hash = createHash("sha256").update(bytes).digest("hex");
+			const hash = hashBytes(bytes);
 			this.known.set(path, hash);
+			this.decodings.set(path, {
+				...(this.decodings.get(path) ?? DETECT),
+				encoding: request.encoding,
+			});
 			return {
 				kind: "written",
 				hash,
@@ -313,6 +330,8 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 		this.watched = new Set(paths);
 		for (const path of [...this.known.keys()])
 			if (!this.watched.has(path)) this.known.delete(path);
+		for (const path of [...this.decodings.keys()])
+			if (!this.watched.has(path)) this.decodings.delete(path);
 		for (const path of [...this.writes.keys()])
 			if (!this.watched.has(path) && !this.writing.has(path))
 				this.writes.delete(path);
@@ -723,7 +742,12 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 		}
 		if (was === now) return;
 		// A watched path is a loaded buffer: it was opened, large or not.
-		const read = await this.look(this.polled, path, true);
+		const read = await this.look(
+			this.polled,
+			path,
+			this.decodings.get(path) ?? DETECT,
+			true,
+		);
 		if (away()) return;
 		await this.know(this.polled, path, read);
 		this.options.onChange({ path, read });
@@ -795,9 +819,40 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 		);
 	}
 
+	/** The file's first `bytes` bytes, as they are, on its machine. */
+	private async bytesOf(
+		runtime: FilesRuntime,
+		path: string,
+		bytes: number,
+	): Promise<Buffer> {
+		const result = await runtime.exec({
+			argv: [
+				"/bin/sh",
+				"-c",
+				'exec head -c "$1" -- "$2"',
+				"sh",
+				String(bytes),
+				path,
+			],
+			deadline: OperationDeadline.in(transferDeadlineMs(bytes)),
+			cancel: new CancellationToken(),
+			limits: { ...PROBE_LIMITS, stdoutBytes: bytes },
+		});
+		if (result.code !== 0) {
+			const said = result.stderr.toString("utf8").trim();
+			throw new Error(
+				said
+					.replace(/^(?:\/bin\/)?sh: (?:\d+: )?/u, "")
+					.replace(/^head: /u, "") || "読み込めませんでした",
+			);
+		}
+		return result.stdout;
+	}
+
 	private async look(
 		at: () => Promise<R>,
 		path: string,
+		decoding: Decoding,
 		large: boolean,
 		atMost?: number,
 	): Promise<FileRead> {
@@ -816,13 +871,8 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 				)
 					return { kind: "large", bytes: size };
 				// A little more than its size, to tell a file that grew meanwhile.
-				const raw = await runtime.readTextFile(path, size + 4096);
-				if (raw.includes("\0") || raw.includes("�"))
-					return {
-						kind: "refused",
-						reason: "バイナリか UTF-8 ではないため開きません",
-					};
-				if (Buffer.byteLength(raw, "utf8") !== size) {
+				const bytes = await this.bytesOf(runtime, path, size + 4096);
+				if (bytes.length !== size) {
 					// It changed while it was read: again, with its size now.
 					if (tries < READ_TRIES) continue;
 					return {
@@ -830,12 +880,17 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 						reason: "読み込み中に変更されたため開きません",
 					};
 				}
-				const bom = raw.startsWith(BOM);
+				const decoded = decodeFile(bytes, decoding);
+				if (decoded.kind === "refused") return decoded;
 				return {
 					kind: "text",
-					text: bom ? raw.slice(BOM.length) : raw,
-					bom,
-					hash: hashText(raw),
+					text: decoded.text,
+					encoding: decoded.encoding,
+					bom: decoded.bom,
+					...(decoded.ambiguous === undefined
+						? {}
+						: { ambiguous: decoded.ambiguous }),
+					hash: hashBytes(bytes),
 				};
 			}
 		} catch (error: unknown) {
@@ -855,7 +910,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 	): Promise<void> {
 		switch (read.kind) {
 			case "text":
-				this.known.set(path, hashText((read.bom ? BOM : "") + read.text));
+				this.known.set(path, read.hash);
 				return;
 			case "absent":
 				this.known.set(path, null);

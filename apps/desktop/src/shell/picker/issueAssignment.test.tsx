@@ -20,6 +20,11 @@ import { worktreeDirectory } from "../../model/worktrees";
 import type { PickerValue } from "./PickerContext";
 import { PickerContext } from "./PickerContext";
 import { IssueAssignmentPicker } from "./IssueAssignmentPicker";
+import { hostPlatform } from "../../model/keyNotation";
+
+/** The platform's chord for the alternate choice (`picker:alternate`): Command on the Mac, Control off it. */
+const MAC = hostPlatform() === "mac";
+const CHORD = MAC ? { metaKey: true } : { ctrlKey: true };
 
 Element.prototype.scrollIntoView = vi.fn();
 afterEach(cleanup);
@@ -199,7 +204,7 @@ async function choose(dialogName: RegExp, rowName: string | RegExp) {
 async function answer(
   name: string | RegExp,
   text?: string,
-  modifiers: { metaKey?: boolean } = {},
+  modifiers: { metaKey?: boolean; ctrlKey?: boolean } = {},
 ) {
   const dialog = await screen.findByRole("dialog", { name });
   if (text !== undefined) {
@@ -332,14 +337,12 @@ describe("assigning an Issue", () => {
     const dialog = await screen.findByRole("dialog", {
       name: /example\/widget#128 のエージェント/u,
     });
-    fireEvent.keyDown(dialog, { key: "Meta", metaKey: true });
+    fireEvent.keyDown(dialog, { key: MAC ? "Meta" : "Control", ...CHORD });
     expect(
       screen.getByRole("option", { name: /Claude/u }),
     ).not.toHaveTextContent(/TUI|GUI/u);
-    fireEvent.keyUp(dialog, { key: "Meta", metaKey: false });
-    await answer(/example\/widget#128 のエージェント/u, undefined, {
-      metaKey: true,
-    });
+    fireEvent.keyUp(dialog, { key: MAC ? "Meta" : "Control" });
+    await answer(/example\/widget#128 のエージェント/u, undefined, CHORD);
 
     await vi.waitFor(() => {
       expect(assignIssue).toHaveBeenCalledWith(

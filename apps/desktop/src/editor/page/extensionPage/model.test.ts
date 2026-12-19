@@ -619,12 +619,13 @@ describe("a code or diff view's keys (XT9, XV1)", () => {
     source: { text: "x" },
   };
 
-  it("takes the keys by <Tab>; <D-c> copies its selection, the rest go to its engine", () => {
+  it("takes the keys by <Tab>; every other key goes to its engine, its copy too", () => {
     const s = page([files(tree), diff, code]);
     const inDiff = keys(s, ["<Tab>"]);
     expect(inDiff.state.region).toBe("file");
+    // The Editor's copy is the engine's (`ViewPort.copy`), on its keys.
     expect(pageKey(inDiff.state, "<D-c>").effects).toEqual([
-      { type: "copy", region: "file" },
+      { type: "view", region: "file", key: "<D-c>" },
     ]);
     expect(pageKey(inDiff.state, "i").effects).toEqual([
       { type: "view", region: "file", key: "i" },
@@ -663,7 +664,6 @@ describe("a code or diff view's keys (XT9, XV1)", () => {
     const question = helpQuestion(s, [{ label: "Comment", detail: "c" }]);
     expect(question.choices.map((c) => c.detail)).toEqual([
       "c",
-      "<D-c>",
       "<Tab> <S-Tab>",
     ]);
   });

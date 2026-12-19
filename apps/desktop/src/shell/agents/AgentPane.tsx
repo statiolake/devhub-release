@@ -7,14 +7,19 @@ import type {
 import { runningAgentSurfaces } from "../components/shell/surfacePool";
 import { useModel } from "../model/documentModel";
 import {
-  agentFailureSummary,
-  agentFailureTitle,
-} from "../../model/agentFailureWords";
+  agentFailureKey,
+  agentFailureNotice,
+} from "../../model/agentFailureNotice";
+import { useAgentsPart } from "./AgentsContext";
 import { TerminalSurface } from "../terminal/TerminalSurface";
 import { InjectionStatus } from "../components/shell/InjectionStatus";
 import { SmartButtons } from "./SmartButtons";
 import { ConversationPane } from "./ConversationPane";
 import { ComposerFooterExtra } from "../conversation/BackgroundTasks";
+import { usePageNotices } from "../pageNotices/registry";
+import { usePageDrop } from "../pageDrops/registry";
+import { agentDrop } from "../pageDrops/agentDrop";
+import { shellBridge } from "../window/bridge";
 
 /**
  * The running Agents this pane holds, mounted; the one on screen shown.
@@ -31,6 +36,7 @@ import { ComposerFooterExtra } from "../conversation/BackgroundTasks";
  */
 export function AgentPane({
   activeKey,
+  page,
   presentation,
   holds,
   footerExtra,
@@ -40,6 +46,13 @@ export function AgentPane({
    * them", which is every moment this region is not drawn at all.
    */
   readonly activeKey: string | undefined;
+  /**
+   * The Agent whose page this is (`agent:<id>`), in view or not: its page
+   * notices are declared for as long as the page is made
+   * (`docs/page-notices.md`), and the pool's other Agents declare none.
+   * Absent: a region that is no Agent's page.
+   */
+  readonly page?: string;
   /**
    * Which Agents this region draws: the terminal Agents (the Agents region)
    * or the GUI Agents' conversations (the conversations region). The window
@@ -100,9 +113,17 @@ export function AgentPane({
           `agent:${agent.id}` === activeKey &&
           agent.presentation === presentation,
       );
+      const owner = agents.find(
+        (agent) =>
+          `agent:${agent.id}` === page && agent.presentation === presentation,
+      );
       return {
         pool,
         active,
+        owner,
+        activeWorkspace: snapshot.workspaces.find((workspace) =>
+          workspace.agents.some((agent) => agent.id === active?.id),
+        )?.id,
         stored:
           active === undefined
             ? undefined
@@ -112,7 +133,7 @@ export function AgentPane({
     },
   );
   if (view === undefined) return null;
-  const { pool, active, stored, appearance } = view;
+  const { pool, active, owner, activeWorkspace, stored, appearance } = view;
   return (
     <div className="agent-pane" hidden={active === undefined}>
       {pool.map((surface) => (
@@ -137,6 +158,7 @@ export function AgentPane({
                 apiBilling={surface.apiBilling}
                 apiAsk={surface.apiAsk}
                 hidden={surface.key !== activeKey}
+                ownsNotices={surface.key === page}
                 filesHere={surface.filesHere}
               />
             </ComposerFooterExtra.Provider>
@@ -153,11 +175,52 @@ export function AgentPane({
           )}
         </div>
       ))}
+      {owner ? <FailureNotice key={owner.id} agent={owner} /> : null}
       {active ? (
-        <OverThePane key={active.id} agent={active} stored={stored} />
+        <OverThePane
+          key={active.id}
+          agent={active}
+          workspaceId={activeWorkspace}
+          stored={stored}
+        />
       ) : null}
     </div>
   );
+}
+
+/**
+ * Why the page's Agent stopped, with what can be done about it: the trouble
+ * of its page, its page notice (`model/agentFailureNotice.ts`), declared
+ * while the page is made, in view or not; its Sidebar row marks it too
+ * (`agentNote`).
+ */
+function FailureNotice({ agent }: { readonly agent: AgentWire }) {
+  const answer = useAgentsPart("answerAgentFailure");
+  const reportFailure = useAgentsPart("reportFailure");
+  const failure =
+    agent.failure === undefined
+      ? undefined
+      : agentFailureNotice(agent, agent.failure);
+  usePageNotices(
+    `agent:${agent.id}`,
+    failure === undefined
+      ? []
+      : [
+          {
+            key: agentFailureKey(agent.id),
+            level: "error",
+            summary: failure.summary,
+            detail: failure.detail,
+            actions: failure.remedies.map(({ remedy, label }) => ({
+              label,
+              run: () => {
+                answer(agent.id, remedy).catch(reportFailure);
+              },
+            })),
+          },
+        ],
+  );
+  return null;
 }
 
 /**
@@ -170,26 +233,31 @@ export function AgentPane({
  */
 function OverThePane({
   agent: active,
+  workspaceId,
   stored,
 }: {
   readonly agent: AgentWire;
+  /** The Workspace the Agent is in. */
+  readonly workspaceId: string | undefined;
   /** Where main remembers this presentation's Smart Buttons were put. */
   readonly stored: SmartButtonsSpotWire | undefined;
 }) {
+  // A drop on the Agent's page: into its input, files from the OS asked
+  // about first (`pageDrops/agentDrop.ts`).
+  if (workspaceId === undefined)
+    throw new Error(`Agent ${active.id} on screen is in no Workspace`);
+  usePageDrop(
+    agentDrop({
+      workspaceId,
+      place: (workspace, paths, canAttach) =>
+        shellBridge().placeDroppedFiles(workspace, paths, canAttach),
+    }),
+  );
   return (
     <>
-      {/* Why this Agent stopped, in a line along the top of its pane: the
-          state of this place. The failure itself, with what can be done
-          about it, is main's toast (`agentFailureNotices.ts`). */}
-      {active.failure ? (
-        <p className="mac agent-failure-note" role="status">
-          <strong>{agentFailureTitle(active.failure.code)}</strong>{" "}
-          {agentFailureSummary(active.failure.code)}
-        </p>
-      ) : null}
       <InjectionStatus agent={active} />
       {/* After the status, so a terminal's buttons can stand on it. Not over
-          a failure: the failure's toast offers what can be done then. */}
+          a failure: the failure's notice offers what can be done then. */}
       {active.failure === undefined ? (
         <SmartButtons agent={active} stored={stored} />
       ) : null}

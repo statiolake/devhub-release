@@ -9,10 +9,12 @@
  *   `request()`; the page asks once typing has stopped for 75 ms, and a
  *   new request supersedes the last (its `$/cancelRequest`). A macro,
  *   `:normal` and `.` ask nothing.
- * - **The keys.** `<Tab>` accepts it (`insert/basic.ts`); `<D-Right>`
- *   accepts a word of it; `<M-]>` `<D-]>` show the next item and `<M-[>`
- *   `<D-[>` the previous one (asking when none is shown); `<C-]>`
- *   dismisses it.
+ * - **The keys.** `<Tab>` accepts it (`insert/basic.ts`); on the Mac
+ *   `<D-Right>` accepts a word of it (on Windows and Linux `<C-Right>` is
+ *   insert mode's WORD forward, so no key does: a person binds
+ *   `insert:inlineAcceptWord`); `<M-]>` show the next item and `<M-[>` the
+ *   previous one (asking when none is shown), and on the Mac `<D-]>`
+ *   `<D-[>` too; `<C-]>` dismisses it.
  * - **Cancelled** by a move (an input that moved the primary cursor without
  *   typing), by a second cursor and by leaving insert mode: the ghost text
  *   goes and its request is cancelled.
@@ -23,7 +25,12 @@
 
 import type { HookContext, InsertContext, Pos } from "../context";
 import { noLanguageServer } from "../languageFeatures";
-import { defineHook, defineInsertAction, defineState } from "../registry";
+import {
+  defineHook,
+  defineInsertAction,
+  defineState,
+  onMac,
+} from "../registry";
 import { acceptedLog } from "./completion";
 
 /**
@@ -56,7 +63,7 @@ export function acceptInline(
 
 export const inlineAcceptWord = defineInsertAction({
   id: "inlineAcceptWord",
-  keys: ["<D-Right>"],
+  keys: [onMac("<D-Right>")],
   modes: ["insert"],
   run(ctx) {
     if (!acceptInline(ctx, "word")) ctx.logAs([]);
@@ -76,7 +83,7 @@ function cycle(ctx: InsertContext, by: 1 | -1): void {
 
 export const inlineNext = defineInsertAction({
   id: "inlineNext",
-  keys: ["<M-]>", "<D-]>"],
+  keys: ["<M-]>", onMac("<D-]>")],
   modes: ["insert"],
   run: (ctx) => {
     cycle(ctx, 1);
@@ -85,7 +92,7 @@ export const inlineNext = defineInsertAction({
 
 export const inlinePrevious = defineInsertAction({
   id: "inlinePrevious",
-  keys: ["<M-[>", "<D-[>"],
+  keys: ["<M-[>", onMac("<D-[>")],
   modes: ["insert"],
   run: (ctx) => {
     cycle(ctx, -1);

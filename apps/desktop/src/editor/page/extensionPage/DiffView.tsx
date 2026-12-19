@@ -13,6 +13,7 @@
  * view zones under their line, in the UI font (`viewParts.tsx`).
  */
 
+import { Failure } from "../../../shell/components/shell/SurfaceState";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type {
   DiffViewNode,
@@ -67,13 +68,8 @@ export default function DiffView({
         : undefined;
   if (problem !== undefined || !("text" in before) || !("text" in after)) {
     return (
-      <div
-        className="devhub-extension-page-status"
-        data-kind="failed"
-        role="alert"
-      >
-        {problem}
-      </div>
+      // Nothing to show in the view: the view's own state, in its place.
+      <Failure summary={problem ?? "このビューのテキストがありません。"} />
     );
   }
   return node.layout === "inline" ? (
@@ -279,7 +275,7 @@ function InlineDiff({ page, region, node, oldText, newText }: Props) {
   };
   return (
     <>
-      <ViewRefused keys={keys} />
+      <ViewRefused region={region} keys={keys} />
       <div
         ref={host}
         className="devhub-view-editor"
@@ -333,7 +329,7 @@ function SideBySideDiff({ page, region, node, oldText, newText }: Props) {
       hideUnchangedRegions: { enabled: false },
     });
     made.setModel({ original, modified });
-    // The side the mouse last selected in is the one `<D-c>` copies.
+    // The side the mouse last selected in is the one the Editor's copy copies.
     let last: monaco.editor.ICodeEditor = made.getModifiedEditor();
     const sides: [Side, monaco.editor.ICodeEditor][] = [
       ["old", made.getOriginalEditor()],
@@ -427,7 +423,7 @@ function SideBySideDiff({ page, region, node, oldText, newText }: Props) {
       wanted === side ? line : undefined;
   return (
     <>
-      <ViewRefused keys={keys} />
+      <ViewRefused region={region} keys={keys} />
       <div
         ref={host}
         className="devhub-view-editor"

@@ -10,6 +10,8 @@
  * file of the person's leaves for a site without them seeing which.
  */
 
+import { DEVHUB_FOLDER } from "./devhubFolder.js";
+
 /** Whether a file an Agent names for a page is the person's to approve each time, or the Agent's to send. */
 export type BrowserFileSending = "ask" | "agent";
 
@@ -45,6 +47,7 @@ export function fileSendingLabel(sending: BrowserFileSending): string {
 
 /**
  * Where a download of an Agent's act is saved, relative to its Workspace's
- * folder: beside the Workspace's own DevHub files (`.devhub/settings.toml`).
+ * folder: beside the Workspace's own DevHub files (`model/devhubFolder.ts`:
+ * kept out of git).
  */
-export const AGENT_DOWNLOADS = ".devhub/downloads";
+export const AGENT_DOWNLOADS = `${DEVHUB_FOLDER}/downloads`;

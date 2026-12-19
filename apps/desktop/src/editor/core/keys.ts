@@ -6,6 +6,7 @@
  */
 
 export {
+  ACT_KEYS,
   CHAR_KEY,
   CHAR_NAMES,
   COMMIT_KEY,

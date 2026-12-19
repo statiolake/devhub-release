@@ -207,6 +207,12 @@ export function agentActionsBridge(): AgentActionsBridge {
 				agentId,
 				actionId,
 			) as Promise<AppOutcome>,
+		answerAgentFailure: (agentId, remedy) =>
+			ipcRenderer.invoke(
+				CHANNELS.answerAgentFailure,
+				agentId,
+				remedy,
+			) as Promise<void>,
 	};
 }
 

@@ -19,7 +19,7 @@ import {
   noFloats,
   noLanguageFeatures,
   noPrompts,
-  noSymbolPicker,
+  noPickers,
 } from "../../languageFeatures";
 import { lastSearch } from "../../search";
 
@@ -246,7 +246,7 @@ describe("editor.incremental_command preview", () => {
       language: { id: "plaintext" },
       features: noLanguageFeatures,
       floats: noFloats,
-      symbols: noSymbolPicker,
+      pickers: noPickers,
       prompts: noPrompts,
     };
     const registry = services.registry;

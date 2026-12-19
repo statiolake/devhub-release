@@ -65,6 +65,7 @@ export function lineFeatures(
             ...(item.description === undefined
               ? {}
               : { documentation: item.description }),
+            ...(item.disabled === true ? { disabled: true } : {}),
           }));
           return { items, incomplete: true };
         },

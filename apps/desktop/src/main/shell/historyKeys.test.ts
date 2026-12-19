@@ -47,7 +47,7 @@ function historyDirectionFor(
 	if (read.kind !== "key") return undefined;
 	const found = new MainKeymap(
 		[],
-		platform === "darwin" ? "mac" : "other",
+		platform === "darwin" ? "mac" : platform === "win32" ? "windows" : "linux",
 	).lookup([read.key], regionOf(surface));
 	if (found.kind !== "binding") return undefined;
 	if (found.binding.command === "navigate_back") return "back";

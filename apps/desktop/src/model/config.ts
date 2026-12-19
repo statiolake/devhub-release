@@ -47,11 +47,7 @@ import {
   isSmartButtonTrigger,
   type AgentActionTrigger,
 } from "./agentActions.js";
-import {
-  checkKeybindings,
-  type BindingPlatform,
-  type KeybindingSpec,
-} from "./keybindings.js";
+import { checkKeybindings, type KeybindingSpec } from "./keybindings.js";
 import {
   dateTemplateAmbiguity,
   dateTemplateBracketsBalance,
@@ -2283,13 +2279,6 @@ function validateThemes(themes: readonly CustomThemeConfig[]): void {
   }
 }
 
-/** The platform the defaults a file is checked against are for. */
-function bindingPlatform(): BindingPlatform {
-  return typeof process !== "undefined" && process.platform === "darwin"
-    ? "mac"
-    : "other";
-}
-
 /**
  * The keyboard, as a set rather than one entry at a time.
  *
@@ -2300,7 +2289,7 @@ function bindingPlatform(): BindingPlatform {
  * rather than discovering it by pressing a key that does nothing.
  */
 function validateKeybindings(keybindings: readonly KeybindingSpec[]): void {
-  const problem = checkKeybindings(keybindings, bindingPlatform())[0];
+  const problem = checkKeybindings(keybindings)[0];
   if (!problem) return;
   throw new ConfigError({
     code:
@@ -2314,14 +2303,17 @@ function validateKeybindings(keybindings: readonly KeybindingSpec[]): void {
   });
 }
 
-/** `[[keybindings]]`, read: `keys`, `in` (one place or a list), `command`, `args`. */
+/**
+ * `[[keybindings]]`, read: `keys`, `in` (one place or a list), `on` (one
+ * platform or a list; none: every one), `command`, `args`.
+ */
 function keybindingsFromValue(value: unknown): readonly KeybindingSpec[] {
   if (value === undefined) return [];
   if (!Array.isArray(value)) fail("invalid_type", "keybindings");
   return (value as unknown[]).map((raw, index) => {
     const path = `keybindings[${String(index)}]`;
     const entry = requireTable(raw, path);
-    checkKeys(entry, ["keys", "in", "command", "args"], path);
+    checkKeys(entry, ["keys", "in", "on", "command", "args"], path);
     const keys = entry["keys"];
     if (typeof keys !== "string") fail("invalid_type", `${path}.keys`);
     const command = entry["command"];
@@ -2331,23 +2323,42 @@ function keybindingsFromValue(value: unknown): readonly KeybindingSpec[] {
       typeof where === "string" ? [where] : Array.isArray(where) ? where : null;
     if (places === null || !places.every((p) => typeof p === "string"))
       fail("invalid_type", `${path}.in`);
+    const on = entry["on"];
+    const platforms =
+      on === undefined
+        ? undefined
+        : typeof on === "string"
+          ? [on]
+          : Array.isArray(on)
+            ? on
+            : null;
+    if (
+      platforms === null ||
+      (platforms !== undefined &&
+        !platforms.every((p) => typeof p === "string"))
+    )
+      fail("invalid_type", `${path}.on`);
     const args = entry["args"] ?? [];
     if (!Array.isArray(args) || !args.every((a) => typeof a === "string"))
       fail("invalid_type", `${path}.args`);
     return {
       keys: keys as string,
       in: places as string[],
+      ...(platforms === undefined ? {} : { on: platforms as string[] }),
       command: command as string,
       args: args as string[],
     };
   });
 }
 
-/** One binding as the file writes it: `in` a string when it is one place. */
+/** One binding as the file writes it: `in` and `on` a string when they are one. */
 function keybindingToTable(spec: KeybindingSpec): Record<string, unknown> {
   return {
     keys: spec.keys,
     in: spec.in.length === 1 ? spec.in[0] : [...spec.in],
+    ...(spec.on === undefined
+      ? {}
+      : { on: spec.on.length === 1 ? spec.on[0] : [...spec.on] }),
     command: spec.command,
     ...(spec.args.length === 0 ? {} : { args: [...spec.args] }),
   };

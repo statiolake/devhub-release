@@ -47,7 +47,6 @@ import {
   setBroadcast,
   type WorkspaceLayout,
   splitPlace,
-  edgeSplit,
   fixSize,
 } from "./layoutTree.js";
 
@@ -1010,89 +1009,6 @@ describe("a split: as asked, a narrow one stacked", () => {
     );
   });
 
-  it("a pane along the tab's edge is never a split's target: a split from it goes beside the pane with the most room", () => {
-    // A 30-column tree at the left of a 90-column terminal.
-    const beside = edgeSplit(
-      single(term(0)),
-      "rsplit0",
-      "left",
-      term(1),
-      { cells: 30, focus: true },
-      area,
-    );
-    expect(splitPlace(beside, "rsplit1", "right", 0.5, area)).toEqual({
-      of: "rsplit0",
-      direction: "right",
-    });
-    expect(splitPlace(beside, "rsplit1", "down", 0.5, area)).toEqual({
-      of: "rsplit0",
-      direction: "down",
-    });
-    // Where that pane is too narrow to divide sideways, it is stacked on.
-    const narrow = { cols: 50, rows: 40, least: { cols: 20 } };
-    expect(splitPlace(beside, "rsplit1", "right", 0.5, narrow)).toEqual({
-      of: "rsplit0",
-      direction: "down",
-    });
-    // Alone in its tab, it is the one there is.
-    const alone = remove(beside, "rsplit0")!;
-    expect(splitPlace(alone, "rsplit1", "right", 0.5, area)).toEqual({
-      of: "rsplit1",
-      direction: "right",
-    });
-    // Read back from the state file, it is still the side pane.
-    expect(
-      leaves(readLayout(JSON.parse(JSON.stringify(beside)))!).find(
-        (one) => one.id === "rsplit1",
-      )?.side,
-    ).toBe(true);
-  });
-
-  it("a pane along the edge takes its room from every pane in proportion and gives it back exactly", () => {
-    // [0 | 1] at 2 : 1, then [2 / 3] stacked: the tree comes and goes
-    // over and over, and the tab is what it was each time.
-    const two = split(single(term(0)), "rsplit0", "right", term(1), {
-      focus: true,
-      share: 1 / 3,
-    });
-    const before = split(two, "rsplit1", "down", term(2), { focus: true });
-    const tree = { id: "rtree0001", of: "editor" } as const;
-    let now = before;
-    for (let n = 0; n < 5; n += 1) {
-      const shown = edgeSplit(
-        now,
-        now.tabs[0]!.focused,
-        "left",
-        tree,
-        { cells: 30, focus: true },
-        area,
-      );
-      const cells = layOut(shown, area);
-      const at = (id: string) => cells.find((one) => one.id === id)!;
-      expect([at(tree.id).left, at(tree.id).width]).toEqual([0, 30]);
-      expect(at(tree.id).height).toBe(area.rows);
-      // The others keep their proportion: 2 : 1 of the 90 left.
-      expect([at("rsplit0").width, at("rsplit1").width]).toEqual([60, 30]);
-      expect(leaves(shown).find((one) => one.id === tree.id)?.side).toBe(true);
-      now = remove(shown, tree.id)!;
-      expect(now.tabs[0]!.root).toEqual(before.tabs[0]!.root);
-    }
-    // A tab that is a column of panes is wrapped, and unwrapped as it was.
-    const column = split(single(term(0)), "rsplit0", "down", term(1), {
-      focus: true,
-    });
-    const shown = edgeSplit(
-      column,
-      "rsplit1",
-      "left",
-      tree,
-      { cells: 30, focus: false },
-      area,
-    );
-    expect(shown.tabs[0]!.focused).toBe("rsplit1");
-    expect(remove(shown, tree.id)!.tabs[0]!.root).toEqual(column.tabs[0]!.root);
-  });
-
   it("an area nobody measured has no minimum", () => {
     expect(
       splitPlace(single(term(0)), "rsplit0", "right", 0.5, {
@@ -1114,18 +1030,30 @@ describe("a fixed pane keeps its size whatever becomes of the others", () => {
   const tree = { id: "rtree0001", of: "editor" } as const;
   const widths = (layout: WorkspaceLayout, at = area) =>
     Object.fromEntries(layOut(layout, at).map((one) => [one.id, one.width]));
-  /** The tree (30 columns, fixed) left of a and b, side by side. */
-  const three = () =>
-    edgeSplit(
-      split(single(t("a")), "a", "right", t("b"), { focus: true }),
-      "a",
-      "left",
-      tree,
-      { cells: 30, focus: false },
-      area,
-    );
+  /** A pane fixed at 30 columns left of a and b, side by side. */
+  const three = (): WorkspaceLayout => ({
+    active: 0,
+    tabs: [
+      {
+        focused: "b",
+        root: {
+          kind: "split",
+          axis: "row",
+          children: [
+            // 30 of 120 columns beside the 1 : 1 of a and b.
+            {
+              node: { kind: "pane", ...tree, fixed: { width: 300 } },
+              weight: 2 / 3,
+            },
+            { node: { kind: "pane", ...t("a") }, weight: 1 },
+            { node: { kind: "pane", ...t("b") }, weight: 1 },
+          ],
+        },
+      },
+    ],
+  });
 
-  it("the file tree comes fixed: panes made, closed, evened and the window resized leave its width", () => {
+  it("a fixed pane: panes made, closed, evened and the window resized leave its width", () => {
     let layout = three();
     expect(leaves(layout).find((one) => one.id === tree.id)?.fixed).toEqual({
       width: 300,
@@ -1182,7 +1110,7 @@ describe("a fixed pane keeps its size whatever becomes of the others", () => {
     const freed = fixSize(fixed, "a", "toggle", area);
     expect(leaves(freed).find((one) => one.id === "a")?.fixed).toBeUndefined();
     expect(widths(freed)).toEqual(widths(two));
-    // The tree freed keeps its 30 columns, and shares by them from now on:
+    // The pane freed keeps its 30 columns, and shares by them from now on:
     // 30 : 45 of 120 once a is gone.
     const tree3 = fixSize(three(), tree.id, "off", area);
     expect(widths(tree3)).toEqual({ [tree.id]: 30, a: 45, b: 45 });
@@ -1191,7 +1119,7 @@ describe("a fixed pane keeps its size whatever becomes of the others", () => {
 
   it("the edges: a window too narrow takes from the fixed panes, which come back; all fixed share by weight", () => {
     const layout = three();
-    // 50 columns: a and b keep their 20 each, the tree gives way to 10.
+    // 50 columns: a and b keep their 20 each, the fixed pane gives way to 10.
     expect(widths(layout, { ...area, cols: 50 })).toEqual({
       [tree.id]: 10,
       a: 20,

@@ -28,6 +28,7 @@
 
 import { expect } from "vitest";
 import { builtinRegistry } from "../builtins";
+import type { Platform } from "../../../model/keyNotation";
 import type { OptionValue } from "../context";
 import { Engine, type Executor } from "../engine";
 import {
@@ -104,6 +105,12 @@ export interface VimOptions {
     readonly keys: string;
     readonly command: string;
   }[];
+  /**
+   * The platform the built-in registry's keys are for (`builtinRegistry`).
+   * Default: the Mac, whose keys the tests are written in; a test of
+   * another platform's keys names it.
+   */
+  readonly platform?: Platform;
   /** What runs DevHub's, an extension's or the person's command from a binding. */
   readonly commands?: BoundCommands;
   /** Main's global settings layers (`createEngine`'s `settings`): `--persist` and the run's values. */
@@ -152,9 +159,9 @@ export class Vim {
       });
       return;
     }
-    const registry = (options.registry ?? builtinRegistry()).with(
-      options.entries ?? [],
-    );
+    const registry = (
+      options.registry ?? builtinRegistry(options.platform ?? "mac")
+    ).with(options.entries ?? []);
     const person =
       options.bindings || options.taken
         ? registry.withBindings(

@@ -1253,7 +1253,6 @@ describe("observed Project workflows", () => {
 			title: "公開に進んでよいか",
 			markdown: REVIEW_BODY,
 			agentId: WORKER,
-			screeningBy: WORKER,
 		});
 		// The leader's screening turn ends on its verdict.
 		const release = (id: number) => {
@@ -1598,7 +1597,6 @@ describe("observed Project workflows", () => {
 			title: "公開に進んでよいか",
 			markdown: BODY,
 			agentId: WORKER,
-			screeningBy: WORKER,
 		});
 		// A step's approval is the master's alone (statiolake/project-items#349):
 		// no screener, no leader's screening; a body with no evidence
@@ -1633,7 +1631,6 @@ describe("observed Project workflows", () => {
 				title: "公開に進んでよいか",
 				markdown: REVIEW_BODY,
 				agentId: WORKER,
-				screeningBy: WORKER,
 			}),
 		).toThrow(
 			/工程 \(承認の段\) のないタスクなので、--step deliverable は付けられません/u,
@@ -1646,7 +1643,6 @@ describe("observed Project workflows", () => {
 			title: "公開に進んでよいか",
 			markdown: REVIEW_BODY,
 			agentId: WORKER,
-			screeningBy: WORKER,
 		});
 		expect(plain.service.escalation(asked.id)).not.toHaveProperty("step");
 	});
@@ -2050,6 +2046,13 @@ describe("a task", () => {
 		run.service.observe();
 		expect(isDraft(run.service.escalation(one.id)!)).toBe(true);
 		run.status(WORKER, "idle");
+		// Screened on its way up, then released to the board.
+		expect(escalationState(run.service.escalation(one.id)!)).toBe("screening");
+		run.service.screen(one.id, {
+			verdict: "release",
+			by: "leader-1",
+			reason: "他人への連絡",
+		});
 		expect(escalationState(run.service.escalation(one.id)!)).toBe("open");
 		// The router takes its turns (the screening): no devhub_bug of its own.
 		run.status(ORCH, "working");
@@ -2080,11 +2083,7 @@ describe("a task", () => {
 		expect(filed(run.service, task.id)).not.toBe("answer");
 		// Raised again: a new number, a draft shown at the next pass (its
 		// member stopped), to the leader's screening; it stands however long.
-		const again = run.service.reraiseEscalation(
-			one.id,
-			{ title: "書き直した題", markdown: "書き直した本文" },
-			WORKER,
-		);
+		const again = run.service.reraiseEscalation(one.id, WORKER);
 		expect(again.id).toBeGreaterThan(one.id);
 		expect(isDraft(run.service.escalation(again.id)!)).toBe(true);
 		// Shown once the leader's turn on the task (its notices) is over.
@@ -2153,7 +2152,6 @@ describe("a task", () => {
 			title: "トークンが要る",
 			markdown: BODY,
 			agentId: WORKER,
-			screeningBy: WORKER,
 		});
 		first.later(3 * 60 * 60_000);
 		first.service.observe();
@@ -2370,7 +2368,6 @@ describe("a task", () => {
 			title: "トークンが要る",
 			markdown: BODY,
 			agentId: WORKER,
-			screeningBy: WORKER,
 		});
 		const before = run.to.length;
 		// Its member's turn ends: shown, to the screening; the leader is
@@ -3066,8 +3063,8 @@ describe("the person's words", () => {
 
 	it("an answer goes while off, as in full", async () => {
 		const run = world();
-		run.service.setMode("off");
 		const task = run.service.newTask({ title: "移行" });
+		// Shown before off (off pauses its screening, as every one's).
 		const one = run.service.raise({
 			origin: "leader",
 			kind: "question",
@@ -3076,6 +3073,8 @@ describe("the person's words", () => {
 			title: "q",
 			markdown: BODY,
 		});
+		run.service.observe();
+		run.service.setMode("off");
 		await run.service.answer(one.id, YES_REPLY, YES_REPLY);
 		expect(run.sent.map(withoutMemory)).toEqual([
 			`!1 「${YES_REPLY}」\n${answerAbout({ id: task.id, title: "移行" }, 1, "q")}\n推奨どおり: 推奨どおりに進める`,
@@ -5877,7 +5876,6 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			title: "本番の移行を実行してよいか",
 			markdown: BODY,
 			agentId: WORKER,
-			screeningBy: WORKER,
 		});
 		// The loop screens it on its next pass, at full's cap.
 		run.service.observe();
@@ -6065,7 +6063,6 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 			title: "今夜移行するか",
 			markdown: BODY,
 			agentId: WORKER,
-			screeningBy: WORKER,
 		});
 		for (let pass = 0; pass < 3; pass += 1) {
 			run.service.observe();
@@ -6717,7 +6714,6 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				title: "r",
 				markdown: REVIEW_BODY,
 				agentId: `a0${"0".repeat(31)}`,
-				screeningBy: `a0${"0".repeat(31)}`,
 			});
 			await settle();
 			run.later(0);
@@ -6809,7 +6805,6 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 								title: `r${String(step)}`,
 								markdown: REVIEW_BODY,
 								agentId: agent,
-								screeningBy: agent,
 							});
 						break;
 					}
@@ -7141,7 +7136,6 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 							title: "トークンが要る",
 							markdown: BODY,
 							agentId: WORKER,
-							screeningBy: WORKER,
 						},
 			);
 			run.status(WORKER, "idle");
@@ -7233,7 +7227,6 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 				title: "トークンが要る",
 				markdown: BODY,
 				agentId: OTHER,
-				screeningBy: OTHER,
 			});
 			run.status(OTHER, "idle");
 			run.service.screen(one.id, {
@@ -7769,11 +7762,7 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 							)
 							.at(-1);
 						if (free && withdrawn !== undefined && random(2) === 0) {
-							const form = {
-								title: `t${String(step)}`,
-								markdown: `m${String(step)}`,
-							};
-							const again = run.service.reraiseEscalation(withdrawn.id, form);
+							const again = run.service.reraiseEscalation(withdrawn.id);
 							expect(
 								{
 									kind: again.kind,
@@ -7786,8 +7775,8 @@ describe("never swallowed: a DevHub bug is the person's, as a rule-based escalat
 								`step ${String(step)}: !${String(again.id)} reraised from !${String(withdrawn.id)}`,
 							).toEqual({
 								kind: withdrawn.kind,
-								title: form.title,
-								markdown: form.markdown,
+								title: withdrawn.title,
+								markdown: withdrawn.question.markdown,
 								options: withdrawn.question.options,
 								recommendation: withdrawn.recommendation,
 								links: withdrawn.links,
@@ -8819,7 +8808,6 @@ describe("closed escalations: removed from the store, nothing kept", () => {
 			title: "期限を月曜にする",
 			markdown: BODY,
 			agentId: WORKER,
-			screeningBy: WORKER,
 		});
 		await run.service.answerFor(asked.id, "はい", {
 			agentId: "handler-1",
@@ -8846,7 +8834,6 @@ describe("screening: the leader's turn, its verdicts and the named wrong turns",
 			title: "本番の移行",
 			markdown,
 			agentId: WORKER,
-			screeningBy: WORKER,
 		});
 	};
 
@@ -8918,18 +8905,17 @@ describe("screening: the leader's turn, its verdicts and the named wrong turns",
 			links: [LINK],
 		});
 		run.service.withdraw(one.id, "取り下げ");
-		const form = {
-			title: "本番の移行 (CI 通過後)",
-			markdown: `${BODY}\nCI も通った。進めてよいか`,
-		};
-		const again = run.service.reraiseEscalation(one.id, form);
+		const again = run.service.reraiseEscalation(one.id);
 		run.service.observe();
 		const shown = run.service.board().find((each) => each.id === again.id);
 		expect(shown).toMatchObject({
 			state: "open",
 			kind: "question",
-			title: form.title,
-			question: { markdown: form.markdown, options: ["進める", "待つ"] },
+			title: one.title,
+			question: {
+				markdown: one.question.markdown,
+				options: ["進める", "待つ"],
+			},
 			recommendation,
 			links: [LINK],
 		});
@@ -8967,7 +8953,6 @@ describe("screening: the leader's turn, its verdicts and the named wrong turns",
 			title: "鍵",
 			markdown: BODY,
 			agentId: WORKER,
-			screeningBy: WORKER,
 		});
 		run.service.observe();
 		expect(escalationState(run.service.escalation(second.id)!)).toBe("draft");
@@ -8998,7 +8983,6 @@ describe("a worker's escalation: the router judges it before the person sees it"
 			title: "本番の移行を実行してよいか",
 			markdown: REVIEW_BODY,
 			agentId: WORKER,
-			screeningBy: WORKER,
 		});
 	};
 	/** The screening leader turn releases `id` to the person's board. */
@@ -9346,7 +9330,6 @@ describe("a worker's escalation: the router judges it before the person sees it"
 			title: "本番の移行を実行してよいか",
 			markdown: REVIEW_BODY,
 			agentId: WORKER,
-			screeningBy: WORKER,
 		});
 		run.status(ORCH, "idle");
 		expect(lines()).toBe(0);
@@ -9361,7 +9344,8 @@ describe("a worker's escalation: the router judges it before the person sees it"
 	it("is held off the person's board, and the task is not 回答待ち", () => {
 		const run = world();
 		const one = raised(run);
-		expect(one.screening).toEqual({ by: WORKER });
+		// Raised here by no agent: its screening names no raiser.
+		expect(one.screening).toEqual({ by: "外部の呼び出し元" });
 		expect(escalationState(one)).toBe("screening");
 		expect(isOpen(one)).toBe(false);
 		const wire = escalationWire(one);
@@ -9512,7 +9496,6 @@ describe("a worker's escalation: the router judges it before the person sees it"
 			title: "名前を決める",
 			markdown: BODY,
 			agentId: WORKER,
-			screeningBy: WORKER,
 		});
 		run.service.observe();
 		expect(run.sent.join("\n")).toContain("[devhub.screening]");
@@ -11780,7 +11763,6 @@ describe("the watch on working members: waiting where it should not", () => {
 			title: "トークンが要る",
 			markdown: BODY,
 			agentId: WORKER,
-			screeningBy: WORKER,
 		});
 		w.run.service.observe();
 		await w.look();
@@ -17049,7 +17031,6 @@ describe("an escalation is read when DevHub acts, not when it decided", () => {
 			title: "待っているもの",
 			markdown: BODY,
 			agentId: WORKER,
-			screeningBy: WORKER,
 		});
 
 	it("a no_progress decided before the member escalated is dropped when its turn comes behind max_running, not sent", async () => {
@@ -17493,9 +17474,10 @@ describe("a member's question while off (the owner's decision: queued, said so, 
 	it("beside the person's own escalation on the board: 回答待ち (the person is asked), the question queued all the same", () => {
 		const { run, task } = setup();
 		run.service.setMode("off");
-		// Raised with the member stopped: shown at once.
+		// Raised with the member stopped: shown at once, to the screener,
+		// which off pauses; on for a pass, it is on the board.
 		run.status(WORKER, "idle");
-		run.service.raise({
+		const own = run.service.raise({
 			origin: "leader",
 			kind: "question",
 			recommendation: REC,
@@ -17503,6 +17485,11 @@ describe("a member's question while off (the owner's decision: queued, said so, 
 			title: "進める?",
 			markdown: BODY,
 		});
+		expect(escalationState(run.service.escalation(own.id)!)).toBe("screening");
+		run.service.setMode("full");
+		run.service.observe();
+		expect(escalationState(run.service.escalation(own.id)!)).toBe("open");
+		run.service.setMode("off");
 		ask(run);
 		run.later(61_000);
 		expect(lines(run)).toEqual([]);
@@ -18320,7 +18307,6 @@ describe("the owner's scenarios (docs/orchestrator.md, 「Raising one: a draft�
 				title,
 				markdown: BODY,
 				agentId: WORKER,
-				screeningBy: WORKER,
 				raisedBy: WORKER,
 			});
 		const state = (id: number) => escalationState(run.service.escalation(id)!);
@@ -18450,11 +18436,7 @@ describe("the owner's scenarios (docs/orchestrator.md, 「Raising one: a draft�
 		// again (queued behind its turn), which it does; then stopped.
 		run.status(WORKER, "working");
 		expect(state(one.id)).toBe("withdrawn");
-		const again = run.service.reraiseEscalation(
-			one.id,
-			{ title: "書き直した題", markdown: "書き直した本文" },
-			WORKER,
-		);
+		const again = run.service.reraiseEscalation(one.id, WORKER);
 		await new Promise((resolve) => setImmediate(resolve));
 		run.service.observe();
 		expect(state(again.id)).toBe("draft");
@@ -18482,7 +18464,9 @@ describe("the owner's scenarios (docs/orchestrator.md, 「Raising one: a draft�
 		}
 		expect(state(one.id)).toBe("draft");
 		run.status(WORKER, "idle");
-		expect(state(one.id)).toBe("open");
+		// Shown: to the screener on its way to the master (which waits while
+		// off, as every screening does).
+		expect(state(one.id)).toBe("screening");
 	});
 
 	it("a draft raised by a leader's fork waits while the fork works, and is shown once it is gone (a gone raiser has stopped)", () => {
@@ -18512,7 +18496,7 @@ describe("the owner's scenarios (docs/orchestrator.md, 「Raising one: a draft�
 			1,
 		);
 		run.service.observe();
-		expect(state(one.id)).toBe("open");
+		expect(state(one.id)).toBe("screening");
 	});
 
 	it("7. a permission prompt while a proceed is shown takes the task: the proceed goes back to its draft, held under it — never beside it; the member resuming withdraws both", () => {
@@ -18528,7 +18512,8 @@ describe("the owner's scenarios (docs/orchestrator.md, 「Raising one: a draft�
 			raisedBy: ORCH,
 		});
 		run.service.observe();
-		expect(state(proceed.id)).toBe("open");
+		// Shown: in screening (which waits while off).
+		expect(state(proceed.id)).toBe("screening");
 		prompt(true);
 		const shown = run.service
 			.board()
@@ -18580,12 +18565,16 @@ describe("the owner's scenarios (docs/orchestrator.md, 「Raising one: a draft�
 		expect(run.service.escalation(live.id)?.withdrawn?.note).toBe(
 			CONDITION_GONE_NOTE,
 		);
-		expect(state(proceed.id)).toBe("open");
+		expect(state(proceed.id)).toBe("screening");
 		expect(run.service.escalation(proceed.id)?.draft).toBeUndefined();
 		expect(
 			run.service
 				.board()
-				.filter((one) => one.taskId === task.id && one.state === "open")
+				.filter(
+					(one) =>
+						one.taskId === task.id &&
+						(one.state === "open" || one.state === "screening"),
+				)
 				.map((one) => one.id),
 		).toEqual([proceed.id]);
 	});
@@ -18899,8 +18888,13 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 		const { a, resetsAt } = await stoppedAtStart(run, starts);
 		const [limit] = usageLimits(run);
 		await run.service.answer(limit!.id, LIMIT_WAIT, LIMIT_WAIT);
-		// The answer goes to the leader, like every answer; its turn ends.
+		// Pressed alone, DevHub's rule is all of it: no leader is told
+		// (statiolake/project-items#376).
 		await tick();
+		expect(run.service.task(a.id)?.escalationAnswers).toBeUndefined();
+		expect(run.logs.join("\n")).toContain(
+			`!${String(limit!.id)}: 「${LIMIT_WAIT}」 alone, with no words: DevHub's rule is all of it, no leader is told`,
+		);
 		run.routerDone();
 		run.later(1_000);
 		expect(run.service.taskStates().get(a.id)).toMatchObject({
@@ -18958,6 +18952,11 @@ describe("a member stopped at its CLI's usage limit (docs/orchestrator.md, 「Us
 		await tick();
 		await tick();
 		expect(closed).toEqual([WORKER]);
+		// Pressed alone, DevHub's rule is all of it: the answer reaches no
+		// leader (its own notice, start_member, says the task has no member).
+		expect(run.logs.join("\n")).toContain(
+			`!${String(limit!.id)}: 「${LIMIT_REOPEN}」 alone, with no words: DevHub's rule is all of it, no leader is told`,
+		);
 		const task = run.service.task(a.id);
 		expect(task?.usageWait).toBeUndefined();
 		// DevHub starts nobody itself: the leader chooses the next profile.
@@ -19494,6 +19493,14 @@ describe("a member asks the person to operate the browser (docs/orchestrator.md,
 		expect(again!.id).not.toBe(raised!.id);
 		await run.service.answer(again!.id, BROWSER_DECLINE, BROWSER_DECLINE);
 		expect(declined[1]).toEqual({ agentId: WORKER, since: next, words: "" });
+		// Pressed alone, DevHub's rule is all of it: no leader is told
+		// (statiolake/project-items#376); with words, the answer goes.
+		expect(run.logs.join("\n")).toContain(
+			`!${String(again!.id)}: 「${BROWSER_DECLINE}」 alone, with no words: DevHub's rule is all of it, no leader is told`,
+		);
+		expect(run.logs.join("\n")).not.toContain(
+			`!${String(raised!.id)}: 「${BROWSER_DECLINE}」 alone`,
+		);
 	});
 
 	it("closes when the ask is withdrawn: the member interrupted, or stopped and gone", () => {
@@ -20485,7 +20492,6 @@ describe("the screener's reason, with every routed escalation", () => {
 			title: "本番の移行を実行してよいか",
 			markdown: BODY,
 			agentId: WORKER,
-			screeningBy: WORKER,
 		});
 		for (let pass = 0; pass < 3; pass += 1) {
 			run.service.observe();
@@ -20535,7 +20541,9 @@ describe("the screener's reason, with every routed escalation", () => {
 			.join("\n");
 		expect(told).toContain("システム: ");
 		expect(told).toContain("実行結果がない");
-		expect(told).toContain(`escalation reraise ${String(id)}`);
+		// Changed words are a new escalation, never a reraise.
+		expect(told).toContain("escalation new で新しいエスカレーションとして");
+		expect(told).not.toContain(`escalation reraise ${String(id)}`);
 	});
 
 	it("to the master with a pre-check's suspicion: released all the same — the suspicion went to the screener in its question, which decided", async () => {
@@ -20557,7 +20565,6 @@ describe("the screener's reason, with every routed escalation", () => {
 			title: "PR 123 をマージしてよいか",
 			markdown: BODY,
 			agentId: WORKER,
-			screeningBy: WORKER,
 		});
 		for (let pass = 0; pass < 3; pass += 1) {
 			run.service.observe();

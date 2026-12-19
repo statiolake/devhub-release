@@ -85,6 +85,13 @@ describe("the view mode's kept commands", () => {
     expect(v.mode).toBe("normal");
   });
 
+  it("gives the Editor's copy to the page, on its keys for the platform", () => {
+    const v = viewVim(TEXT).keys("<D-c>");
+    expect(v.copies).toBe(1);
+    v.keys("v<Copy>").isMode("visual");
+    expect(v.copies).toBe(2);
+  });
+
   it("keeps one cursor: the multi-cursor keys are not bound", () => {
     const v = viewVim(TEXT).keys("gb");
     expect(v.cursors.cursors).toHaveLength(1);
@@ -177,7 +184,7 @@ describe("a page's actions", () => {
   });
 
   it("refuses a view key without an override, and an override of no key", () => {
-    const check = checkViewActions(builtinRegistry(), [
+    const check = checkViewActions(builtinRegistry("mac"), [
       { name: "open", key: "e" },
       { name: "near", key: "ge" },
       { name: "bad", key: "Z", overrides: ["Z"] },
@@ -200,7 +207,7 @@ describe("a page's actions", () => {
   });
 
   it("takes decision 12's map whole, and Vim's keys around it still work", () => {
-    const check = checkViewActions(builtinRegistry(), REVIEW);
+    const check = checkViewActions(builtinRegistry("mac"), REVIEW);
     expect(check.refused).toEqual([]);
     const v = viewVim(TEXT, { actions: REVIEW });
     for (const action of REVIEW) {

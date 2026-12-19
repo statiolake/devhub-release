@@ -17,6 +17,7 @@ import {
 } from "../../model/commandLineEntries";
 import type { LineNote } from "../../editor/page/controller";
 import { builtinRegistry } from "../../editor/core/builtins";
+import { hostPlatform } from "../../model/keyNotation";
 import { CommandLine, type LineContext } from "../../editor/page/CommandLine";
 import { commandHistory } from "../../editor/page/commandHistory";
 import { editorCommandNames } from "../../editor/page/lineCompletion";
@@ -73,7 +74,7 @@ export function DocumentCommandLine() {
             return now.entries;
           }),
       editorCommands: [
-        ...editorCommandNames(builtinRegistry()),
+        ...editorCommandNames(builtinRegistry(hostPlatform())),
         ...extensionEditorCommands.map((one) => ({
           name: one.ex,
           title: extensionCommandTitle(one.name),

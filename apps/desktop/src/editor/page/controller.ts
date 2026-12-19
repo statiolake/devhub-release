@@ -58,6 +58,7 @@
  *   machine's home (`EditorStartWire.home`, `machineHome`).
  */
 
+import { hostPlatform } from "../../model/keyNotation";
 import type { EditorSettingKey } from "../../model/editorSettings";
 import type { FileValues } from "../../model/settingLayers";
 import { sourceLabel, sourceWords } from "../../model/settingCommands";
@@ -141,11 +142,11 @@ import type {
 import {
   noFloats,
   type Floats,
-  noSymbolPicker,
+  noPickers,
   noPrompts,
   type Pending,
   type Prompts,
-  type SymbolPicker,
+  type Pickers,
   noLanguageFeatures,
   type Diagnostic,
   type WorkspaceEdit,
@@ -213,6 +214,7 @@ import {
 } from "../session/windows";
 import { NO_TABS, type TreeTabs } from "../session/treeTabs";
 import type {
+  EditorDecodingWire,
   EditorFileChangeWire,
   EditorFileReadWire,
   EditorListingWire,
@@ -233,11 +235,20 @@ import type {
   EditorWindowWire,
 } from "../../ipc/contract";
 import {
+  encodingLabel,
+  takesBom,
+  type FallbackEncoding,
+  type TextEncoding,
+} from "../../model/textEncoding";
+import {
+  AMBIGUOUS_DETAIL,
+  ambiguousSummary,
   CHANGED_DETAIL,
   changedSummary,
   CONFLICT_DETAIL,
   conflictKey,
   conflictSummary,
+  encodingKey,
   externalChange,
   fileKey,
   fileOfKey,
@@ -257,7 +268,6 @@ import {
   type FileState,
 } from "./files";
 import { paneLabel, shownName, statusLine } from "./frames";
-import type { DropWindow } from "./drops";
 import {
   backupDelayMs,
   hotExitBackup,
@@ -317,6 +327,7 @@ import { lspWords } from "../core/ex/commands/lsp";
 import type { ActiveEditorWire } from "../../ipc/extensionBroker";
 import type { JsonValue, RpcPeer } from "../../ipc/extensionHost";
 import { hasKeys, watchFocus } from "../../shell/window/paneKeys";
+import type { PageNotice } from "../../shell/pageNotices/registry";
 import { mayTakeFocus } from "../../shell/window/keyboard";
 
 /** The notice of the person's bindings the Editor cannot use (`setKeybindings`). */
@@ -327,13 +338,21 @@ export interface EditorPagePorts {
   saveSession(session: string): void;
   /**
    * An error or a warning, to DevHub's notices (`notices.ts`): the
-   * Editor's own (`E…` on what the person typed, a file that changed on
-   * disk, a write that failed), a language server's or an extension's.
-   * Only what is not an error stays in the status bar (`say`).
+   * Editor's own (`E…` on what the person typed, a file it could not
+   * open), a language server's or an extension's. A buffer's file facts
+   * (a file that changed on disk, a write that failed) are its window's
+   * page notices instead (`declareNotices`). Only what is not an error
+   * stays in the status bar (`say`).
    */
   report(notice: EditorNoticeWire): void;
   /** The fact `key` no longer holds. */
   resolve(key: string): void;
+  /**
+   * The whole set of `window`'s page notices from its buffers' files
+   * (`syncFileNotices`), replacing the last (`[]` resolves them): the
+   * trouble of that page, its page notices (`docs/page-notices.md`).
+   */
+  declareNotices(window: WindowId, notices: readonly PageNotice[]): void;
   readClipboard(): Promise<string>;
   writeClipboard(text: string): Promise<void>;
   /** A right-click's menu (`editMenu.ts`), native: the id chosen, if any. */
@@ -363,7 +382,7 @@ export interface EditorPagePorts {
    * DevHub's, an extension's or their own; rejects with what went wrong.
    */
   runBoundCommand(command: string, args: readonly string[]): Promise<void>;
-  /** DevHub's commands that would do something now, for the command line (`commandLineEntries`). */
+  /** DevHub's commands for the command line, those that would do nothing now disabled (`commandLineEntries`). */
   commandLineEntries(): Promise<readonly CommandLineEntryWire[]>;
   /**
    * A command line naming DevHub's command, read and run by main through
@@ -371,10 +390,15 @@ export interface EditorPagePorts {
    */
   runCommandLine(line: string): Promise<LineAnswer | null>;
   /**
-   * A file of the Workspace, on its machine or a container file.
+   * A file of the Workspace, on its machine or a container file, its
+   * bytes taken as text as `decoding` says (`decoding()`).
    * `large`: even past the large-file confirmation limit (the person said yes).
    */
-  readFile(file: FileRef, large?: boolean): Promise<EditorFileReadWire>;
+  readFile(
+    file: FileRef,
+    decoding: EditorDecodingWire,
+    large?: boolean,
+  ): Promise<EditorFileReadWire>;
   /** The attached container's name (`api`), for a container file's marks; `null` with none. */
   containerName(): Promise<string | null>;
   /** A question in DevHub's quick pick: the row's index, or -1 when cancelled. */
@@ -622,6 +646,7 @@ const LINE_KINDS: Readonly<Record<CompletionKind, string>> = {
   directory: "folder",
   buffer: "file",
   extension: "value",
+  encoding: "enum",
 };
 
 export class EditorController {
@@ -693,7 +718,7 @@ export class EditorController {
   commits = 0;
   private inside = 0;
   composing = false;
-  /** The errors and warnings, as DevHub's notices. */
+  /** The errors and warnings that are not a page's own, as DevHub's notices. */
   readonly notices = new EditorNotices({
     report: (notice) => {
       this.ports.report(notice);
@@ -702,6 +727,20 @@ export class EditorController {
       this.ports.resolve(key);
     },
   });
+  /**
+   * The reads and writes that failed, by their key (`readKey`, `writeKey`):
+   * facts of their buffer until it is read or written, said with the
+   * buffer's other file facts (`syncFileNotices`).
+   */
+  private readonly fileFailures = new Map<
+    string,
+    { readonly buffer: BufferNumber; readonly notice: PageNotice }
+  >();
+  /** What each window's page notices last said (`syncFileNotices`), and the set itself. */
+  private readonly fileNoticesSaid = new Map<
+    WindowId,
+    { readonly words: string; readonly notices: readonly PageNotice[] }
+  >();
   /** What the command running came from: its error is said there (`feedback.ts`). */
   private origin: Origin = "keys";
   /** The command line running, as typed. */
@@ -796,7 +835,7 @@ export class EditorController {
   ) {
     this.theme = theme;
     this.workspace = start.workspace;
-    this.registry = builtinRegistry().with(
+    this.registry = builtinRegistry(hostPlatform()).with(
       extensionCommandEntries(this.extensions, start.commands, (repository) =>
         this.ports.runBoundCommand(pageCommandId(repository), []),
       ),
@@ -961,6 +1000,30 @@ export class EditorController {
       "editor.language",
       filetypeBinding((buffer) => this.models.get(buffer.id)?.model),
     );
+    // `editor.encoding`: the file's, as it was read (`FileState.encoding`);
+    // `:set editor.encoding shift_jis` changes what it is next written in.
+    options.bind("editor.encoding", {
+      get: (buffer) => this.models.get(buffer.id)?.file?.encoding ?? "utf-8",
+      set: (buffer, value) => {
+        const loaded = this.models.get(buffer.id);
+        const file = loaded?.file;
+        if (loaded === undefined || file === undefined)
+          return "E: editor.encoding はファイルの設定です: このバッファにはファイルがありません";
+        // Another encoding is a change the file does not have yet: the
+        // buffer is modified until it is written (`:up`, a quit, hot exit).
+        if (file.encoding !== value) loaded.savedAlt = DELETED;
+        file.encoding = value as TextEncoding;
+        // A legacy encoding has no BOM to write.
+        if (!takesBom(file.encoding)) file.bom = false;
+        // The person chose: the fallback's choice is no longer to be said.
+        if (file.ambiguous !== undefined) {
+          file.ambiguous = undefined;
+          this.syncFileNotices();
+        }
+        this.statusChanged();
+        return undefined;
+      },
+    });
     // `editor.end_of_line`: the file's, as it was read (`FileState.eol`); `:set editor.end_of_line false`
     // changes how it is written, as in Vim.
     options.bind("editor.end_of_line", {
@@ -1753,7 +1816,7 @@ export class EditorController {
       language: languageFacts(m.model.getLanguageId()),
       features: noLanguageFeatures,
       floats: noFloats,
-      symbols: noSymbolPicker,
+      pickers: noPickers,
       prompts: noPrompts,
     };
     const preview = substituteLinePreview(ctx, text, this.registry);
@@ -2118,13 +2181,6 @@ export class EditorController {
     return this.tree;
   }
 
-  /** The windows drawn at their places, where a file dropped from the OS lands (`drops.ts`). */
-  dropWindows(): readonly DropWindow[] {
-    return [...this.mounted.values()]
-      .filter((m) => this.slots.has(m.window))
-      .map((m) => ({ window: m.window, rect: this.rectIn(m.frame) }));
-  }
-
   /**
    * The last window current that showed a file or an untitled buffer:
    * where a file opened from outside a window's commands goes
@@ -2359,7 +2415,7 @@ export class EditorController {
           );
           break;
         case "reloadBuffer":
-          this.readFileAgain(effect.buffer);
+          this.readFileAgain(effect.buffer, effect.encoding);
           break;
         case "listText":
           this.replaceListText(effect.buffer);
@@ -2759,7 +2815,12 @@ export class EditorController {
             }),
         },
         floats,
-        symbols: { open: (symbols) => this.symbolPicker.open(symbols) },
+        pickers: {
+          symbols: (symbols) => {
+            this.pickers.symbols(symbols);
+          },
+          open: (kind) => this.pickers.open(kind),
+        },
         prompts: this.prompts,
         inline,
         menu,
@@ -3017,8 +3078,8 @@ export class EditorController {
       set.cursors[set.primary].head,
     );
   }
-  /** The picker of `gO`'s symbols (`main.tsx` sets it to the pickers). */
-  symbolPicker: SymbolPicker = noSymbolPicker;
+  /** The page's pickers (`mount.tsx` sets them). */
+  pickers: Pickers = noPickers;
 
   /** DevHub's quick pick as the core's `Prompts` (`grn`, `gra`): a cancel answers `undefined`. */
   private readonly prompts: Prompts = {
@@ -3124,10 +3185,11 @@ export class EditorController {
   }
 
   /**
-   * A file that was not opened, said in DevHub's notices: refused for what
-   * it is (a directory, binary, too large) is a reply to opening it; a read
+   * A file that was not opened: refused for what it is (a directory,
+   * binary, too large) is a reply to opening it, DevHub's notice; a read
    * that itself failed (the machine, the connection) of a buffer is a fact
-   * of that buffer (`readKey`) until it is read, with 再試行.
+   * of that buffer (`readKey`) until it is read, with 再試行: its page's
+   * notice (`syncFileNotices`).
    */
   private sayRefused(
     name: string,
@@ -3135,19 +3197,24 @@ export class EditorController {
     buffer?: BufferNumber,
   ): void {
     if (read.failed === true && buffer !== undefined) {
-      this.report({
-        key: readKey(buffer),
-        summary: readFailedSummary(name),
-        detail: read.reason,
-        actions: [
-          {
-            label: "再試行",
-            run: () => {
-              this.readFileAgain(buffer);
+      this.fileFailures.set(readKey(buffer), {
+        buffer,
+        notice: {
+          key: readKey(buffer),
+          level: "error",
+          summary: readFailedSummary(name),
+          detail: read.reason,
+          actions: [
+            {
+              label: "再試行",
+              run: () => {
+                this.readFileAgain(buffer);
+              },
             },
-          },
-        ],
+          ],
+        },
       });
+      this.syncFileNotices();
       return;
     }
     this.report({
@@ -3201,8 +3268,8 @@ export class EditorController {
   /**
    * What the registry leaves out of the person's bindings in the Editor's
    * modes (`personKeymap.ts`): a fact of the document's, which every
-   * Editor says alike, so one notice for all of them (`shared`), held
-   * while there are any.
+   * Editor says alike, so one notice for all of them (a keyed
+   * `EditorNotice`), held while there are any.
    */
   private sayKeybindingProblems(): void {
     const problems = personProblems(this.registry);
@@ -3210,7 +3277,6 @@ export class EditorController {
     else {
       this.notices.report({
         key: KEYBINDINGS_NOTICE,
-        shared: true,
         summary: `エディタのキーバインドのうち ${String(problems.length)} 件を使えません。`,
         detail: problems.join("\n"),
       });
@@ -3341,7 +3407,7 @@ export class EditorController {
   private readFile(loaded: Loaded, large = false): void {
     const file = this.fileOf(loaded.number);
     if (file.on === "toolchain") this.askContainerName();
-    void this.ports.readFile(file, large).then(
+    void this.ports.readFile(file, this.decoding(), large).then(
       (read) => {
         if (!this.still(loaded)) return;
         if (read.kind === "large") void this.askLarge(loaded, read.bytes);
@@ -3386,6 +3452,10 @@ export class EditorController {
   ): void {
     const file = loaded.file;
     if (!file) return;
+    // A read that came back: a failed one before it no longer holds (one
+    // that failed again says so anew, `sayRefused`).
+    if (this.fileFailures.delete(readKey(loaded.number)))
+      this.syncFileNotices();
     const kept = this.restores.get(loaded.number);
     if (kept !== undefined) {
       this.restores.delete(loaded.number);
@@ -3401,7 +3471,9 @@ export class EditorController {
         this.retext(loaded, this.lines(file, read.text));
         file.status = "ready";
         file.base = read.hash;
+        file.encoding = read.encoding;
         file.bom = read.bom;
+        file.ambiguous = read.ambiguous;
         break;
       case "absent":
         file.status = "ready";
@@ -3449,6 +3521,7 @@ export class EditorController {
   ): void {
     const action = restoreFile(kept, read);
     file.status = "ready";
+    file.encoding = kept.encoding;
     file.bom = kept.bom;
     file.base = kept.base;
     // The kept text is the buffer's lines; how the file ends is the disk's.
@@ -3560,7 +3633,8 @@ export class EditorController {
           this.store.update((now) =>
             updateBuffer(now, buffer, { conflict: undefined }),
           );
-          this.notices.resolve(writeKey(buffer));
+          this.fileFailures.delete(writeKey(buffer));
+          this.syncFileNotices();
           this.hosts.saved(buffer);
           break;
         case "changed":
@@ -3572,19 +3646,24 @@ export class EditorController {
           });
           break;
         case "failed":
-          this.report({
-            key: writeKey(buffer),
-            summary: writeFailedSummary(name),
-            detail: written.reason,
-            actions: [
-              {
-                label: "再試行",
-                run: () => {
-                  void this.tracked(buffer, this.writeFile(buffer, force));
+          this.fileFailures.set(writeKey(buffer), {
+            buffer,
+            notice: {
+              key: writeKey(buffer),
+              level: "error",
+              summary: writeFailedSummary(name),
+              detail: written.reason,
+              actions: [
+                {
+                  label: "再試行",
+                  run: () => {
+                    void this.tracked(buffer, this.writeFile(buffer, force));
+                  },
                 },
-              },
-            ],
+              ],
+            },
           });
+          this.syncFileNotices();
           break;
       }
       this.afterFiles();
@@ -3594,6 +3673,7 @@ export class EditorController {
       .writeFile({
         file: this.fileOf(buffer),
         text,
+        encoding: file.encoding,
         bom: file.bom,
         hash: file.base,
         force,
@@ -3601,6 +3681,20 @@ export class EditorController {
       .then(done, (error: unknown) =>
         done({ kind: "failed", reason: String(error) }),
       );
+  }
+
+  /**
+   * How a read takes a file's bytes as text (`EditorDecodingWire`): in
+   * `encoding` (`:reopen`), else in the encoding found, with
+   * `editor.fallback_encoding` when Shift_JIS and EUC-JP both read it.
+   */
+  decoding(encoding?: TextEncoding): EditorDecodingWire {
+    return {
+      fallback: this.shared.options.getGlobal(
+        "editor.fallback_encoding",
+      ) as FallbackEncoding,
+      ...(encoding === undefined ? {} : { encoding }),
+    };
   }
 
   /** Note `write` as under way for `buffer` until it lands. */
@@ -3638,8 +3732,11 @@ export class EditorController {
     });
   }
 
-  /** `:e!` (E3): the file's text again, as one undo step; the buffer's changes stay one `u` away. */
-  private readFileAgain(buffer: BufferNumber): void {
+  /**
+   * `:e!` (E3): the file's text again, as one undo step; the buffer's
+   * changes stay one `u` away. `encoding` (`:reopen`): read in it.
+   */
+  private readFileAgain(buffer: BufferNumber, encoding?: TextEncoding): void {
     const loaded = this.models.get(buffer);
     const file = loaded?.file;
     if (!loaded || !file) {
@@ -3649,39 +3746,45 @@ export class EditorController {
     if (file.status === "loading") return;
     const name = this.nameOf(buffer);
     // A loaded buffer was opened already, large or not.
-    void this.ports.readFile(this.fileOf(buffer), true).then((read) => {
-      if (!this.still(loaded)) return;
-      if (read.kind === "absent") {
-        if (file.status === "ready") {
-          file.base = null;
-          file.gone = true;
-          loaded.savedAlt = DELETED;
-          this.store.update((now) =>
-            updateBuffer(now, buffer, { conflict: undefined }),
-          );
+    void this.ports
+      .readFile(this.fileOf(buffer), this.decoding(encoding), true)
+      .then((read) => {
+        if (!this.still(loaded)) return;
+        // As `takeRead`: the read came back, so the failed one before it is over.
+        if (this.fileFailures.delete(readKey(buffer))) this.syncFileNotices();
+        if (read.kind === "absent") {
+          if (file.status === "ready") {
+            file.base = null;
+            file.gone = true;
+            loaded.savedAlt = DELETED;
+            this.store.update((now) =>
+              updateBuffer(now, buffer, { conflict: undefined }),
+            );
+          } else {
+            this.report({ summary: goneSummary(name) });
+          }
+        } else if (read.kind === "large") {
+          throw new Error("editor page: a read with large came back large");
+        } else if (read.kind === "refused") {
+          this.sayRefused(name, read, buffer);
         } else {
-          this.report({ summary: goneSummary(name) });
+          const wasRefused = file.status === "refused";
+          this.reloadText(loaded, this.lines(file, read.text));
+          file.status = "ready";
+          file.base = read.hash;
+          file.encoding = read.encoding;
+          file.bom = read.bom;
+          file.gone = undefined;
+          file.ambiguous = read.ambiguous;
+          this.store.update((now) =>
+            updateBuffer(now, buffer, {
+              conflict: undefined,
+              ...(wasRefused ? { readOnly: undefined } : {}),
+            }),
+          );
         }
-      } else if (read.kind === "large") {
-        throw new Error("editor page: a read with large came back large");
-      } else if (read.kind === "refused") {
-        this.sayRefused(name, read, buffer);
-      } else {
-        const wasRefused = file.status === "refused";
-        this.reloadText(loaded, this.lines(file, read.text));
-        file.status = "ready";
-        file.base = read.hash;
-        file.bom = read.bom;
-        file.gone = undefined;
-        this.store.update((now) =>
-          updateBuffer(now, buffer, {
-            conflict: undefined,
-            ...(wasRefused ? { readOnly: undefined } : {}),
-          }),
-        );
-      }
-      this.afterFiles();
-    });
+        this.afterFiles();
+      });
   }
 
   /** A followed file changed on disk: the external-change policy (`files.ts`). */
@@ -3716,6 +3819,7 @@ export class EditorController {
         case "reload":
           this.reloadText(loaded, this.lines(file, action.text));
           file.base = action.hash;
+          file.encoding = action.encoding;
           file.bom = action.bom;
           file.gone = undefined;
           break;
@@ -4052,11 +4156,12 @@ export class EditorController {
       this.afterFiles();
     };
     return this.ports
-      .readFile({ on: "machine", path: e.path })
+      .readFile({ on: "machine", path: e.path }, this.decoding())
       .then((read): Promise<boolean> | boolean => {
         if (!this.still(loaded)) return false;
         let out = text;
         let hash: string | null = null;
+        let encoding = loaded.file?.encoding ?? "utf-8";
         let bom = loaded.file?.bom ?? false;
         if (read.kind === "refused") {
           this.sayRefused(name, read);
@@ -4071,6 +4176,7 @@ export class EditorController {
           hash = read.hash;
           if (e.append) {
             out = appendText(read.text, text);
+            encoding = read.encoding;
             bom = read.bom;
           }
         }
@@ -4082,6 +4188,7 @@ export class EditorController {
                 loaded.file = {
                   status: "ready",
                   base: written.hash,
+                  encoding,
                   bom,
                   eol: loaded.file?.eol ?? true,
                   empty: out === "",
@@ -4119,6 +4226,7 @@ export class EditorController {
           .writeFile({
             file: { on: "machine", path: e.path },
             text: out,
+            encoding,
             bom,
             hash,
             force: e.force,
@@ -4135,7 +4243,7 @@ export class EditorController {
     if (!loaded) return;
     const name = relativeTo(this.store.state.root, e.path);
     void this.ports
-      .readFile({ on: "machine", path: e.path }, true)
+      .readFile({ on: "machine", path: e.path }, this.decoding(), true)
       .then((read) => {
         if (!this.still(loaded)) return;
         if (read.kind === "absent") {
@@ -4369,15 +4477,28 @@ export class EditorController {
   }
 
   /**
-   * The buffers' file facts as notices (`files.ts`), each one notice while
-   * it holds: a conflict (the file changed on disk and the buffer too,
-   * with 再読み込み and 上書き保存), a file gone from disk (with 保存, which
-   * writes it back), and a read or a write that failed (said where it
-   * failed, with 再試行) until the buffer is read or written. A buffer
-   * unloaded takes its facts with it.
+   * The buffers' file facts as page notices (`files.ts`,
+   * `docs/page-notices.md`), each one notice while it holds: a conflict
+   * (the file changed on disk and the buffer too, with 再読み込み and
+   * 上書き保存), a file gone from disk (with 保存, which writes it back),
+   * and a read or a write that failed (said where it failed, with 再試行)
+   * until the buffer is read or written. A buffer unloaded takes its facts
+   * with it.
+   *
+   * They are the trouble of the page that shows the buffer: each window
+   * drawn in its place says its own buffer's. A buffer no such window shows
+   * (hidden, `:wa` over buffers not on screen) is said by the Editor's
+   * current window, else its first: the page the person reaches the buffer
+   * from. Never a toast. With no window drawn they wait for one.
    */
   private syncFileNotices(): void {
     const s = this.store.state;
+    const facts = new Map<BufferNumber, PageNotice[]>();
+    const say = (buffer: BufferNumber, notice: PageNotice) => {
+      const said = facts.get(buffer) ?? [];
+      said.push(notice);
+      facts.set(buffer, said);
+    };
     const holding = new Set<string>();
     for (const loaded of this.models.values()) {
       const file = loaded.file;
@@ -4385,51 +4506,120 @@ export class EditorController {
       if (file === undefined || entry === undefined) continue;
       const n = loaded.number;
       const name = bufferName(s, entry);
-      if (entry.conflict !== undefined) {
-        holding.add(conflictKey(n));
-        if (!this.notices.holds(conflictKey(n)))
-          this.report({
-            key: conflictKey(n),
-            summary: conflictSummary(name),
-            detail: CONFLICT_DETAIL,
-            actions: [
-              {
-                label: "再読み込み",
-                run: () => {
-                  this.readFileAgain(n);
-                },
+      if (entry.conflict !== undefined)
+        say(n, {
+          key: conflictKey(n),
+          level: "error",
+          summary: conflictSummary(name),
+          detail: CONFLICT_DETAIL,
+          actions: [
+            {
+              label: "再読み込み",
+              run: () => {
+                this.readFileAgain(n);
               },
-              {
-                label: "上書き保存",
-                run: () => {
-                  void this.tracked(n, this.writeFile(n, true));
-                },
+            },
+            {
+              label: "上書き保存",
+              run: () => {
+                void this.tracked(n, this.writeFile(n, true));
               },
-            ],
-          });
-      } else if (file.gone === true) {
-        holding.add(goneKey(n));
-        if (!this.notices.holds(goneKey(n)))
-          this.report({
-            key: goneKey(n),
-            summary: goneSummary(name),
-            detail: GONE_DETAIL,
-            actions: [
-              {
-                label: "保存",
-                run: () => {
-                  void this.tracked(n, this.writeFile(n, false));
-                },
+            },
+          ],
+        });
+      else if (file.gone === true)
+        say(n, {
+          key: goneKey(n),
+          level: "error",
+          summary: goneSummary(name),
+          detail: GONE_DETAIL,
+          actions: [
+            {
+              label: "保存",
+              run: () => {
+                void this.tracked(n, this.writeFile(n, false));
               },
-            ],
-          });
-      }
-      if (file.status === "refused") holding.add(readKey(n));
+            },
+          ],
+        });
+      const other = file.ambiguous;
+      if (other !== undefined)
+        say(n, {
+          key: encodingKey(n),
+          level: "info",
+          summary: ambiguousSummary(name, file.encoding, other),
+          detail: AMBIGUOUS_DETAIL,
+          actions: [
+            {
+              label: `${encodingLabel(other)} で開き直す`,
+              run: () => {
+                this.readFileAgain(n, other);
+              },
+            },
+          ],
+          close: () => {
+            file.ambiguous = undefined;
+            this.syncFileNotices();
+          },
+        });
+      // A failed read or write holds while its buffer is loaded, until the
+      // buffer is read (`takeRead`, `readFileAgain`) or written.
+      holding.add(readKey(n));
       holding.add(writeKey(n));
     }
-    for (const key of this.notices.keys(""))
-      if (!holding.has(key) && /^(conflict|gone|read|write):/u.test(key))
-        this.notices.resolve(key);
+    for (const [key, failure] of [...this.fileFailures]) {
+      if (!holding.has(key)) this.fileFailures.delete(key);
+      else say(failure.buffer, failure.notice);
+    }
+    // The windows drawn in their places (a slot is its page's, which hosts
+    // its notices): a window the tree has not given its place yet says
+    // nothing, as a page not on screen.
+    const windows = [...s.windows.values()].filter((one) =>
+      this.slots.has(one.id),
+    );
+    const home = windows.find((one) => one.id === s.current) ?? windows[0];
+    const shown = new Set(windows.map((one) => one.buffer));
+    const now = new Map<WindowId, PageNotice[]>();
+    for (const window of windows)
+      now.set(window.id, [...(facts.get(window.buffer) ?? [])]);
+    if (home !== undefined)
+      for (const [buffer, notices] of facts)
+        if (!shown.has(buffer)) now.get(home.id)?.push(...notices);
+    for (const window of [...this.fileNoticesSaid.keys()])
+      if (!now.has(window)) {
+        this.fileNoticesSaid.delete(window);
+        this.ports.declareNotices(window, []);
+      }
+    for (const [window, notices] of now) {
+      const words = JSON.stringify(
+        notices.map((one) => [
+          one.key,
+          one.summary,
+          one.detail,
+          one.actions?.map((action) => action.label),
+        ]),
+      );
+      const before = this.fileNoticesSaid.get(window);
+      if (before?.words === words) continue;
+      if (notices.length === 0 && before === undefined) continue;
+      if (notices.length === 0) this.fileNoticesSaid.delete(window);
+      else this.fileNoticesSaid.set(window, { words, notices });
+      this.ports.declareNotices(window, notices);
+    }
+  }
+
+  /** Each window's page notices from its buffers' files, as last declared (the probe's). */
+  fileNotices(): ReadonlyMap<WindowId, readonly PageNotice[]> {
+    return new Map(
+      [...this.fileNoticesSaid].map(([window, said]) => [window, said.notices]),
+    );
+  }
+
+  /** The Editor stopping: its windows' page notices go with it. */
+  endFileNotices(): void {
+    for (const window of [...this.fileNoticesSaid.keys()])
+      this.ports.declareNotices(window, []);
+    this.fileNoticesSaid.clear();
   }
 
   private uiRpc: RpcPeer | undefined;
@@ -4765,7 +4955,9 @@ export class EditorController {
           ? "プレーンテキスト"
           : (language?.aliases?.[0] ?? id),
       indent: `${spaces ? "スペース" : "タブ幅"}: ${String(width)}`,
-      encoding: "UTF-8",
+      encoding: encodingLabel(
+        this.models.get(m.buffer)?.file?.encoding ?? "utf-8",
+      ),
       eol: m.model.getEOL() === "\r\n" ? "CRLF" : "LF",
       ...(recording === undefined ? {} : { recording: `記録中 @${recording}` }),
       ...(search === undefined ? {} : { search }),
@@ -5045,6 +5237,7 @@ export class EditorController {
       entry.path,
       entry.on,
       loaded.file?.base,
+      loaded.file?.encoding,
       loaded.file?.bom,
     ]);
   }

@@ -26,7 +26,6 @@ export async function answerTheTree(ipcMain, mainOut) {
   const { PaneOwners } = await load("main/pane/owners.js");
   const { editorPages } = await load("main/pane/editorPages.js");
   const { EditorPanes } = await load("main/editorHost/panes.js");
-  const { toggleFileTreePane } = await load("main/pane/fileTreePane.js");
   const { PANE_COMMAND } = await load("model/paneCommands.js");
   const { leaves } = await load("model/layoutTree.js");
 
@@ -35,7 +34,10 @@ export async function answerTheTree(ipcMain, mainOut) {
     commands: [],
     /** The questions the tree put up (a key's refused close)… */
     questions: [],
-    /** …and the answers to give them, in turn (none: cancel). */
+    /**
+     * …and the answers to give them, in turn (none: cancel): a row's
+     * index, or what finds it in the question put up.
+     */
     answers: [],
     /** What the tree said should not happen. */
     anomalies: [],
@@ -133,8 +135,11 @@ export async function answerTheTree(ipcMain, mainOut) {
     showPage: () => Promise.resolve(),
     ask: (question) => {
       state.questions.push(question);
+      const next = state.answers.shift();
       return {
-        answer: Promise.resolve(state.answers.shift() ?? -1),
+        answer: Promise.resolve(
+          typeof next === "function" ? next(question) : (next ?? -1),
+        ),
         close: () => undefined,
       };
     },
@@ -182,9 +187,27 @@ export async function answerTheTree(ipcMain, mainOut) {
     panes.runWords(PANE_COMMAND, [...words, "--workspace", WORKSPACE], {
       actor: { kind: "person" },
     });
-  /** `<D-q>b` as main runs it: the file tree shown at the left, or away. */
-  state.toggleFileTree = () =>
-    toggleFileTreePane(layout, WORKSPACE, places.windows(WORKSPACE) ?? []);
+  /**
+   * The file tree made as the person makes any page: the new-page picker
+   * (`pane split --choose`, `<D-q>v`'s line) answered with its row, left of
+   * the pane at the top left so it is the leftmost, at a size so it is
+   * never stacked instead (`splitPlace`).
+   */
+  state.openFileTree = async () => {
+    state.answers.push((question) =>
+      question.rows.findIndex((row) => row.label === "ファイルツリー"),
+    );
+    await state.act([
+      "split",
+      "left",
+      "--of",
+      "top-left",
+      "--size",
+      "30",
+      "--choose",
+      "--focus",
+    ]);
+  };
   let shown = false;
   // The page said its windows: the tree agrees with them (`list`).
   ipcMain.on(CHANNELS.editorWindows, (event, windows) => {

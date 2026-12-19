@@ -1,6 +1,10 @@
 /**
  * Making cursors (`docs/editor.md` "Multiple cursors"; Vim has none of
- * these keys): `gb` `gB` (and `<D-d>` `<D-S-l>`), `<D-M-Down>` `<D-M-Up>`.
+ * these keys): `gb` `gB`, and VS Code's chords by platform: on the Mac
+ * `<D-d>` `<D-S-l>` `<D-M-Down>` `<D-M-Up>`; on Windows and Linux
+ * `<C-S-l>`, and `<C-M-Down>` `<C-M-Up>` on Windows, `<M-S-Down>`
+ * `<M-S-Up>` on Linux (whose desktops take Control-Alt and an arrow). VS
+ * Code's `<C-d>` is Vim's half page down there: `gb` is the key.
  * (`<Esc>` collapsing is the engine's; Alt+click is the page's mouse.)
  *
  * - `gb` adds a cursor at the next match of the word under the primary
@@ -14,13 +18,13 @@
  *   and skips the matches that already hold a cursor. It fails when none is
  *   left. A count adds that many cursors.
  * - `gB` adds a cursor at every match that holds none; the primary stays.
- * - `<D-M-Down>` `<D-M-Up>` add a cursor on the line below the lowest
+ * - `addCursorBelow` `addCursorAbove` add a cursor on the line below the lowest
  *   cursor / above the highest, at the primary's curswant. The new cursor is
  *   the primary. A count adds that many lines; it fails with none to add.
  */
 
 import type { ChangeContext, Place } from "../context";
-import { defineAction } from "../registry";
+import { defineAction, offMac, onMac } from "../registry";
 import { charClassAt, graphemes, isBlank, isKeywordClass } from "../text";
 import type { Cursor, Pos } from "../types";
 import { comparePos } from "../types";
@@ -201,7 +205,7 @@ function addMatch(ctx: ChangeContext, count: number, all: boolean): void {
 
 export const addCursorAtNextMatch = defineAction({
   id: "addCursorAtNextMatch",
-  keys: ["gb", "<D-d>"],
+  keys: ["gb", onMac("<D-d>")],
   modes: ["normal", "visual"],
   run(ctx, count) {
     addMatch(ctx, count, false);
@@ -210,7 +214,7 @@ export const addCursorAtNextMatch = defineAction({
 
 export const addCursorsAtAllMatches = defineAction({
   id: "addCursorsAtAllMatches",
-  keys: ["gB", "<D-S-l>"],
+  keys: ["gB", onMac("<D-S-l>"), offMac("<C-S-l>")],
   modes: ["normal", "visual"],
   run(ctx) {
     addMatch(ctx, 1, true);
@@ -240,7 +244,11 @@ function addLines(ctx: ChangeContext, count: number, down: boolean): void {
 
 export const addCursorBelow = defineAction({
   id: "addCursorBelow",
-  keys: ["<D-M-Down>"],
+  keys: [
+    onMac("<D-M-Down>"),
+    { keys: "<C-M-Down>", on: ["windows"] },
+    { keys: "<M-S-Down>", on: ["linux"] },
+  ],
   run(ctx, count) {
     addLines(ctx, count, true);
   },
@@ -248,7 +256,11 @@ export const addCursorBelow = defineAction({
 
 export const addCursorAbove = defineAction({
   id: "addCursorAbove",
-  keys: ["<D-M-Up>"],
+  keys: [
+    onMac("<D-M-Up>"),
+    { keys: "<C-M-Up>", on: ["windows"] },
+    { keys: "<M-S-Up>", on: ["linux"] },
+  ],
   run(ctx, count) {
     addLines(ctx, count, false);
   },

@@ -49,7 +49,7 @@ import { isImeComposing } from "../accessibility/ime";
 import { useGlide } from "../glide";
 import { useLeave, useLingering } from "../motion";
 import { useAutoHide } from "./autoHide";
-import { isOneLine, NoticeParts } from "./NoticeParts";
+import { isOneLine, NoticeClose, NoticeParts } from "./NoticeParts";
 import { besidePages } from "./besidePages";
 import { onPagePlaces, pagePlacesNow } from "../pageHost/browserPlaces";
 import { floatLayer } from "../window/floats";
@@ -153,26 +153,7 @@ function Toast({
       <NoticeParts
         notice={toast}
         onAct={onAct}
-        end={
-          <button
-            type="button"
-            className="mac-icon-button toast-close"
-            aria-label="閉じる"
-            onClick={onDismiss}
-          >
-            <svg
-              viewBox="0 0 16 16"
-              aria-hidden="true"
-              focusable="false"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-            >
-              <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
-            </svg>
-          </button>
-        }
+        end={<NoticeClose onClose={onDismiss} />}
       />
     </div>
   );

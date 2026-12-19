@@ -63,9 +63,10 @@ import {
 	type Binding,
 	type ExtensionCommand,
 } from "../../model/keybindings.js";
+import { hostPlatform } from "../../model/keyNotation.js";
 import { ChordInputSource, type InputSourcePort } from "./chordInputSource.js";
 import { editingCommandFor, type EditingRole } from "./editingCommands.js";
-import { regionOf, type KeySurface } from "./keySurface.js";
+import { keyPlaceOf, type KeySurface } from "./keySurface.js";
 import type { NavigationDirection } from "../../model/navigationHistory.js";
 import {
 	isBoundCommandId,
@@ -74,6 +75,10 @@ import {
 } from "../../model/commands.js";
 import type { TogglePlace } from "../../model/intents.js";
 import type { BrowserOpener } from "../../model/fileOpeners.js";
+import {
+	type BrowserCommandId,
+	isBrowserCommand,
+} from "../../model/browserCommands.js";
 import {
 	resolveChord,
 	type ChordEffect,
@@ -147,8 +152,12 @@ export interface ChordHost {
 	toggleTerminalAgents(workspaceId: string): void;
 	/** Agents' access to the Workspace's terminals, as chosen. */
 	setTerminalAccess(workspaceId: string, access: TerminalAccess): void;
-	/** Pick an element of the browser's page to comment on, or stop picking. */
-	browserPickElement(workspaceId: string): void;
+	/**
+	 * A browser pane's act on the page in front of the Workspace's browser
+	 * (`BrowserCommandId`). Answers whether it took the key: `Esc` with
+	 * nothing under way declines, and the key travels on to the page.
+	 */
+	browserCommand(workspaceId: string, command: BrowserCommandId): boolean;
 	/** The Workspace's Editor, its Markdown preview opened or closed. */
 	toggleMarkdownPreview(workspaceId: string): void;
 	/** The Workspace's Editor's current file, an HTML one, in a browser (`model/fileOpeners.ts`). */
@@ -183,8 +192,6 @@ export interface ChordHost {
 	reopenInContainer(workspaceId: string): void;
 	/** `DevHub: Open Container Terminal`. */
 	openContainerTerminal(workspaceId: string): void;
-	/** The Workspace's file tree at the left edge of its tab on screen, or away. */
-	toggleFileTree(workspaceId: string): void;
 	/** The Workspace's focused terminal enters its scrollback mode. */
 	terminalScrollMode(workspaceId: string): void;
 	/** Manage with Orchestrator (`set_workspace_managed`). */
@@ -312,7 +319,7 @@ export interface ChordHost {
  */
 let inputSource: ChordInputSource | undefined;
 let armingObserver: ((armed: boolean) => void) | undefined;
-const router = new KeyRouter(new MainKeymap([], keyPlatform()), {
+const router = new KeyRouter(new MainKeymap([], hostPlatform()), {
 	armed: () => {
 		inputSource?.armed();
 		armingObserver?.(true);
@@ -329,11 +336,6 @@ export function setArmingObserver(
 	armingObserver = observer;
 }
 let installed = false;
-
-/** The platform DevHub's defaults are for (`model/keybindings.ts`' `on`). */
-export function keyPlatform(): "mac" | "other" {
-	return process.platform === "darwin" ? "mac" : "other";
-}
 
 /** Option is never Meta at main's layer, as in the Editor (`editor/page/mount.tsx`). */
 const NO_LAYOUT = { base: () => undefined };
@@ -361,12 +363,11 @@ export function routedKeyOf(
 		false,
 		NO_LAYOUT,
 	);
-	const region = regionOf(surface);
 	return {
 		key: read.kind === "key" ? read.key : undefined,
 		modifier: isModifierEvent(input),
 		isAutoRepeat: input.isAutoRepeat,
-		region,
+		region: keyPlaceOf(surface),
 	};
 }
 
@@ -401,13 +402,17 @@ function perform(
 	if (effect.kind === "terminal-zoom")
 		// Main declines a zoom while a question is up: the key travels on.
 		return host.terminalZoom(effect.direction) ? "done" : "declined";
+	if (effect.kind === "browser")
+		return host.browserCommand(effect.workspaceId, effect.command)
+			? "done"
+			: "declined";
 	performEffect(host, effect, reason);
 	return "done";
 }
 
 function performEffect(
 	host: ChordHost,
-	effect: Exclude<ChordEffect, { kind: "terminal-zoom" }>,
+	effect: Exclude<ChordEffect, { kind: "terminal-zoom" | "browser" }>,
 	reason?: "explicit",
 ): void {
 	switch (effect.kind) {
@@ -428,9 +433,6 @@ function performEffect(
 			return;
 		case "toggle-browser-file-sending":
 			host.toggleBrowserFileSending(effect.workspaceId);
-			return;
-		case "browser-pick-element":
-			host.browserPickElement(effect.workspaceId);
 			return;
 		case "toggle-terminal-agents":
 			host.toggleTerminalAgents(effect.workspaceId);
@@ -503,9 +505,6 @@ function performEffect(
 			return;
 		case "reopen-in-container":
 			host.reopenInContainer(effect.workspaceId);
-			return;
-		case "toggle-file-tree":
-			host.toggleFileTree(effect.workspaceId);
 			return;
 		case "terminal-scroll-mode":
 			host.terminalScrollMode(effect.workspaceId);
@@ -676,7 +675,9 @@ function commandOutcome(
 		return "done";
 	}
 	const effect = resolveChord(commandId, snapshot);
-	if (!effect) return "nothing";
+	// A browser command's keys are the page's too (Esc, Alt+arrows): when the
+	// browser has nothing to do with one, it travels on to the page.
+	if (!effect) return isBrowserCommand(commandId) ? "declined" : "nothing";
 	return perform(host, effect, reason);
 }
 

@@ -18,6 +18,7 @@ import { AgentsDevhubLinks } from "../shell/agents/devhubLinks";
 import { OrchestratorBoard } from "../shell/agents/OrchestratorScreen";
 import { Sidebar } from "../shell/components/sidebar/Sidebar";
 import { SidebarProvider, useSidebar } from "../shell/sidebar/SidebarContext";
+import { dropPageProps } from "../shell/pageDrops/registry";
 import { StatusSheet } from "./StatusSheet";
 import { StatusPage, useStatusItems } from "../shell/statusBar/registry";
 import { useAgentAccessItems } from "../shell/statusBar/agentAccess";
@@ -233,6 +234,7 @@ function Pane({
           <div
             className="web-body app-shell agents-page"
             data-orchestrator="true"
+            {...dropPageProps("phone:orchestrator")}
           >
             <OrchestratorBoard snapshot={snapshot} />
           </div>
@@ -263,11 +265,15 @@ function Pane({
         subtitle={workspace?.label}
       />
       <StatusPage.Provider value={`phone:agent:${agent.id}`}>
-        <div className="web-body app-shell agents-page">
+        <div
+          className="web-body app-shell agents-page"
+          {...dropPageProps(`phone:agent:${agent.id}`)}
+        >
           {agent.presentation === "gui" ? (
             <div className="agents-main">
               <AgentPane
                 activeKey={`agent:${agent.id}`}
+                page={`agent:${agent.id}`}
                 presentation="gui"
                 // A phone attaches only the one on screen; the window keeps
                 // every running Agent's conversation attached.

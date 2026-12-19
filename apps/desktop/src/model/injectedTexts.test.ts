@@ -15,10 +15,10 @@ describe("DevHub's injected texts", () => {
     expect(injected("sent_back", { ID: "3", TITLE: "t", WHY: "w" })).toMatch(
       /^!3「t」はまだマスターに上げていません: w\n/u,
     );
-    // The command it names takes the title too: never `escalation edit`,
-    // which a withdrawn one refuses (#346).
+    // Changed words are a new escalation: never `escalation edit`, which a
+    // withdrawn one refuses (#346), nor a reraise, which rewords nothing.
     expect(injected("sent_back", { ID: "3", TITLE: "t", WHY: "w" })).toMatch(
-      /escalation reraise 3 [^]*--title/u,
+      /escalation new で新しいエスカレーションとして[^]*--title/u,
     );
     applyInjectedTexts({ leader_prefix: "リーダー: " });
     expect(injected("leader_prefix")).toBe("リーダー: ");

@@ -4,7 +4,9 @@
  * (`core/view/mode.ts`) over the view's Monaco, one engine per side.
  *
  * - The page routes every key of a focused view here (`PageEffect` `view`)
- *   but `<S-Tab>`, `<D-c>` and, unless the view has two sides, `<Tab>`.
+ *   but `<S-Tab>` and, unless the view has two sides, `<Tab>`. The Editor's
+ *   copy (its keys for the platform: `<D-c>` on the Mac) copies the
+ *   selection as drawn, the mouse's or the visual one (`ViewPort.copy`).
  * - The node's `actions` bind by `checkViewActions`; one taken comes back as
  *   `onAction(name, { node, view })`, the cursor and the visual range in the
  *   view's lines: an inline diff's with both numbers (`MergedLine`), a side
@@ -29,6 +31,8 @@ import type {
   ViewSelection as WireSelection,
 } from "../../../../../../packages/extension-api/devhub";
 import { builtinRegistry } from "../../core/builtins";
+import { hostPlatform } from "../../../model/keyNotation";
+import { ACT_KEYS, printKeys } from "../../core/keys";
 import {
   cmdlineEnv,
   createEngine,
@@ -62,6 +66,24 @@ import type { MergedLine } from "../../../model/lineDiff";
 import type { Choice, PageKey } from "./model";
 import type { ExtensionPage, PageView } from "./surface";
 
+/**
+ * The keys the Editor's copy (`guiCopy`) is typed with on this platform,
+ * in normal mode, as its registry binds them: not its act key, which no
+ * key types (`ACT_KEYS`).
+ */
+function copyKeys(): readonly string[] {
+  const acts: readonly string[] = Object.values(ACT_KEYS);
+  return builtinRegistry(hostPlatform())
+    .bindings()
+    .filter(
+      (b) =>
+        b.table === "normal" &&
+        b.sources.includes("action guiCopy") &&
+        !acts.includes(printKeys(b.keys)),
+    )
+    .map((b) => printKeys(b.keys));
+}
+
 /** The action name a composer key carries: no part's name has a NUL. */
 const COMPOSE = "\u0000compose";
 const COMPOSE_KEYS = ["i", "a", "I", "A"];
@@ -79,7 +101,7 @@ export interface ViewKeysOptions {
   readonly page: ExtensionPage;
   readonly region: string;
   readonly sides: readonly ViewSide[];
-  /** The selection's text as drawn (`<D-c>`). */
+  /** The selection's text as drawn (the Editor's copy). */
   readonly selectedText: () => string;
   /** A diff's composer takes the keys. */
   readonly compose?: () => void;
@@ -162,7 +184,7 @@ export class ViewKeys implements PageView {
       return;
     this.#actions = actions;
     this.#changed();
-    const registry = viewRegistry(builtinRegistry(), actions);
+    const registry = viewRegistry(builtinRegistry(hostPlatform()), actions);
     const old = this.#engines;
     this.#engines = this.options.sides.map((side, index) => {
       const before = old[index];
@@ -202,6 +224,11 @@ export class ViewKeys implements PageView {
         help: () => {
           this.#help();
         },
+        copy: () => {
+          const text = this.options.selectedText();
+          // Nothing selected leaves the clipboard as it was.
+          if (text !== "") this.options.page.writeClipboard(text);
+        },
       });
       const moved = listenMouse(side.editor, buffer, (places) => {
         const primary = places.cursors[places.primary];
@@ -231,10 +258,6 @@ export class ViewKeys implements PageView {
   }
 
   // ---- PageView ----------------------------------------------------------------
-
-  selectedText(): string {
-    return this.options.selectedText();
-  }
 
   key(key: PageKey): "done" | "beep" {
     const one = this.#engines[this.#focused] as SideEngine | undefined;
@@ -358,7 +381,10 @@ export class ViewKeys implements PageView {
   choices(): Choice[] {
     const node = this.#node;
     if (node === undefined) return [];
-    const check = checkViewActions(builtinRegistry(), this.#actions);
+    const check = checkViewActions(
+      builtinRegistry(hostPlatform()),
+      this.#actions,
+    );
     const label = (name: string) =>
       name === COMPOSE
         ? "コメントを書く"
@@ -398,6 +424,8 @@ export class ViewKeys implements PageView {
       { label: "移動", detail: "h j k l w b e gg G {n}G % <C-d> <C-u>" },
       { label: "検索", detail: "/ ? n N * #" },
       { label: "選択とヤンク", detail: "v V <C-v> y" },
+      // A yank copies too, and is the copy where no chord is (Windows, Linux).
+      { label: "選択範囲をコピー", detail: [...copyKeys(), "y"].join(" ") },
       { label: "マークとジャンプ", detail: "m ' ` <C-o> <C-i>" },
     );
     if (this.#engines.length === 2) {
@@ -408,7 +436,7 @@ export class ViewKeys implements PageView {
 
   /** The node's actions refused on this view, as "`name` (`key`): why". */
   refused(): string[] {
-    return checkViewActions(builtinRegistry(), this.#actions)
+    return checkViewActions(builtinRegistry(hostPlatform()), this.#actions)
       .refused.filter((r) => r.action.name !== COMPOSE)
       .map((r) => `${r.action.name} (${r.action.key}): ${r.why}`);
   }

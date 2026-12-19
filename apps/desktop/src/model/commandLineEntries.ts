@@ -1,7 +1,12 @@
 /**
  * What the command line names (`docs/keybindings.md` "The command
- * line"): every command DevHub could run now, by the name a binding gives
+ * line"): every command DevHub has, by the name a binding gives
  * it, as declarations the line's interpreter reads (`model/commandLine.ts`).
+ *
+ * Every one of them is named, whether or not it would do something now:
+ * one that would not (the chord resolver has nothing for it to act on) is
+ * its entry all the same, marked `disabled`, so the completion menu draws
+ * it as a disabled item and a line naming it is refused saying so.
  *
  * The line is not a second table of things DevHub can do: it is `COMMANDS`
  * (`model/commands.ts`), the enabled extensions' pages and commands, the
@@ -62,6 +67,11 @@ const NOT_ON_THE_LINE: ReadonlySet<CommandId> = new Set<CommandId>([
  *   keys belong to it; the extension's commands are its `palette` entries.
  * - A conversation's composer and its cards (send, interrupt, a
  *   permission's answer) answer what is in front of them.
+ * - A browser pane's acts on what was pressed (`PageHostAction`): a tab of
+ *   its strip shown, closed by its cross or moved, an address typed, a
+ *   site's question answered, a comment's words, and its answers to the
+ *   Agent's driving (引き継ぐ / 返す by key is `browser_take_over`). Its
+ *   acts on its page are its commands (`browser_*`).
  * - `devhub --tell secrets set|list|delete`: a secret is read from stdin
  *   only, never from a line that is kept or shown.
  * - `devhub --tell debug keys`, `perf`, `debug cpu-profile`: diagnostics
@@ -72,9 +82,9 @@ const NOT_ON_THE_LINE: ReadonlySet<CommandId> = new Set<CommandId>([
  * The line's entries, in the order its completion lists them when nothing
  * is typed.
  *
- * Only the commands that would do something now are named: `available` is
- * asked about each, and the caller answers it with the chord resolver
- * itself, so an entry is offered exactly when its key would not be a no-op.
+ * `available` is asked about each of DevHub's commands, and the caller
+ * answers it with the chord resolver itself: one whose key would be a no-op
+ * now is `disabled`, never left out.
  */
 export function commandLineEntries(input: {
   /** The table main's layer takes (`MainKeymap.bindings`): each entry's keys. */
@@ -138,6 +148,7 @@ export function commandLineEntries(input: {
     title: string | undefined,
     words = false,
     english?: string,
+    disabled = false,
   ) => {
     entries.push({
       name,
@@ -147,6 +158,7 @@ export function commandLineEntries(input: {
       category,
       keys: keysForCommand(input.bindings, name),
       words,
+      ...(disabled ? { disabled: true } : {}),
     });
   };
   // The approval and pinned bytes of an extension, let go: its next
@@ -161,14 +173,14 @@ export function commandLineEntries(input: {
     );
   };
   for (const command of COMMANDS) {
-    if (NOT_ON_THE_LINE.has(command.id) || !input.available(command.id))
-      continue;
+    if (NOT_ON_THE_LINE.has(command.id)) continue;
     add(
       command.id,
       CATEGORY_LABELS[command.category],
       command.label,
       false,
       command.english,
+      !input.available(command.id),
     );
   }
   for (const profile of input.profiles ?? [])
@@ -246,7 +258,7 @@ export function commandLineTable(
   editor: {
     /** The Editor's commands by name (its registry's, `editorCommandNames`). */
     readonly commands: readonly EditorCommandName[];
-    /** Whether the line is in an Editor: where there is none, their title says so. */
+    /** Whether the line is in an Editor: where there is none, they are disabled. */
     readonly here: boolean;
   } = { commands: [], here: false },
 ): CommandTable {
@@ -263,6 +275,7 @@ export function commandLineTable(
         keys: entry.keys,
         needs: "nothing",
         ...(entry.words ? { ownLine: true } : {}),
+        ...(entry.disabled === true ? { disabled: true } : {}),
       }),
     ),
     ...editor.commands.map((command): CommandDeclaration => {
@@ -270,16 +283,11 @@ export function commandLineTable(
       return {
         name: command.name,
         category: "エディタ",
-        // Where there is no Editor, it is said before what it would do;
-        // a command that is every pane's does it there too.
-        title:
-          editor.here || pane !== undefined
-            ? command.title
-            : `${command.title}（ここにエディタはありません）`,
-        english:
-          editor.here || pane !== undefined
-            ? command.english
-            : `${command.english} (there is no Editor here)`,
+        title: command.title,
+        english: command.english,
+        // Where there is no Editor it would do nothing (`whoRuns` refuses
+        // it, saying so); a command that is every pane's does it there too.
+        ...(editor.here || pane !== undefined ? {} : { disabled: true }),
         needs: "editor",
         ...(pane === undefined ? {} : { pane }),
         ownLine: true,

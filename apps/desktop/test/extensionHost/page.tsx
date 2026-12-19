@@ -19,6 +19,8 @@ import { PageBoundary } from "../../src/shell/PageBoundary";
 import { shellBridge } from "../../src/shell/window/bridge";
 import { ExtensionPageFrame } from "../../src/shell/pageHost/PageHostPages";
 import { PageHostProvider } from "../../src/shell/pageHost/pageHostBridge";
+import { PageNoticesHere } from "../../src/shell/pageNotices/PageNoticesHere";
+import { StatusPage } from "../../src/shell/statusBar/registry";
 import "../../src/shell/styles/tokens.css";
 import "../../src/shell/pageHost/pageHost.css";
 import "../../src/shell/pane/panePage.css";
@@ -42,15 +44,20 @@ shellBridge().onEditorTheme((wire) => {
 createRoot(root).render(
   <StrictMode>
     <PageBoundary>
-      <div className="pane-page">
-        <PageHostProvider instance={1}>
-          <ExtensionPageFrame
-            repository={repository}
-            title={query.get("title") ?? repository}
-            visible
-          />
-        </PageHostProvider>
-      </div>
+      <StatusPage.Provider value={`page:test:extension:${repository}`}>
+        {/* Its notices, drawn in this document for the run to read and
+            press, as the window's says them as DevHub's notices. */}
+        <PageNoticesHere />
+        <div className="pane-page">
+          <PageHostProvider instance={1}>
+            <ExtensionPageFrame
+              repository={repository}
+              title={query.get("title") ?? repository}
+              visible
+            />
+          </PageHostProvider>
+        </div>
+      </StatusPage.Provider>
     </PageBoundary>
   </StrictMode>,
 );

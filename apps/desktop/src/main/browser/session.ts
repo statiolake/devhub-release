@@ -124,11 +124,15 @@ export interface BrowserSessionHooks {
 
 /** What a profile's downloads need of the host. */
 export interface DownloadHooks {
-	/** The folder this download of this page is saved in. */
+	/**
+	 * The folder this download of this page is saved in, made ready (its
+	 * Workspace's `.devhub/`, `prepareDevhubFolder`); throws, with why,
+	 * when it cannot be: the download is cancelled and said.
+	 */
 	folder(contents: Electron.WebContents, item: Electron.DownloadItem): string;
 	/**
 	 * A download started, saved at `path`; `failure` when it could not be
-	 * (its folder could not be made): it was cancelled, and why is said.
+	 * (its folder could not be made ready): it was cancelled, and why is said.
 	 */
 	started(
 		contents: Electron.WebContents,
@@ -150,20 +154,21 @@ export function saveDownloads(
 	hooks: DownloadHooks,
 ): void {
 	session.on("will-download", (_event, item, contents) => {
-		const folder = hooks.folder(contents, item);
-		const path = uniquePath(folder, item.getFilename() || "download");
+		let folder: string;
 		try {
+			folder = hooks.folder(contents, item);
 			mkdirSync(folder, { recursive: true });
 		} catch (failure: unknown) {
 			item.cancel();
 			hooks.started(
 				contents,
 				item,
-				path,
-				`the folder ${folder} could not be made: ${failure instanceof Error ? failure.message : String(failure)}`,
+				item.getFilename() || "download",
+				`the download folder could not be made: ${failure instanceof Error ? failure.message : String(failure)}`,
 			);
 			return;
 		}
+		const path = uniquePath(folder, item.getFilename() || "download");
 		item.setSavePath(path);
 		hooks.started(contents, item, path);
 	});

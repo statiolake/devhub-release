@@ -1,18 +1,25 @@
 /**
  * The file tree's file operations (`docs/editor.md` "The file tree"): one
- * list of commands, `files:<id>`, that the tree's keys (the `files` place
- * of the binding table, `model/keybindings.ts`) and its right-click menu
- * both run, so a key and a menu item are one command. And the one rule a
+ * list of commands, `files:<id>`, that the tree's keys (the `files` page
+ * place of the binding table, `model/pagePlaces.ts`) and its right-click
+ * menu both run, so a key and a menu item are one command. And the one rule a
  * move or a copy follows, read by the page (what a drop may land on) and
  * by main (what it does), so the two cannot differ.
  */
+
+import type { DefaultKeys } from "./keybindings.js";
+import type { Platform } from "./keyNotation.js";
 
 /** A file tree command: its id, its words in the menu, and DevHub's default keys in `files`. */
 export interface FileTreeCommand {
   readonly id: FileTreeCommandId;
   readonly title: string;
-  /** Vim notation, in the `files` place; none: the menu and the person's own binding only. */
-  readonly keys: readonly string[];
+  /**
+   * Its default keys (`DefaultKeys`): Vim notation alone is keys in the
+   * `files` place on every platform; a row names its platforms with `on`.
+   * None: the menu and the person's own binding only.
+   */
+  readonly keys: readonly DefaultKeys[];
 }
 
 export const FILE_TREE_COMMAND_IDS = [
@@ -28,48 +35,58 @@ export const FILE_TREE_COMMAND_IDS = [
   "copyRelativePath",
   "revealInFinder",
   "openInTerminal",
+  "setRoot",
 ] as const;
 export type FileTreeCommandId = (typeof FILE_TREE_COMMAND_IDS)[number];
 
+const OFF_MAC: readonly Platform[] = ["windows", "linux"];
+
+/** A key of the Mac's alone in the tree (a chord of Command's). */
+const mac = (keys: string): DefaultKeys => ({
+  keys,
+  in: ["files"],
+  on: ["mac"],
+});
+
 /**
- * Every command, in the menu's order. The keys are the Mac's file
- * managers' (Finder, VS Code's Explorer: ⌘C ⌘X ⌘V, ⌘D, ⌘⌫) and
- * nvim-tree's (`a` `r` `d` `x` `c` `p` `gy` `Y`). Rename is not Return, as
+ * Every command, in the menu's order. The keys are nvim-tree's (`a` `r`
+ * `d` `x` `c` `p` `gy` `Y`) on every platform, and the platform's file
+ * managers': on the Mac Finder's and VS Code's Explorer's (⌘X ⌘C ⌘V,
+ * ⌘D, ⌘⌫); on Windows and Linux the Delete key trashes, and Control's
+ * letters stay the tree's (`<C-x>` `<C-v>` open in a split, `<C-c>`
+ * cancels), so cut, copy, paste and duplicate are `x` `c` `p` and the menu. Rename is not Return, as
  * Finder's is: Return opens, as in nvim-tree and the tree since FT1; `r`
  * and `<F2>` (VS Code's) rename.
  */
 export const FILE_TREE_COMMANDS: readonly FileTreeCommand[] = [
   { id: "newFile", title: "新しいファイル", keys: ["a"] },
   { id: "newFolder", title: "新しいフォルダ", keys: ["A"] },
-  { id: "cut", title: "切り取り", keys: ["<D-x>", "x"] },
-  { id: "copy", title: "コピー", keys: ["<D-c>", "c"] },
-  { id: "paste", title: "貼り付け", keys: ["<D-v>", "p"] },
-  { id: "duplicate", title: "複製", keys: ["<D-d>"] },
+  { id: "cut", title: "切り取り", keys: [mac("<D-x>"), "x"] },
+  { id: "copy", title: "コピー", keys: [mac("<D-c>"), "c"] },
+  { id: "paste", title: "貼り付け", keys: [mac("<D-v>"), "p"] },
+  { id: "duplicate", title: "複製", keys: [mac("<D-d>")] },
   { id: "rename", title: "名前を変更", keys: ["r", "<F2>"] },
-  { id: "trash", title: "ゴミ箱に入れる", keys: ["d", "<D-BS>"] },
+  {
+    id: "trash",
+    title: "ゴミ箱に入れる",
+    keys: ["d", mac("<D-BS>"), { keys: "<Del>", in: ["files"], on: OFF_MAC }],
+  },
   { id: "copyPath", title: "パスをコピー", keys: ["gy"] },
   { id: "copyRelativePath", title: "相対パスをコピー", keys: ["Y"] },
   { id: "revealInFinder", title: "Finder で表示", keys: [] },
   { id: "openInTerminal", title: "ターミナルで開く", keys: [] },
+  {
+    id: "setRoot",
+    title: "ルートにする",
+    // nvim-tree's `;` (DevHub's `+` too), and the platform's chord on Return.
+    keys: [
+      ";",
+      "+",
+      { keys: "<D-CR>", in: ["files"], on: ["mac"] },
+      { keys: "<C-CR>", in: ["files"], on: OFF_MAC },
+    ],
+  },
 ];
-
-const PREFIX = "files:";
-
-/** The binding's name of a file tree command: `files:copy`. */
-export function fileTreeCommandName(id: FileTreeCommandId): string {
-  return `${PREFIX}${id}`;
-}
-
-/** The file tree command a binding names, or undefined for none. */
-export function fileTreeCommandOf(
-  command: string,
-): FileTreeCommandId | undefined {
-  if (!command.startsWith(PREFIX)) return undefined;
-  const id = command.slice(PREFIX.length);
-  return (FILE_TREE_COMMAND_IDS as readonly string[]).includes(id)
-    ? (id as FileTreeCommandId)
-    : undefined;
-}
 
 // ---- paths (POSIX: the Workspace's machine) ----------------------------------
 

@@ -723,13 +723,6 @@ describe("Attach Container and Detach Container, from the command line", () => {
 		).toBeUndefined();
 	});
 
-	it("shows or hides the file tree of the Workspace on screen, whatever its tab holds", () => {
-		expect(run("toggle_file_tree", onTwo)).toEqual({
-			kind: "toggle-file-tree",
-			workspaceId: "two",
-		});
-	});
-
 	it("puts the focused terminal of the Workspace on screen in its scrollback mode, on <D-q>[", () => {
 		expect(run("terminal_scroll_mode", onTwo)).toEqual({
 			kind: "terminal-scroll-mode",
@@ -1399,15 +1392,31 @@ describe("a Workspace's pages and panes", () => {
 				}),
 			),
 		).toEqual({ kind: "toggle-browser-agents", workspaceId: "one" });
+		const here = snapshotOf({
+			workspaces: [one],
+			context: { kind: "agent", agentId: "a1" },
+		});
+		// With no browser page there is nothing to pick in; with one, it is
+		// the Workspace's.
+		expect(run("browser_pick_element", here)).toBeUndefined();
 		expect(
-			run(
-				"browser_pick_element",
-				snapshotOf({
-					workspaces: [one],
-					context: { kind: "agent", agentId: "a1" },
-				}),
-			),
-		).toEqual({ kind: "browser-pick-element", workspaceId: "one" });
+			run("browser_pick_element", {
+				...here,
+				browserPage: {
+					url: "https://example.com/",
+					loading: false,
+					canGoBack: false,
+					canGoForward: false,
+					operated: false,
+					picking: false,
+					tabs: 1,
+				},
+			}),
+		).toEqual({
+			kind: "browser",
+			workspaceId: "one",
+			command: "browser_pick_element",
+		});
 	});
 
 	it("switches Agents' terminal access from the command line, as the browser's", () => {

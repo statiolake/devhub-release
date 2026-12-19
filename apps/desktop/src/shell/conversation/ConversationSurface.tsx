@@ -68,7 +68,6 @@ import {
   CompactingView,
   EntryTreeContext,
   useEntryTreeStore,
-  LimitResumeView,
   SendingView,
 } from "./EntryView";
 import { ChunkedEntries } from "./entryChunks";
@@ -87,7 +86,7 @@ import {
   useSendInFlight,
 } from "./QueuedMessages";
 import { ArrowDownIcon, ArrowUpIcon } from "./icons";
-import { SEND_KEY } from "./messageKeys";
+import { submitKeys } from "../../editor/page/personKeymap";
 import { perfProbe } from "../perfProbe";
 import { RequestCard } from "./RequestCard";
 import type { SettingPickerHandle } from "./SettingPickers";
@@ -117,7 +116,7 @@ function EmptyTranscript() {
       </span>
       <p className="mac-empty-title">エージェントに何をさせますか？</p>
       <p className="mac-empty-message">
-        {SEND_KEY} で送信、{displayKeys("↩")} で改行、/
+        {submitKeys()} で送信、{displayKeys("↩")} で改行、/
         でエージェントのコマンドを一覧。
       </p>
     </div>
@@ -541,12 +540,6 @@ export function ConversationSurface({
                                         {transcript.compacting ? (
                                           <CompactingView />
                                         ) : null}
-                                        {transcript.limitResume ===
-                                        undefined ? null : (
-                                          <LimitResumeView
-                                            resume={transcript.limitResume}
-                                          />
-                                        )}
                                         {tree.unattached.map((request) => (
                                           <div
                                             className="conversation-entry"

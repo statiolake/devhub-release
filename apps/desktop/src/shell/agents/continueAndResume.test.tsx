@@ -111,6 +111,7 @@ function pane() {
       label="Claude 1"
       cli="Claude"
       hidden={false}
+      ownsNotices
     />,
   );
 }

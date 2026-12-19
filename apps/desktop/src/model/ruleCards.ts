@@ -13,6 +13,7 @@ import {
   ASKED_KINDS,
   KIND_CARDS,
   type EscalationKind,
+  type EscalationOrigin,
   type KindCard,
   type ScreenerVerdict,
   type Words,
@@ -38,15 +39,6 @@ export const ESCALATION_IS =
 export const TROUBLE_IS =
   "困りごと (trouble N) は、行き詰まった・動かない・断られた・通知や断りが不適当で何もできないという知らせ";
 /**
- * How a follow-up is written, in the words its raiser reads
- * (statiolake/project-items#345): a new escalation that stands on its own —
- * what is still needed restated whole, the earlier information and what is
- * asked now in one ask — never the earlier text with something appended.
- * Said where the raiser re-raises (`howToReword`, the sent-back notice,
- * the skill, the charter, `escalation reraise`'s help) and judged by the
- * screener (`SCREENER_CRITERIA.selfContained`).
- */
-/**
  * The bound on applying the master's answer to other open escalations
  * (the leader's `answered_next`, the charter): what only the master may
  * judge is never answered for them, however alike it looks
@@ -54,8 +46,21 @@ export const TROUBLE_IS =
  */
 export const NO_PROXY_FOR_MASTERS_OWN =
   "ただし、マスターしか判断してはいけないとされている内容は、同じに見えても代理回答しないでください";
-export const REWRITE_WHOLE =
-  "前の文面に書き足すのではなく、前の情報と新しく分かったこと・聞きたいことを合わせて、いま確認したいことを 1 つの問いとして題 (--title) と本文 (--body -) をまるごと書き直してください";
+/**
+ * How changed words are raised, in the words the raiser reads: a new
+ * escalation (`escalation new`), never the old one reworded — `escalation
+ * reraise` raises a withdrawn one again as it was (the owner: 「reraiseで
+ * 本文が変わるの変では。それって別のescalationとして出せばいい」). It stands
+ * on its own (statiolake/project-items#345): what is still needed restated
+ * whole, the earlier information and what is asked now in one ask, never
+ * the earlier text with something appended; and nothing is carried, so
+ * what the old one named is named again. Said wherever the raiser is told
+ * how to go on (`howToReword`, the sent-back and withdrawn notices, the
+ * skill, the charter, `escalation reraise`'s help and refusals) and judged
+ * by the screener (`SCREENER_CRITERIA.selfContained`).
+ */
+export const RAISE_NEW =
+  "escalation new で新しいエスカレーションとして上げてください。前の文面に書き足すのではなく、前の情報と新しく分かったこと・聞きたいことを合わせて、いま確認したいことを 1 つの問いとして題 (--title) と本文 (--body -) を書きます。何も引き継がれないので、要るものは付け直します (--step、--event、--option、--link、--attach、--agent)";
 /**
  * How an agent asks, in one line (`--help`, refusals, the charter, the
  * skill): a plain question needs nothing more; a step's approval names the
@@ -92,7 +97,20 @@ export function charterKinds(): string {
       .join("");
     return `${kind} (${means.ja}${examples === undefined ? "" : `: ${examples.ja}`}${buttons === "" ? "" : `。${buttons}`}${effect})`;
   };
-  return `**エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い (言葉とボタン) で、答えはリーダーに届く (DevHub が規則で済ませるボタンだけの答え、たとえば task done への「完了」だけは届かない)。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ**: 工程について問えば (--step) 「すすめてよい」で承認が記録され、イベントについて問えば (--event) 「通知を止めてよい」で止まり、task done の問いは「完了」でタスクを閉じる。何も付けなければただの問いで、何も記録しない。${askHow()}。種類を名前で選ぶことはない (マスターの一括再確認はどの種類も取り下げる。困ったこと・断られたこと・通知や断りが不適当で何もできないことはエスカレーションではなく困りごと (devhub --tell trouble new))。${(Object.keys(KIND_CARDS) as EscalationKind[]).map(one).join("、")}。`;
+  return `**エスカレーションは、マスターに問うことすべて。どれも同じ 1 つの問い (言葉とボタン) で、答えはリーダーに届く (DevHub の規則がその先まで済ませるボタンを言葉なしで押しただけの答え — ${ruleSettledButtons()} — は届かない)。違いは、何について問うかで決まる、DevHub が答えに規則で添える 1 つの働きだけ**: 工程について問えば (--step) 「すすめてよい」で承認が記録され、イベントについて問えば (--event) 「通知を止めてよい」で止まり、task done の問いは「完了」でタスクを閉じる。何も付けなければただの問いで、何も記録しない。${askHow()}。種類を名前で選ぶことはない (マスターの一括再確認はどの種類も取り下げる。困ったこと・断られたこと・通知や断りが不適当で何もできないことはエスカレーションではなく困りごと (devhub --tell trouble new))。${(Object.keys(KIND_CARDS) as EscalationKind[]).map(one).join("、")}。`;
+}
+
+/**
+ * The special buttons whose rule settles all that follows them
+ * (`SpecialButton.leaderActs` false), as the charter lists them: pressed
+ * alone, they reach no leader (`toLeader`, statiolake/project-items#376).
+ */
+export function ruleSettledButtons(): string {
+  return (Object.values(KIND_CARDS) as KindCard[])
+    .flatMap((card) => card.specials ?? [])
+    .filter((special) => !special.leaderActs)
+    .map((special) => `「${special.button}」`)
+    .join("・");
 }
 
 /** The member's skill's list of what it may ask (Japanese Markdown). */
@@ -259,10 +277,10 @@ export const SCREENER_CARDS: Readonly<Record<ScreenerVerdict, ScreenerCard>> = {
     verdict: "return",
     label: "差し戻し",
     when: {
-      ja: "自己完結していない (対象が特定できないものを含む)、エスカレーションに値しない、または工程の承認を工程なしで求めている (基準 4)。マスターにしか決められない内容を含んでいても、こちらが先。理由には何が足りないか、なぜ値しないかを書く (前の文面に書き足した形なら、1 つの問いに書き直すよう書く。工程の承認なら escalation new --task <タスク> --step <工程> で上げ直すよう書く)",
+      ja: "自己完結していない (対象が特定できないものを含む)、エスカレーションに値しない、または工程の承認を工程なしで求めている (基準 4)。マスターにしか決められない内容を含んでいても、こちらが先。理由には何が足りないか、なぜ値しないかを書く (前の文面に書き足した形なら、1 つの問いとして書き直し escalation new で新しく上げるよう書く。工程の承認なら escalation new --task <タスク> --step <工程> で上げ直すよう書く)",
       en: "not self-contained (its subject not identifiable among them), not worth escalating, or asking for a step's approval without the step — first, even when it also asks what only the master can decide",
     },
-    then: "withdrawn; its reason goes to the raiser (its `instruction`), which writes it again whole and raises it again (`escalation reraise N --title T --body -`: the earlier information and what is asked now in one ask, never the old text with something appended) or goes on by itself",
+    then: "withdrawn; its reason goes to the raiser (a member's `instruction`, the leader's `report_withdrawn`), which writes it again whole as a new escalation (`escalation new`: the earlier information and what is asked now in one ask, never the old text with something appended; `escalation reraise` raises one again only as it was) or goes on by itself",
   },
   master: {
     verdict: "master",
@@ -271,7 +289,7 @@ export const SCREENER_CARDS: Readonly<Record<ScreenerVerdict, ScreenerCard>> = {
       ja: "自己完結していてエスカレーションに値し、マスターにしか決められない (基準 3)。理由には、なぜリーダーには決められないかを書く",
       en: "self-contained, worth escalating, and only the master can decide it",
     },
-    then: "on the board as the member wrote it, past the leader (DevHub's pre-checks were in the screener's question, never a rule that sends it back)",
+    then: "on the board as its raiser wrote it — a member's past the leader (DevHub's pre-checks were in the screener's question, never a rule that sends it back)",
   },
   leader: {
     verdict: "leader",
@@ -280,21 +298,29 @@ export const SCREENER_CARDS: Readonly<Record<ScreenerVerdict, ScreenerCard>> = {
       ja: "自己完結していてエスカレーションに値し、リーダーがマスターの代わりに決められる (マスターにしか決められないもの以外はすべて。迷うときもこちら)。理由には、なぜリーダーが決められるかを書く",
       en: "self-contained and worth escalating, and the leader can decide it for the master — everything but what only the master can decide, and whatever is in doubt",
     },
-    then: "the leader's proxy turn, the screener's verdict and reason in its message (why it was handed this): it answers for the master (`answer`) by the master's past decisions, and releases it, with why, only when it must not answer it",
+    then: "a member's: the leader's proxy turn, the screener's verdict and reason in its message (why it was handed this): it answers for the master (`answer`) by the master's past decisions, and releases it, with why, only when it must not answer it. The leader's own: withdrawn and back with the leader, the reason told (`report_withdrawn`), to decide itself",
   },
 };
 
 /** How a screening that gave no verdict is named, to the person. */
 export const SCREENER_FAILED_LABEL = "スクリーナー失敗";
 
-/** The screener's verdict as the board and the CLI say it: its label and reason. */
-export function screenerLine(screener: {
-  readonly verdict: ScreenerVerdict | "failed";
-  readonly reason: string;
-}): string {
+/**
+ * The screener's verdict on an escalation raised by `origin`, as the board
+ * and the CLI say it: its label and reason. A failure goes one level up
+ * from its raiser: a member's to the leader, the leader's own to the
+ * master (`OrchestratorService.#screened`).
+ */
+export function screenerLine(
+  screener: {
+    readonly verdict: ScreenerVerdict | "failed";
+    readonly reason: string;
+  },
+  origin: EscalationOrigin,
+): string {
   const label =
     screener.verdict === "failed"
-      ? `${SCREENER_FAILED_LABEL} (リーダーへ)`
+      ? `${SCREENER_FAILED_LABEL} (${origin === "leader" ? "あなたへ" : "リーダーへ"})`
       : SCREENER_CARDS[screener.verdict].label;
   return `${label}: ${screener.reason}`;
 }
@@ -305,7 +331,7 @@ export function screenerLine(screener: {
  * sent back, and what only the master can decide (what release is for).
  */
 export function charterScreener(): string {
-  return `**メンバーのエスカレーションはまずスクリーナーが読む** (経緯を知らず文面だけを見る新しいセッション): 文面だけで判断できないもの (対象が特定できないものを含む)・上げるに値しないものは、マスターにしか決められない内容を含んでいても先にメンバーに差し戻し、残りのうちマスターにしか決められないものはマスターへ、ほかはあなたへ回す (${SCREENER_FAILED_LABEL}のときもあなたへ)。マスターにしか決められないのは、${SCREENER_CRITERIA.toMaster.ja.replace(/^マスターにしか決められない: /u, "")}。**工程の承認は --step 付きのものだけがスクリーナーを通らずマスターに上がる**。あなたに回った --step のない問いが、まだ承認のない工程 (事前確認に出る) が守る動きをしてよいかを聞いているなら、「はい」と代理回答しない: 工程の承認は記録されず、メンバーが承認のないまま進んでしまう。answer で、escalation new --task <タスク> --step <工程> で上げ直すよう伝える。`;
+  return `**エスカレーションは 1 段上がるごとにスクリーナーが読む** (経緯を知らず文面だけを見る新しいセッション。メンバー → スクリーナー → あなた、あなた → スクリーナー → マスター): メンバーのものは、文面だけで判断できないもの (対象が特定できないものを含む)・上げるに値しないものを、マスターにしか決められない内容を含んでいても先にメンバーに差し戻し、残りのうちマスターにしか決められないものはマスターへ、ほかはあなたへ回す (${SCREENER_FAILED_LABEL}のときもあなたへ)。あなた自身が上げたもの (エージェントの外から上がったものも) も同じ基準で読み、差し戻すものとあなたが決められるものはあなたに返し (取り下げて理由を伝える)、マスターにしか決められないものだけをボードに出す (${SCREENER_FAILED_LABEL}のときはそのまま出す)。マスターにしか決められないのは、${SCREENER_CRITERIA.toMaster.ja.replace(/^マスターにしか決められない: /u, "")}。**工程の承認は --step 付きのものだけがスクリーナーを通らずマスターに上がる**。あなたに回った --step のない問いが、まだ承認のない工程 (事前確認に出る) が守る動きをしてよいかを聞いているなら、「はい」と代理回答しない: 工程の承認は記録されず、メンバーが承認のないまま進んでしまう。answer で、escalation new --task <タスク> --step <工程> で上げ直すよう伝える。`;
 }
 
 /** The member skill's lines on the flow (Japanese Markdown). */

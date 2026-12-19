@@ -36,6 +36,7 @@ const file = (
   text: "kept\n",
   base: "h1",
   bom: false,
+  encoding: "utf-8",
   cursor: at(1, 2),
   ...extra,
 });
@@ -68,6 +69,7 @@ describe("placing the kept buffers", () => {
       text: "scratch",
       base: null,
       bom: false,
+      encoding: "utf-8",
       cursor: at(1, 7),
     };
     const { step, placed } = placeHotExit(s, [file(2, "/work/b"), untitled]);
@@ -138,6 +140,7 @@ describe("restoring a kept file", () => {
   const text = (body: string, hash: string): EditorFileReadWire => ({
     kind: "text",
     text: body,
+    encoding: "utf-8",
     bom: false,
     hash,
   });
@@ -187,7 +190,12 @@ describe("the backup kept", () => {
     const a = s.buffers.get(1);
     if (!a) throw new Error("no buffer 1");
     expect(
-      hotExitBackup(a, ["t", "u"], { base: "h", bom: true }, at(2, 3)),
+      hotExitBackup(
+        a,
+        ["t", "u"],
+        { base: "h", encoding: "utf-16le", bom: true },
+        at(2, 3),
+      ),
     ).toEqual({
       number: 1,
       kind: "file",
@@ -195,6 +203,7 @@ describe("the backup kept", () => {
       chunks: ["t", "u"],
       base: "h",
       bom: true,
+      encoding: "utf-16le",
       cursor: at(2, 3),
     });
     const u = addUntitled(s);
@@ -206,6 +215,7 @@ describe("the backup kept", () => {
       chunks: ["u"],
       base: null,
       bom: false,
+      encoding: "utf-8",
       cursor: at(1, 1),
     });
   });
@@ -221,6 +231,7 @@ describe("a kept record placed in another buffer", () => {
           text: "kept",
           base: null,
           bom: false,
+          encoding: "utf-8",
           cursor: at(1, 2),
         },
         7,
@@ -231,6 +242,7 @@ describe("a kept record placed in another buffer", () => {
       chunks: ["kept"],
       base: null,
       bom: false,
+      encoding: "utf-8",
       cursor: at(1, 2),
     });
   });

@@ -1179,6 +1179,29 @@ the room there is, then it scrolls (`monaco/load.ts` `fitDetails`).
   summary is medium; opening the history makes them seen. The bell counts
   the unseen ones.
 
+### Page notice
+
+What is wrong with one page, or stands about it (`shell/pageNotices/`,
+`docs/page-notices.md`): a notice (above) like any other, naming its page.
+Nothing is drawn in the page's pane — no band, strip or banner of the
+page's own, and no float over it.
+
+- **The notice, as every notice is**: its summary starts with the page's
+  name; its first button is 「そのページを表示」, then the page's own, its
+  own answer last. On screen once as it is first said, then in the
+  notification history for as long as the page declares it; the same key
+  updates in place. A notice its page withdrew (its page made again, an
+  Agent of a pool shown again) and declares again as it was returns to the
+  history, not to the screen.
+- **Levels** are the app's two (`NOTICE_LEVELS`). Severity is the mark only.
+- **Close**: where the page lets the person put it away, putting the toast
+  away (×, Escape) or clearing the history is the page's close.
+- **In a window of its own** (Settings, the Task Manager, the Token
+  Manager) and on the phone, the page's notices are that document's own
+  stack at its top right (the phone's under its bar): the toast's parts on
+  the float's ground (`--raised`, `--elevation-float`, `--radius-large`,
+  360 wide), no clock, the close where there is one.
+
 ### Dialog and questions
 
 - **A dialog**: a question that must be answered. A float at
@@ -1674,10 +1697,7 @@ How the components make the window. Each is drawn at full size in the book.
   out (`splitPlace`, `model/layoutTree.ts`), with one exception: a split
   to the left or right that would leave a pane under 240 wide stacks under
   the pane instead. Nothing is moved to another pane and nothing is
-  refused for want of room. A pane placed along the tab's edge (the file
-  tree) is never a split's target, neither divided nor stacked on: a split
-  asked from it is made beside the tab's pane with the most room along the
-  asked axis. A split that names its
+  refused for want of room. A split that names its
   size (an output window of so many lines), a border dragged and a pane
   resized are their asker's own measure and keep only two cells.
 - **A zoomed pane** is the same card, grown to the body; its handle's

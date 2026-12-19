@@ -1,49 +1,69 @@
 /**
- * The GUI keys (`docs/editor.md` "Cmd keys the editor owns"): `<D-v>`
- * paste, `<D-a>` select all, `<D-s>` write, `<D-f>` search, and `<C-n>`
- * `<C-p>` as `j` `k`.
+ * The GUI keys (`docs/editor.md` "GUI keys the editor owns"): paste, select
+ * all, write, search, copy and cut, and `<C-n>` `<C-p>` as `j` `k`.
  *
- * - `<D-v>` pastes the system clipboard in every mode, as one undo step. In
+ * **Keys by platform.** On the Mac each is Command's (`<D-v>` `<D-a>`
+ * `<D-s>` `<D-f>` `<D-c>` `<D-x>`; normal mode's `<D-s>` and `<D-f>` are
+ * the pickers', `actions/pickers.ts`). On Windows and Linux it is Control's
+ * where the mode has no Vim key on it, as an editor with Vim's keys there
+ * has them: `<C-s>` write in every mode (insert mode's signature help
+ * keeps `<M-i>`), insert and replace mode's `<C-v>` paste and `<C-f>`
+ * search. Elsewhere Control's keys stay Vim's (`<C-v>` visual block,
+ * `<C-a>` `<C-x>` increment and decrement, `<C-f>` left free for Vim's
+ * page down, insert mode's `<C-a>` and `<C-x>` the start of `<C-x><C-o>`,
+ * and `<C-c>` cancels everywhere), and the act is
+ * done by its own key (`ACT_KEYS`), which every mode binds on every
+ * platform: the clipboard's events and the edit menu type it.
+ *
+ * - Paste puts the system clipboard in every mode, as one undo step. In
  *   normal and visual mode it is `"+P`: before the cursor (a linewise text
  *   above the line), over the selection in visual mode, which leaves every
  *   register alone (the GUI keys do not change `""`), spread over N cursors as
  *   any put (`Clipboard` remembers the split of text DevHub wrote). In insert
  *   and replace mode the text is put in at every cursor, literally, as
  *   `CTRL-R +`, between two undo breaks.
- * - `<D-a>` selects the whole buffer in visual line mode, at one cursor.
- * - `<D-s>` is `:w` (the ex command `write`, F10/E3's), from normal and
+ * - Select all selects the whole buffer in visual line mode, at one cursor.
+ * - Write is `:w` (the ex command `write`, F10/E3's), from normal and
  *   visual mode; visual mode stays.
- * - `<D-f>` starts a `/` search (normal and visual mode).
+ * - Search starts a `/` search (normal and visual mode).
  * - `<C-n>` `<C-p>` are `j` `k` (`:help CTRL-N`, `:help CTRL-P`).
  *
- * - `<D-c>` copies to the system clipboard alone (`Registers.toClipboard`:
+ * - Copy copies to the system clipboard alone (`Registers.toClipboard`:
  *   `""` and `"0` stay): in normal mode each cursor's line, linewise; in
  *   visual mode each selection, and visual mode stays. N cursors give one
- *   value each, so `<D-v>` (and `"+p`) spreads them again.
- * - `<D-x>` copies so, then deletes into `"_`: the lines (`"_dd`) in normal
+ *   value each, so a paste (and `"+p`) spreads them again.
+ * - Cut copies so, then deletes into `"_`: the lines (`"_dd`) in normal
  *   mode, the selections (`"_d`) in visual mode.
- * - In insert and replace mode `<D-s>` `<D-f>` `<D-a>` `<D-c>` `<D-x>` are
- *   `CTRL-O` and the key: one normal-mode command (`:w`; a search; the
- *   selection, until its command), then back to the insert.
+ * - In insert and replace mode write, search, select all, copy and cut are
+ *   `CTRL-O` and the act's key: one normal-mode command (`:w`; a search;
+ *   the selection, until its command), then back to the insert.
  */
 
 import type { ChangeContext, RegisterValue } from "../context";
 import { tabstop } from "../options/indent";
+import { ACT_KEYS } from "../keys";
 import { valueText } from "../registers";
-import { defineAction, defineAlias, defineInsertAction } from "../registry";
+import {
+  defineAction,
+  defineAlias,
+  defineInsertAction,
+  offMac,
+  onMac,
+  type EntryKey,
+} from "../registry";
 import { selectionTarget, targetText } from "../targets";
 import { isVisual } from "../cursors";
 
 export const guiPaste = defineAlias({
   id: "guiPaste",
-  keys: ["<D-v>"],
+  keys: [onMac("<D-v>"), ACT_KEYS.paste],
   modes: ["normal", "visual"],
   to: '"+P',
 });
 
 export const guiPasteInsert = defineInsertAction({
   id: "guiPasteInsert",
-  keys: ["<D-v>"],
+  keys: [onMac("<D-v>"), offMac("<C-v>"), ACT_KEYS.paste],
   run(ctx) {
     const value = ctx.registers.get("+");
     if (!value) return;
@@ -72,7 +92,7 @@ export const guiPasteInsert = defineInsertAction({
 
 export const guiSelectAll = defineAction({
   id: "guiSelectAll",
-  keys: ["<D-a>"],
+  keys: [onMac("<D-a>"), ACT_KEYS.selectAll],
   modes: ["normal", "visual"],
   run(ctx) {
     ctx.placeCursors(
@@ -90,9 +110,13 @@ export const guiSelectAll = defineAction({
 
 export const guiWrite = defineAction({
   id: "guiWrite",
-  keys: ["<D-s>"],
-  // Typed in normal mode `<D-s>` is the page's first: the last picker
-  // again (`pickers.ts`). This is what insert mode's `<D-s>` runs.
+  // The Mac's `<D-s>` in normal mode is the last picker again
+  // (`pickers.ts`); insert mode's runs this by `<Save>`.
+  keys: [
+    { keys: "<D-s>", in: ["visual"], on: ["mac"] },
+    offMac("<C-s>"),
+    ACT_KEYS.save,
+  ],
   modes: ["normal", "visual"],
   run(ctx) {
     ctx.runEx("w");
@@ -101,9 +125,9 @@ export const guiWrite = defineAction({
 
 export const guiSearch = defineAlias({
   id: "guiSearch",
-  keys: ["<D-f>"],
-  // Typed in normal mode `<D-f>` is the page's first: live grep
-  // (`pickers.ts`). This is what insert mode's `<D-f>` runs.
+  // The Mac's `<D-f>` in normal mode is live grep (`pickers.ts`); insert
+  // mode's runs this by `<Find>`.
+  keys: [{ keys: "<D-f>", in: ["visual"], on: ["mac"] }, ACT_KEYS.find],
   modes: ["normal", "visual"],
   to: "/",
 });
@@ -122,7 +146,7 @@ export const previousLine = defineAlias({
   to: "k",
 });
 
-// ---- <D-c> <D-x> -------------------------------------------------------------------
+// ---- copy, cut -------------------------------------------------------------------
 
 /** Each cursor's line (normal mode) or selection (visual mode), as one value each. */
 function copied(ctx: ChangeContext): RegisterValue {
@@ -154,7 +178,7 @@ function copied(ctx: ChangeContext): RegisterValue {
 
 export const guiCopy = defineAction({
   id: "guiCopy",
-  keys: ["<D-c>"],
+  keys: [onMac("<D-c>"), ACT_KEYS.copy],
   modes: ["normal", "visual"],
   run(ctx) {
     ctx.registers.toClipboard(copied(ctx));
@@ -163,7 +187,7 @@ export const guiCopy = defineAction({
 
 export const guiCut = defineAction({
   id: "guiCut",
-  keys: ["<D-x>"],
+  keys: [onMac("<D-x>"), ACT_KEYS.cut],
   modes: ["normal", "visual"],
   run(ctx) {
     ctx.registers.toClipboard(copied(ctx));
@@ -174,19 +198,38 @@ export const guiCut = defineAction({
   },
 });
 
-// ---- insert mode: CTRL-O and the key ------------------------------------------------
+// ---- insert mode: CTRL-O and the act's key ----------------------------------------
 
-const viaOneCommand = (id: string, key: string) =>
+/** Insert mode's `act`: its keys there, and `CTRL-O` with the act's own key (bound in normal mode on every platform). */
+const viaOneCommand = (
+  id: string,
+  act: (typeof ACT_KEYS)[keyof typeof ACT_KEYS],
+  chords: readonly EntryKey[],
+) =>
   defineInsertAction({
     id,
-    keys: [key],
+    keys: [...chords, act],
     run(ctx) {
-      ctx.oneNormalCommand([key]);
+      ctx.oneNormalCommand([act]);
     },
   });
 
-export const guiWriteInsert = viaOneCommand("guiWriteInsert", "<D-s>");
-export const guiSearchInsert = viaOneCommand("guiSearchInsert", "<D-f>");
-export const guiSelectAllInsert = viaOneCommand("guiSelectAllInsert", "<D-a>");
-export const guiCopyInsert = viaOneCommand("guiCopyInsert", "<D-c>");
-export const guiCutInsert = viaOneCommand("guiCutInsert", "<D-x>");
+export const guiWriteInsert = viaOneCommand("guiWriteInsert", ACT_KEYS.save, [
+  onMac("<D-s>"),
+  offMac("<C-s>"),
+]);
+export const guiSearchInsert = viaOneCommand("guiSearchInsert", ACT_KEYS.find, [
+  onMac("<D-f>"),
+  offMac("<C-f>"),
+]);
+export const guiSelectAllInsert = viaOneCommand(
+  "guiSelectAllInsert",
+  ACT_KEYS.selectAll,
+  [onMac("<D-a>")],
+);
+export const guiCopyInsert = viaOneCommand("guiCopyInsert", ACT_KEYS.copy, [
+  onMac("<D-c>"),
+]);
+export const guiCutInsert = viaOneCommand("guiCutInsert", ACT_KEYS.cut, [
+  onMac("<D-x>"),
+]);

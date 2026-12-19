@@ -23,6 +23,7 @@
  */
 
 import type { EditorFileReadWire, FileRef } from "../../ipc/contract";
+import { encodingLabel, type TextEncoding } from "../../model/textEncoding";
 
 /** A `FileRef` as one string (`machine:/a`, `toolchain:/usr/lib/x.rs`), for a list told only when it changes. */
 export function fileKey(file: FileRef): string {
@@ -43,11 +44,14 @@ export interface FileState {
   /**
    * `loading`: the read is on its way (the model is an empty stand-in:
    * nothing may be written, and keys wait). `refused`: the file was not
-   * opened (binary, not UTF-8, unreadable): never written, not even with `!`.
+   * opened (binary, in no encoding it reads, unreadable): never written,
+   * not even with `!`.
    */
   status: "loading" | "ready" | "refused";
   /** The hash the buffer was read or last written at; `null`: not on disk (new, or deleted). */
   base: string | null;
+  /** What it was read in, and is written in (`editor.encoding`). */
+  encoding: TextEncoding;
   bom: boolean;
   /**
    * Vim's 'endofline' (`editor.end_of_line`): whether the file's last line was ended when
@@ -61,10 +65,23 @@ export interface FileState {
   reason?: string;
   /** The file was deleted on disk (E211) and the buffer kept: until it is there again. */
   gone?: boolean;
+  /**
+   * The other encoding the file read in when `editor.fallback_encoding`
+   * chose (`EditorFileReadWire.ambiguous`): said until it is read again,
+   * its encoding is set, or the person puts the notice away.
+   */
+  ambiguous?: TextEncoding;
 }
 
 export function loadingFile(): FileState {
-  return { status: "loading", base: null, bom: false, eol: true, empty: true };
+  return {
+    status: "loading",
+    base: null,
+    encoding: "utf-8",
+    bom: false,
+    eol: true,
+    empty: true,
+  };
 }
 
 /**
@@ -109,6 +126,7 @@ export type ExternalAction =
   | {
       readonly kind: "reload";
       readonly text: string;
+      readonly encoding: TextEncoding;
       readonly bom: boolean;
       readonly hash: string;
     }
@@ -139,6 +157,7 @@ export function externalChange(
       return {
         kind: "reload",
         text: read.text,
+        encoding: read.encoding,
         bom: read.bom,
         hash: read.hash,
       };
@@ -158,6 +177,20 @@ export const conflictKey = (buffer: number): string =>
 export const goneKey = (buffer: number): string => `gone:${String(buffer)}`;
 export const readKey = (buffer: number): string => `read:${String(buffer)}`;
 export const writeKey = (buffer: number): string => `write:${String(buffer)}`;
+export const encodingKey = (buffer: number): string =>
+  `encoding:${String(buffer)}`;
+
+/** A file that read as both Shift_JIS and EUC-JP, opened in `chosen`. */
+export function ambiguousSummary(
+  name: string,
+  chosen: TextEncoding,
+  other: TextEncoding,
+): string {
+  return `${name} を ${encodingLabel(chosen)} で開きました。${encodingLabel(other)} としても読めます`;
+}
+
+export const AMBIGUOUS_DETAIL =
+  "文字化けしていれば、もう一方で開き直してください。どちらで開くかは設定 editor.fallback_encoding で決まります。";
 
 /** W12: the file changed on disk while its buffer was changed too. */
 export function conflictSummary(name: string): string {

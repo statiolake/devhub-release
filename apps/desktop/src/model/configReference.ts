@@ -522,6 +522,13 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         example: '["normal", "visual"]',
       },
       {
+        key: "keybindings[].on",
+        type: "string or list: mac、windows、linux",
+        means:
+          "この割り当てが効く OS (なければすべて)。DevHub の既定も同じ書き方で、その OS で同じキー・同じ場所の行が既定を置き換える。確かめるのはすべての OS について。",
+        example: '["windows", "linux"]',
+      },
+      {
         key: "keybindings[].command",
         type: 'string: コマンドの id、またはこのキーのその場所の既定を外す ""',
         means:
@@ -826,7 +833,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "agent_profiles[].bare",
         type: "boolean (kind claude か codex)",
         means:
-          "セッションを素で始める: GUI のみ、ツールなし、CLI のものの代わりに 1 行のシステムプロンプト。設定、CLAUDE.md / AGENTS.md、MCP サーバー、スキル、プラグイン、フック、DevHub 自身の指示やスキルもなし。モデルと effort はプロファイルのまま (args、[agents.<cli>])。言葉だけで済む問いに最も速く安い — DevHub の短い問いのための quick_text の用途のプロファイル。作業するエージェントには使えない: ツールがないので devhub CLI もなく報告できないため、ゲートの確認役は飛ばし (並びにないものとして)、profile list は member: no とし、タスクや Orchestrator の側からこれを指す --profile は断る。マスター自身の GUI エージェントは始められる。なし: false。",
+          "セッションを素で始める: GUI のみ、ツールなし、CLI のものの代わりに 1 行のシステムプロンプト。設定、CLAUDE.md / AGENTS.md、MCP サーバー、スキル、プラグイン、フック、DevHub 自身の指示やスキルもなし。モデルと effort はプロファイルのまま (args、[agents.<cli>])。言葉だけで済む問いに最も速く安い — DevHub の短い問いのための quick_text の用途のプロファイル。quick_text とスクリーナーでは、bare のプロファイルはセッションを作らず、CLI の一発の実行 (Claude は claude -p、Codex は codex exec) で答える: 行もペインもなく、問いごとに 1 つのプロセス。作業するエージェントには使えない: ツールがないので devhub CLI もなく報告できないため、ゲートの確認役は飛ばし (並びにないものとして)、profile list は member: no とし、タスクや Orchestrator の側からこれを指す --profile は断る。マスター自身の GUI エージェントは始められる。なし: false。",
         example: "true",
       },
     ],
@@ -1069,14 +1076,14 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "orchestrator.purposes.quick_text",
         type: "GUI プロファイルの id、または優先順のその並び",
         means:
-          "DevHub の短い文の手順。どれもこのプロファイルの新しい GUI セッション (bare = true にする): 開いているエスカレーションが 5 つより多いとき、言葉での答えが関わるものを、答えが行ったあとに選ぶ (なし: すべて並べる)。10 分の待ちの確かめのために、メンバーの長い番を判断する (なし: 確かめない)。DevHub が自分で上げた困りごとを、人に知らせる前に読み、なぜうまくいかなかったかを報告に足す (なし: 足さずに知らせる)。この並びの最初の使えるプロファイルを、bare でもそうでなくても使い、ほかは使わない。新しいセッションは最初の使えるプロファイル (サブスクリプションが先、次に有料の道。上限に近くなく、入っているもの) で始まる。",
+          "DevHub の短い文の手順。bare = true のプロファイルなら CLI の一発の実行 (claude -p、codex exec)、そうでなければこのプロファイルの新しい GUI セッション: 開いているエスカレーションが 5 つより多いとき、言葉での答えが関わるものを、答えが行ったあとに選ぶ (なし: すべて並べる)。10 分の待ちの確かめのために、メンバーの長い番を判断する (なし: 確かめない)。DevHub が自分で上げた困りごとを、人に知らせる前に読み、なぜうまくいかなかったかを報告に足す (なし: 足さずに知らせる)。この並びの最初の使えるプロファイルを、bare でもそうでなくても使い、ほかは使わない。新しいセッションは最初の使えるプロファイル (サブスクリプションが先、次に有料の道。上限に近くなく、入っているもの) で始まる。",
         example: '["claude"]',
       },
       {
         key: "orchestrator.purposes.screener",
         type: "GUI プロファイルの id、または優先順のその並び",
         means:
-          "スクリーナー: 各メンバーのエスカレーションを、その文だけから最初に読み、差し戻すか、マスターかリーダーに回す新しい GUI セッション。この並びの最初の使えるプロファイルを、bare でもそうでなくても (1 回の文の答えで devhub CLI なし) 使い、プロファイルのまま (自分のモデルと args) 動かす。なしか使えるものがない: quick_text の並び。そこにもなければリーダーだけで審査する。",
+          "スクリーナー: 各メンバーのエスカレーションを、その文だけから最初に読み、差し戻すか、マスターかリーダーに回す一発の問い (bare のプロファイルなら CLI の一発の実行、そうでなければ新しい GUI セッション)。この並びの最初の使えるプロファイルを、bare でもそうでなくても (1 回の文の答えで devhub CLI なし) 使い、プロファイルのまま (自分のモデルと args) 動かす。なしか使えるものがない: quick_text の並び。そこにもなければリーダーだけで審査する。",
         example: '["claude"]',
       },
       {

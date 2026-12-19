@@ -22,7 +22,7 @@ import { FakeView } from "./testing/fakeView";
 import { parse, print } from "./testing/notation";
 import type { Engine } from "./engine";
 
-const registry = builtinRegistry();
+const registry = builtinRegistry("mac");
 
 /** One buffer, `engines` windows on it, each at its own cursor; a second buffer (2) with its own window. */
 function editor(text: string, at: readonly number[], other = "") {

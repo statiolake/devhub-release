@@ -25,6 +25,7 @@ import {
   type Signature,
 } from "./commandLine.js";
 import type { Schema } from "./schema.js";
+import type { KeybindingSpec } from "./keybindings.js";
 import { PAGE_KINDS, type FixWord, type PageKind } from "./layoutTree.js";
 
 export const PANE_COMMAND = "pane";
@@ -1359,7 +1360,8 @@ export const PANE_EX: Readonly<
 
 /**
  * DevHub's default keys for `pane` lines (`docs/keybindings.md`, "The
- * prefix"): bindings like any other (`[[keybindings]]` replaces or removes
+ * prefix"): rows of the one table (`KeybindingSpec`, so one may name its
+ * platforms with `on`), bindings like any other (`[[keybindings]]` replaces or removes
  * them), their args read against the same declarations as the `:` line and
  * `devhub --tell pane`. Each is one key after the prefix, the same
  * whatever kind of pane has the keyboard: `h j k l` go, `H J K L` move the
@@ -1370,20 +1372,17 @@ export const PANE_EX: Readonly<
  * (`<D-q>n`, `<D-q>p`) are DevHub's commands that act on what has the
  * focus (`model/commands.ts`), not lines of their own.
  */
-export const PANE_DEFAULT_KEYS: readonly {
-  readonly keys: string;
-  readonly command: PaneCommandName;
-  readonly args: readonly string[];
-}[] = (() => {
+export const PANE_DEFAULT_KEYS: readonly KeybindingSpec[] = (() => {
   const vim: readonly [string, Direction][] = [
     ["h", "left"],
     ["j", "down"],
     ["k", "up"],
     ["l", "right"],
   ];
-  const pane = (keys: string, ...args: string[]) => ({
+  const pane = (keys: string, ...args: string[]): KeybindingSpec => ({
     keys: `<D-q>${keys}`,
-    command: PANE_COMMAND as PaneCommandName,
+    in: ["global"],
+    command: PANE_COMMAND,
     args,
   });
   return [

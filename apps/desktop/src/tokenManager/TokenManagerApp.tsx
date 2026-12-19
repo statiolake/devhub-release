@@ -16,8 +16,24 @@ import "../shell/styles/macos.css";
 import "../taskManager/taskManager.css";
 import "./tokenManager.css";
 import { failureWords, subscribeToUnhandled } from "../shell/failure";
+import { StatusPage } from "../shell/statusBar/registry";
+import { usePageNotices } from "../shell/pageNotices/registry";
+import { PageNoticesHere } from "../shell/pageNotices/PageNoticesHere";
 
+/**
+ * The window: one page, whose notices it says itself, at its top right
+ * (`PageNoticesHere`).
+ */
 export function TokenManagerApp({ client }: { client: TokenManagerApi }) {
+  return (
+    <StatusPage.Provider value="token-manager">
+      <TokenManagerWindow client={client} />
+      <PageNoticesHere />
+    </StatusPage.Provider>
+  );
+}
+
+function TokenManagerWindow({ client }: { client: TokenManagerApi }) {
   const [message, setMessage] = useState<string>();
   // Anything this page let go of is said here too, where the person is
   // looking, and not on the shell window's notices.
@@ -36,6 +52,21 @@ export function TokenManagerApp({ client }: { client: TokenManagerApi }) {
   const close = useCallback(() => {
     void client.close();
   }, [client]);
+  usePageNotices(
+    "token-manager",
+    message === undefined
+      ? []
+      : [
+          {
+            key: "failed",
+            level: "error",
+            summary: message,
+            close: () => {
+              setMessage(undefined);
+            },
+          },
+        ],
+  );
   const toolbar = (tools: ReactNode) => (
     <header className="tm-toolbar">
       <h1 className="tm-title">Token Manager</h1>
@@ -50,21 +81,6 @@ export function TokenManagerApp({ client }: { client: TokenManagerApi }) {
         onClose={close}
         toolbar={toolbar}
       />
-      {message === undefined ? null : (
-        <footer className="tm-message" role="status">
-          <span>{message}</span>
-          <button
-            type="button"
-            className="mac-button"
-            data-kind="quiet"
-            onClick={() => {
-              setMessage(undefined);
-            }}
-          >
-            閉じる
-          </button>
-        </footer>
-      )}
     </div>
   );
 }

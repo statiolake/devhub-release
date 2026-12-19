@@ -62,7 +62,7 @@ export const documentSymbols = defineAction({
           after.error(`E: ${pending.server}: シンボルが見つかりません`);
           return;
         }
-        after.symbols.open(symbols);
+        after.pickers.symbols(symbols);
       },
       { deadlineMs: DEADLINE_MS.short },
     );

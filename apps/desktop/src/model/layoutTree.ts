@@ -152,11 +152,6 @@ export type LayoutNode =
        * it and comes back when what covers it ends (`pop`).
        */
       readonly under?: readonly PageRef[];
-      /**
-       * A pane placed along its tab's edge (the file tree): never a
-       * split's target, neither divided nor stacked on (`splitPlace`).
-       */
-      readonly side?: true;
       /** Its size, kept whatever becomes of the panes around it (`PaneFixed`). */
       readonly fixed?: PaneFixed;
     }
@@ -852,63 +847,6 @@ function before(direction: LayoutDirection): boolean {
 }
 
 /**
- * A new page along the whole `side` of the tab of `of` (the file tree),
- * `cells` of `area` across, marked `side` (`splitPlace`); a pane asked
- * for in a locked tab lands as `split`'s does (`landing`).
- *
- * It comes fixed at that size across the edge (`PaneFixed`): the tab's
- * panes give it its room in proportion, and get it back the same way when
- * it goes, so showing and hiding it leaves the tab exactly as it was; and
- * nothing done to the other panes changes its size. (Made beside a pane
- * and then moved to the edge, it took its room from that pane alone and
- * gave it back to all: each show and hide shrank that pane.) Its weight,
- * `cells` of `extent` beside the tab's own, is what it shares by once it
- * is no longer fixed.
- */
-export function edgeSplit(
-  layout: WorkspaceLayout,
-  of: string,
-  side: LayoutDirection,
-  page: PageRef,
-  options: { readonly cells: number; readonly focus: boolean },
-  area: LayoutArea,
-): WorkspaceLayout {
-  const at = landing(layout, of);
-  if (at === undefined) return newTab(layout, page, options.focus);
-  const index = mustTab(layout, at);
-  const tab = layout.tabs[index]!;
-  const axis = axisOf(side);
-  const extent = axis === "row" ? area.cols : area.rows;
-  const cells = Math.min(Math.max(1, options.cells), Math.max(1, extent - 1));
-  const added: PaneNode = {
-    ...newLeaf(layout, page),
-    side: true,
-    fixed: {
-      [axis === "row" ? "width" : "height"]: cells * cellAlong(area, axis),
-    },
-  };
-  const root = tab.root;
-  const others: readonly LayoutChild[] =
-    root.kind === "split" && root.axis === axis && root.bound !== true
-      ? root.children
-      : [{ node: root, weight: 1 }];
-  // Its share, weight over the sum, is `cells` of `extent`.
-  const edge: LayoutChild = {
-    node: added,
-    weight: (sum(others) * cells) / Math.max(1, extent - cells),
-  };
-  return withTab(layout, index, {
-    ...ownOf(tab),
-    root: {
-      kind: "split",
-      axis,
-      children: before(side) ? [edge, ...others] : [...others, edge],
-    },
-    focused: options.focus ? added.id : tab.focused,
-  });
-}
-
-/**
  * Where a split asked beside `of` is made — the one rule, for every split
  * by a key, a line, the CLI or an open that names no size:
  *
@@ -916,10 +854,6 @@ export function edgeSplit(
  *   least width (`LayoutArea.least`) is stacked under its pane instead;
  * - every other split is made as asked, however small its panes come out:
  *   nothing is moved to another pane and nothing is refused.
- *
- * A pane along its tab's edge (`side`: the file tree) is never a split's
- * target: a split asked from it is made beside the tab's pane with the
- * most room along the asked axis, or beside it when the tab has no other.
  */
 export function splitPlace(
   layout: WorkspaceLayout,
@@ -931,27 +865,14 @@ export function splitPlace(
   const cells = layOut(layout, area);
   const from = cells.find((one) => one.id === of);
   if (from === undefined) return { of, direction };
-  const axis = axisOf(direction);
-  const sides = new Set(
-    leaves(layout)
-      .filter((one) => one.side === true)
-      .map((one) => one.id),
-  );
-  const extent = (pane: PaneCells) =>
-    axis === "row" ? pane.width : pane.height;
-  const target = sides.has(of)
-    ? (cells
-        .filter((one) => one.tab === from.tab && !sides.has(one.id))
-        .sort((a, b) => extent(b) - extent(a))[0] ?? from)
-    : from;
   const least = area.least;
   if (
     least !== undefined &&
-    axis === "row" &&
-    Math.floor(target.width * Math.min(share, 1 - share)) < least.cols
+    axisOf(direction) === "row" &&
+    Math.floor(from.width * Math.min(share, 1 - share)) < least.cols
   )
-    return { of: target.id, direction: "down" };
-  return { of: target.id, direction };
+    return { of, direction: "down" };
+  return { of, direction };
 }
 
 /**
@@ -1958,7 +1879,6 @@ function readNode(value: unknown, seen: Set<string>): LayoutNode | undefined {
       ...(page === undefined ? {} : { page }),
       ...(given === undefined ? {} : { given }),
       ...(under.length === 0 ? {} : { under }),
-      ...(v["side"] === true ? { side: true as const } : {}),
       ...(() => {
         const fixed = readFixed(v["fixed"]);
         return fixed === undefined ? {} : { fixed };

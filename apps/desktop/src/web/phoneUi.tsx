@@ -2,7 +2,10 @@
  * What the phone draws where the window has main draw it (`docs/web-ui.md`,
  * "Menus, files and the desktop"): a row's menu (the window's is native),
  * the file a link would open on the desktop and the choice to open it
- * there, and a word that something the phone asked is shown on the desktop.
+ * there, a word that something the phone asked is shown on the desktop,
+ * and the phone's page notices (`docs/page-notices.md`): with no
+ * notification history on the phone, they are said here, under its bar,
+ * for as long as their page declares them (`PageNoticeItems`).
  */
 
 import {
@@ -17,6 +20,11 @@ import type {
   ContextMenuRequestWire,
 } from "../ipc/contract";
 import type { PhoneUi } from "./bridge";
+import {
+  PageNoticeItems,
+  usePageNoticesHere,
+  useSayPageNoticesHere,
+} from "../shell/pageNotices/PageNoticesHere";
 
 interface Notice {
   readonly id: number;
@@ -111,6 +119,8 @@ export class PhoneUiStore implements PhoneUi {
 /** The menus, questions and notices the store holds, drawn over the page. */
 export function PhoneUiLayer({ store }: { readonly store: PhoneUiStore }) {
   const state = useSyncExternalStore(store.subscribe, store.current);
+  useSayPageNoticesHere();
+  const pageNotices = usePageNoticesHere();
   return (
     <>
       {state.menu === undefined ? null : (
@@ -120,10 +130,11 @@ export function PhoneUiLayer({ store }: { readonly store: PhoneUiStore }) {
         />
       )}
       {state.confirm === undefined ? null : <ConfirmSheet {...state.confirm} />}
-      {state.notices.length === 0 ? null : (
-        <div className="web-notices" role="status">
+      {state.notices.length === 0 && pageNotices.length === 0 ? null : (
+        <div className="web-notices">
+          <PageNoticeItems notices={pageNotices} />
           {state.notices.map((notice) => (
-            <div key={notice.id} className="web-desktop-notice">
+            <div key={notice.id} className="web-desktop-notice" role="status">
               <span>{notice.message}</span>
               <button
                 type="button"

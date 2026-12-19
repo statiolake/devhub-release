@@ -23,8 +23,8 @@ describe("the Editor's notices", () => {
     const { notices, reported, resolved } = board();
     const ran: string[] = [];
     notices.report({
-      key: "conflict:1",
-      summary: "a.txt がディスク上で変更されました",
+      key: "held:1",
+      summary: "a.txt の何かが続いています",
       actions: [
         { label: "再読み込み", run: () => ran.push("reload") },
         { label: "上書き保存", run: () => ran.push("overwrite") },
@@ -32,20 +32,19 @@ describe("the Editor's notices", () => {
     });
     expect(reported).toEqual([
       {
-        key: "conflict:1",
-        summary: "a.txt がディスク上で変更されました",
+        key: "held:1",
+        summary: "a.txt の何かが続いています",
         actions: ["再読み込み", "上書き保存"],
-        handle: "conflict:1",
+        handle: "held:1",
       },
     ]);
-    expect(notices.holds("conflict:1")).toBe(true);
-    notices.act("conflict:1", 1);
+    notices.act("held:1", 1);
     expect(ran).toEqual(["overwrite"]);
-    notices.resolve("conflict:1");
-    notices.resolve("conflict:1");
-    expect(resolved).toEqual(["conflict:1"]);
+    notices.resolve("held:1");
+    notices.resolve("held:1");
+    expect(resolved).toEqual(["held:1"]);
     // a press that crossed the resolve does nothing
-    notices.act("conflict:1", 0);
+    notices.act("held:1", 0);
     expect(ran).toEqual(["overwrite"]);
   });
 

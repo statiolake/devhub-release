@@ -17,6 +17,7 @@ import { checkSession, redeemSignInCode, type Standing } from "./pageStart";
 import { FailureStore, WebApp } from "./WebApp";
 import { CannotStart, Connecting, SignIn } from "./SignIn";
 import { takeSignInCode } from "./signInCode";
+import { listenPageDrops } from "../shell/pageDrops/router";
 import "../shell/styles/tokens.css";
 import "../shell/styles/shell.css";
 import "../shell/styles/macos.css";
@@ -27,6 +28,10 @@ import "./web.css";
 const container = document.getElementById("root");
 if (!container) throw new Error("the phone's page has no #root element");
 const root: Root = createRoot(container);
+// A drag of files is the page's to say, as the window's document's is
+// (`docs/page-drops.md`), never the browser's own navigation to the file. A
+// browser's `File` carries no path, so a drop is said to have none.
+listenPageDrops({ pathForFile: () => "" });
 
 function showSignIn(message: string): void {
   root.render(

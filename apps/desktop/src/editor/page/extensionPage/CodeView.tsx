@@ -6,6 +6,7 @@
  * `viewKeys.ts`), in the view's own lines (a range's first is line 1).
  */
 
+import { Failure } from "../../../shell/components/shell/SurfaceState";
 import { useEffect, useRef, useState } from "react";
 import type { CodeViewNode } from "../../../../../../packages/extension-api/devhub";
 import { monaco } from "../../monaco/load";
@@ -125,18 +126,13 @@ export default function CodeView({
 
   if ("problem" in source) {
     return (
-      <div
-        className="devhub-extension-page-status"
-        data-kind="failed"
-        role="alert"
-      >
-        {source.problem}
-      </div>
+      // Nothing to show in the view: the view's own state, in its place.
+      <Failure summary={source.problem} />
     );
   }
   return (
     <>
-      <ViewRefused keys={keys} />
+      <ViewRefused region={region} keys={keys} />
       <div
         ref={host}
         className="devhub-view-editor"

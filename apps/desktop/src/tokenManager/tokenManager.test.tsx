@@ -102,7 +102,7 @@ describe("the Token Manager", () => {
     act(() => {
       reportUnhandled(new Error("a listener threw"));
     });
-    expect(await screen.findByRole("status")).toHaveTextContent(
+    expect(await screen.findByRole("alert")).toHaveTextContent(
       "a listener threw",
     );
   });
@@ -213,15 +213,15 @@ describe("the Token Manager", () => {
     const api = client();
     api.tokens.mockRejectedValue(new Error("no transcripts"));
     render(<TokenManagerApp client={api} />);
-    expect(await screen.findByRole("status")).toHaveTextContent(
+    expect(await screen.findByRole("alert")).toHaveTextContent(
       "トランスクリプトを読み取れませんでした: no transcripts",
     );
     await act(async () => {
       await vi.advanceTimersByTimeAsync(TOKENS_REFRESH_MS + 10);
     });
-    expect(screen.getByRole("status")).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "閉じる" }));
-    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 
   it("copies the table as the CLI prints it, in the view shown", async () => {

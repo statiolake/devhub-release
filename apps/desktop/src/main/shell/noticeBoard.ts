@@ -28,7 +28,16 @@
  *    sentence for the person: it goes to the journal, and the notice offers
  *    「詳細をコピー」 for a bug report (a one-line info has no buttons).
  *
- * 8. A notice bound to a condition (`conditions`) is apart from all of the
+ * 8. A fact may say what putting it away means to who said it (`putAway`:
+ *    a page's notice the page lets the person close). It runs when the
+ *    person puts the toast away (×, Escape, `Cmd+Q Shift+D`) or clears the
+ *    history while it stands; the time running out is not the person.
+ *    A fact said again that the person has already seen said (`quiet`, a
+ *    page's notice declared again as it was) is not drawn on screen again:
+ *    the entry it had in the history is open again, or, gone from it, a new
+ *    one is kept there, read.
+ *
+ * 9. A notice bound to a condition (`conditions`) is apart from all of the
  *    above: it is there exactly while its condition holds, never put away
  *    by the clock or a newer one, and it is not an entry of the history (it
  *    is never missed, and a condition that comes and goes would fill it).
@@ -106,10 +115,21 @@ interface NoticeWords {
 /** What `report` takes: an event (no `key`), or a fact for as long as it holds (rules 1 to 3). */
 export interface Notice extends NoticeWords {
 	readonly key?: string;
+	/**
+	 * What the person putting it away means (rule 8): run once, as they
+	 * do. A fact's only (with `key`).
+	 */
+	readonly putAway?: () => unknown;
+	/**
+	 * Already seen said, as it is (rule 8): its entry in the history is open
+	 * again (or a new one kept there), neither drawn nor unread. An update
+	 * of one open is as ever.
+	 */
+	readonly quiet?: true;
 }
 
 /**
- * A notice on screen exactly while its condition holds (rule 8): keyed by
+ * A notice on screen exactly while its condition holds (rule 9): keyed by
  * the condition, so the same condition is the same notice as its words
  * move. An info unless it says otherwise.
  */
@@ -117,7 +137,7 @@ export interface ConditionNotice extends NoticeWords {
 	readonly key: string;
 	/**
 	 * What it is about is on screen now: it holds, and is not drawn. The
-	 * same notice is drawn again when it is not (unless put away, rule 8).
+	 * same notice is drawn again when it is not (unless put away, rule 9).
 	 */
 	readonly inView?: true;
 }
@@ -143,7 +163,9 @@ interface Entry {
 	actions: readonly NoticeAction[];
 	technical: string | undefined;
 	level: NoticeLevel;
-	/** There exactly while its condition holds (rule 8). */
+	/** What the person putting it away means (rule 8). */
+	putAway: (() => unknown) | undefined;
+	/** There exactly while its condition holds (rule 9). */
 	bound: boolean;
 	/** Bound, and put away by the person: off screen while it holds. */
 	away: boolean;
@@ -182,7 +204,7 @@ export interface NoticeBoardOptions {
 export class NoticeBoard {
 	readonly #entries: Entry[] = [];
 	readonly #open = new Map<string, Entry>();
-	/** The notices bound to conditions, by their source and key (rule 8). */
+	/** The notices bound to conditions, by their source and key (rule 9). */
 	readonly #bound = new Map<string, Map<string, Entry>>();
 	#nextId = 1;
 	readonly #o: NoticeBoardOptions;
@@ -202,8 +224,37 @@ export class NoticeBoard {
 			open.technical = notice.technical;
 			open.actions = notice.actions ?? [];
 			open.level = level;
+			open.putAway = notice.putAway;
 			this.#o.changed();
 			return open.id;
+		}
+		// Said again as it was: the entry it had is open again, where it is
+		// in the history, rather than a second one.
+		const again =
+			key === undefined || notice.quiet !== true
+				? undefined
+				: this.#entries.find(
+						(each) => each.key === key && !each.open && !each.bound,
+					);
+		if (key !== undefined && again !== undefined) {
+			again.summary = notice.summary;
+			again.detail = notice.detail;
+			again.technical = notice.technical;
+			again.actions = notice.actions ?? [];
+			again.level = level;
+			again.putAway = notice.putAway;
+			again.open = true;
+			again.unread = false;
+			this.#open.set(key, again);
+			this.#o.journal.raised({
+				code: codeOf(key),
+				subject: "app",
+				source: "main",
+				identity: key,
+				reason: notice.technical ?? notice.detail ?? notice.summary,
+			});
+			this.#o.changed();
+			return again.id;
 		}
 		const entry: Entry = {
 			id: this.#nextId++,
@@ -214,11 +265,12 @@ export class NoticeBoard {
 			technical: notice.technical,
 			actions: notice.actions ?? [],
 			level,
+			putAway: key === undefined ? undefined : notice.putAway,
 			bound: false,
 			away: false,
 			open: true,
 			shown: false,
-			unread: true,
+			unread: notice.quiet !== true,
 		};
 		this.#entries.unshift(entry);
 		if (key !== undefined) this.#open.set(key, entry);
@@ -229,7 +281,7 @@ export class NoticeBoard {
 			identity: key ?? `#${String(entry.id)}`,
 			reason: notice.technical ?? notice.detail ?? notice.summary,
 		});
-		this.#show(entry);
+		if (notice.quiet !== true) this.#show(entry);
 		this.#trim();
 		this.#o.changed();
 		return entry.id;
@@ -245,7 +297,7 @@ export class NoticeBoard {
 
 	/**
 	 * The notices bound to conditions that `source` says hold now, its whole
-	 * set (rule 8): one whose condition came is on screen, one still holding
+	 * set (rule 9): one whose condition came is on screen, one still holding
 	 * takes its words and buttons in place, one no longer said is gone.
 	 */
 	conditions(source: string, notices: readonly ConditionNotice[]): void {
@@ -285,6 +337,7 @@ export class NoticeBoard {
 				key: notice.key,
 				at: (this.#o.clock ?? Date.now)(),
 				...words,
+				putAway: undefined,
 				bound: true,
 				away: false,
 				open: true,
@@ -328,11 +381,15 @@ export class NoticeBoard {
 	clear(): void {
 		const gone = this.#entries.filter((entry) => !entry.shown);
 		if (gone.length === 0) return;
+		const putAway: (() => unknown)[] = [];
 		for (const entry of gone) {
+			if (entry.open && entry.putAway !== undefined)
+				putAway.push(entry.putAway);
 			if (entry.open) this.#close(entry, "cleared");
 			this.#entries.splice(this.#entries.indexOf(entry), 1);
 		}
 		this.#o.changed();
+		for (const run of putAway) this.#putAway(run);
 	}
 
 	/** Whether a fact is standing under `key`. */
@@ -383,7 +440,7 @@ export class NoticeBoard {
 	/**
 	 * Its time ran out, or the person put it away: off the screen. One
 	 * bound to a condition is not the clock's, and the person's stays away
-	 * while its condition holds (rule 8).
+	 * while its condition holds (rule 9).
 	 */
 	hide(id: number, reason: "timeout" | "person"): void {
 		const entry = this.#entries.find((each) => each.id === id);
@@ -393,6 +450,24 @@ export class NoticeBoard {
 		if (reason === "person") entry.unread = false;
 		entry.shown = false;
 		this.#o.changed();
+		if (reason === "person" && entry.open && entry.putAway !== undefined)
+			this.#putAway(entry.putAway);
+	}
+
+	/** Run what putting a fact away means; its failure is said in its turn. */
+	#putAway(run: () => unknown): void {
+		const failed = (error: unknown): void => {
+			this.report({
+				summary: "通知を閉じられませんでした。",
+				technical: error instanceof Error ? error.message : String(error),
+			});
+		};
+		try {
+			const ran = run();
+			if (ran instanceof Promise) ran.catch(failed);
+		} catch (error: unknown) {
+			failed(error);
+		}
 	}
 
 	/** `Cmd+Q Shift+D`: the newest toast on screen, put away. */

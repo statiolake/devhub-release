@@ -1048,7 +1048,7 @@ try {
     );
   });
 
-  await test("toggle_file_tree from the command line shows the file tree at the left edge of a tab of terminals alone; a file chosen opens in a new pane right of it; <D-b> in the Editor takes the tree away", async () => {
+  await test("the file tree is made as any page, from the new-page picker: left of a terminal alone in its tab; a file chosen opens in a new pane right of it", async () => {
     const panes = () =>
       inDocument(
         `[...document.querySelectorAll(".region[data-region='page']:not([data-hidden]) .pane-page")].map((one) => { const box = one.getBoundingClientRect(); return { id: one.dataset.pane, of: one.dataset.of, focused: one.dataset.focused !== undefined, left: Math.round(box.left), right: Math.round(box.right), height: Math.round(box.height), tree: one.querySelector(".devhub-editor-tree") !== null }; })`,
@@ -1080,10 +1080,17 @@ try {
         ? now[0]
         : undefined;
     });
-    // The tree: left of the terminal, as tall, with the keys. Its key is
-    // the Editor's (<D-b>); from a terminal the command line reaches it.
+    // The tree: left of the terminal, as tall, with the keys. It is a row
+    // of the one new-page picker (`<D-q>v`'s, here split to the left).
     await open();
-    type("toggle_file_tree");
+    type("pane split left --choose --focus");
+    key("Return");
+    await until("the new-page picker's file tree row", () =>
+      inDocument(
+        `[...document.querySelectorAll(".picker-label")].some((one) => one.getClientRects().length > 0 && one.textContent === "ファイルツリー")`,
+      ),
+    );
+    type("File Tree");
     key("Return");
     // The panes glide to their places (`docs/pane-motion.md`): the tree is
     // at the left edge once the terminal has stopped where it goes.
@@ -1138,12 +1145,6 @@ try {
         `[...document.querySelectorAll(".region:not([data-hidden]) .view-lines")].some((one) => one.textContent.replace(/\\u00a0/g, " ").includes("chosen in the tree"))`,
       ),
     );
-    // `<D-b>` from the Editor's window: the tree goes, the rest stays.
-    key("super+b");
-    await until("the tree gone", async () => {
-      const now = await panes();
-      return now?.length === 2 && !now.some((one) => one.tree);
-    });
     // The tab closed, for what follows.
     key("super+q");
     key("X");

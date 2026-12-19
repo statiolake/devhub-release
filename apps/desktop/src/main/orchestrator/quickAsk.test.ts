@@ -129,14 +129,6 @@ describe("a quick_text step is a GUI session of its own", () => {
 			).toHaveLength(1);
 	});
 
-	it("is skipped with no usable quick_text profile: nothing is started", async () => {
-		const ports = sessions(() => "x");
-		await expect(
-			quickAsk({ ...ports, start: async () => undefined }, "q"),
-		).resolves.toBeUndefined();
-		expect(ports.closed).toEqual([]);
-	});
-
 	it("gives up after QUICK_ASK_TIMEOUT_MS, saying so, and closes the session", async () => {
 		const ports = sessions(() => "late", Number.POSITIVE_INFINITY);
 		await expect(quickAsk(ports, "q")).rejects.toThrow(

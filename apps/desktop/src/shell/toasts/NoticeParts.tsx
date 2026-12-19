@@ -2,11 +2,14 @@
  * What a notice is made of, drawn once: its mark, its summary, its detail
  * and its buttons (`docs/design-language.md`, "Notice and notice history").
  *
- * The notice on screen (`ToastStack.tsx`) and its entry in the notification
- * history (`picker/NotificationHistory.tsx`) are the same content with
- * the same actions, so both draw these parts and differ only in what is at
- * the summary's end (`end`): the close on screen, the time in the history.
- * The parts lay themselves on the grid of `.notice` (`styles/toast.css`).
+ * The notice on screen (`ToastStack.tsx`), its entry in the notification
+ * history (`picker/NotificationHistory.tsx`) and a page's notice in a
+ * window of its own or on the phone (`pageNotices/PageNoticesHere.tsx`)
+ * are the same content with the same actions, so
+ * all three draw these parts and differ only in what is at the summary's
+ * end (`end`): the close on screen (`NoticeClose`), the time in the
+ * history. The parts lay themselves on the grid of `.notice`
+ * (`styles/toast.css`).
  */
 
 import { Answers } from "../components/shell/Answers";
@@ -97,5 +100,29 @@ export function NoticeParts({
         />
       )}
     </>
+  );
+}
+
+/** The close at a notice's summary's end: the one small icon button. */
+export function NoticeClose({ onClose }: { readonly onClose: () => void }) {
+  return (
+    <button
+      type="button"
+      className="mac-icon-button toast-close"
+      aria-label="閉じる"
+      onClick={onClose}
+    >
+      <svg
+        viewBox="0 0 16 16"
+        aria-hidden="true"
+        focusable="false"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      >
+        <path d="M4.5 4.5l7 7M11.5 4.5l-7 7" />
+      </svg>
+    </button>
   );
 }

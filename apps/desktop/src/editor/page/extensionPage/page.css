@@ -23,36 +23,6 @@
   font-size: var(--text-body);
 }
 
-.devhub-extension-page-status {
-  padding: var(--space-3) var(--space-4);
-  color: var(--secondary);
-}
-
-.devhub-extension-page-status[data-kind="failed"] {
-  color: var(--severity-error);
-  white-space: pre-wrap;
-}
-
-/* What a web frame's script threw: its stack, scrollable, and Dismiss. */
-.devhub-extension-page-thrown {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-  max-height: 40%;
-  overflow: auto;
-  font-family: var(--font-mono);
-  font-size: var(--text-small);
-  text-autospace: no-autospace;
-  text-spacing-trim: space-all;
-}
-
-.devhub-extension-page-thrown ol {
-  flex: 1 1 auto;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
 .devhub-extension-page-region {
   min-height: 0;
 }

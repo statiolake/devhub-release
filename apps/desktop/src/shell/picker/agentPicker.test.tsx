@@ -21,6 +21,10 @@ import {
   within,
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { hostPlatform } from "../../model/keyNotation";
+
+/** The platform's chord for the alternate choice: Command on the Mac, Control off it. */
+const CHORD = hostPlatform() === "mac" ? { metaKey: true } : { ctrlKey: true };
 import type { PickerValue } from "./PickerContext";
 import { PickerContext } from "./PickerContext";
 import { AgentPicker } from "./AgentPicker";
@@ -140,7 +144,7 @@ describe("launching from New Agent", () => {
     narrowTo("codex");
     fireEvent.keyDown(screen.getByRole("dialog"), {
       key: "Enter",
-      metaKey: true,
+      ...CHORD,
     });
     expect(dispatch).toHaveBeenCalledWith({
       type: "request_create_agent",
@@ -153,7 +157,7 @@ describe("launching from New Agent", () => {
     const { dispatch } = mount();
     fireEvent.keyDown(screen.getByRole("dialog"), {
       key: "Enter",
-      metaKey: true,
+      ...CHORD,
       shiftKey: true,
     });
     expect(dispatch).toHaveBeenCalledWith(

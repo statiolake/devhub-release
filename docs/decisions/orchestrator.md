@@ -847,6 +847,8 @@ nothing".
 
 ## quick_text steps are GUI sessions, on a bare profile
 
+_Reversed for bare profiles by "A bare quick step is its CLI's one-shot run, not a GUI session (#361)" below._
+
 2026-12-10. DevHub's `quick_text` steps (a decision summarised for the log,
 the escalations a worded answer touches, the wait audit's judgment of a
 long turn) ran as a one-shot CLI subprocess outside everything else
@@ -1287,3 +1289,43 @@ the Orchestrator screen; no agent writes it.
 | the memory with DevHub's next message after a compaction               | change | a message of its own at the next pass (`memory_notice`), also after a change       |
 | no view for the person                                                 | change | 「リーダーの記憶…」: the list as text, edited and saved on the Orchestrator screen |
 | `TasksFile.memory`                                                     | drop   | discarded on load, said once; `TasksFile.lessons`                                  |
+
+## A bare quick step is its CLI's one-shot run, not a GUI session (#361)
+
+2026-12-19. statiolake/project-items#361 (「quick_textが安定しない」): each
+`quick_text` question was a GUI session (the decision "quick_text steps are
+GUI sessions, on a bare profile" above), so its 60 s held a whole session's
+start — host, CLI, Codex's app-server handshake, the injection queue — and
+it failed whenever any of those was slow, left rows when a close failed
+(#358), and needed the orchestrator's Workspace open.
+
+**Settled** (the owner: 「(a)でいいかもな。ephemeral && bareのやつは
+short-runningだしcodex exec or claude -p or ...の各CLIのone shotでよくて、
+tmuxだのサーバーだののオーバーヘッドが帰って邪魔かも」): the earlier decision
+is reversed for DevHub's own short steps on a bare profile.
+
+**Settled by the coordinator:**
+
+- "Ephemeral" is DevHub's own short steps (`QuickStep`: `quick_text`, the
+  screener), every use of which goes through one call
+  (`AppController.quickText`): on a bare profile it is the CLI's one-shot
+  mode (`orchestrator/oneShot.ts`), on any other the GUI session as before.
+  No profile flag is added: bare already says "words only".
+- The argv and the reading of each CLI's output live beside what a bare
+  session is told (`bare.ts`: `oneShotArgs`, `oneShotReply`), derived from
+  the same `CLAUDE_BARE_FLAGS` and `codexBareThread()`; no second CLI table.
+  Only Claude and Codex can be bare, so only they have a one-shot mode.
+- The launch is the profile's (resolution, `profileProcess` for its
+  environment and secrets, the Claude account it would start on); the
+  question is on stdin. Claude's API route, the SDK backend's, is not
+  taken by a one-shot run: refused with the reason.
+- What the GUI session gave is kept where it can be: the CLI keeps the
+  session and DevHub writes `purpose=<step>` / `parent` for it in
+  `session-meta.json` (session list, Token Manager). It is never a row.
+
+| Mechanism (where)                                                            | Fate | In this spec                                             |
+| ---------------------------------------------------------------------------- | ---- | -------------------------------------------------------- |
+| `startQuickSession` for a bare profile (`create_agent`, rename, meta, queue) | drop | `oneShotText`: one process per question (`runOneShot`)   |
+| `QuickSessionPorts.start` answering undefined for no profile                 | drop | the pick is made once in `quickText`, before either path |
+| `quickAsk` / `quickReplyOf` / own-session lifecycle                          | keep | for a profile that is not bare                           |
+| `QUICK_ASK_TIMEOUT_MS` (60 s)                                                | keep | a one-shot run whole; a GUI session's start and answer   |

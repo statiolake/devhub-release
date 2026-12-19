@@ -22,11 +22,11 @@
  *   `h` (an open folder closes, else the parent is gone to and closed),
  *   `<CR>` / `o` open (in the Editor window last used: it shows that file
  *   then), `<C-v>` in a new window right of it, `<C-x>` below it (a
- *   folder: as `<CR>`), `;` `+` `<D-CR>` make the node the root, `-` the
- *   root up, `q` closes, `R` refresh, `/` `?` search, `n` `N` again. The
- *   file operations (`a` `r` `d`, ⌘C ⌘V …) are not these list keys: they
- *   are the binding table's `files` place (`model/fileTreeCommands.ts`),
- *   looked up first (`tree.ts`). `gg G` go to the first and last row, `<C-d>` `<C-u>` half a
+ *   folder: as `<CR>`), `-` the root up, `q` closes, `R` refresh, `/` `?`
+ *   search, `n` `N` again. Making the node the root (`;` `+`, ⌘↩ on the
+ *   Mac, Ctrl+Enter elsewhere: `rootAt`) and the file operations (`a` `r`
+ *   `d`, ⌘C ⌘V …) are not these list keys: they are the binding table's
+ *   `files` place (`model/fileTreeCommands.ts`), looked up first (`tree.ts`). `gg G` go to the first and last row, `<C-d>` `<C-u>` half a
  *   page down and up (the view scrolls with the cursor, as Vim's). `:` is the window's, as
  *   in any window, and the pane's keys are DevHub's (`<D-q>l` to the pane
  *   right, `<D-q><Left>` narrower): the tree is a window's
@@ -393,6 +393,17 @@ export function setRoot(
 }
 
 /**
+ * The node at `path` made the root (`files:setRoot`): a folder itself, a
+ * file its folder; a path no row shows beeps.
+ */
+export function rootAt(state: TreeState, path: string): TreeStep {
+  const s: TreeState = { ...state, pending: undefined };
+  const row = treeRows(s).find((one) => one.path === path);
+  if (row === undefined) return beep(s);
+  return setRoot(s, row.directory ? row.path : parentOf(row.path));
+}
+
+/**
  * One key, with the tree having the keys. `halfPage`: half the rows the
  * view shows, what `<C-d>` and `<C-u>` move by.
  */
@@ -450,11 +461,6 @@ export function treeKey(state: TreeState, key: Key, halfPage = 1): TreeStep {
       return row.expanded
         ? step(collapse({ ...s, cursor: row.path }, row.path))
         : expand({ ...s, cursor: row.path }, row.path);
-    case ";":
-    case "+":
-    case "<D-CR>":
-      if (row === undefined) return beep(s);
-      return setRoot(s, row.directory ? row.path : parentOf(row.path));
     case "-": {
       if (s.root === "/") return beep(s);
       const old = s.root;

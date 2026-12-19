@@ -113,7 +113,6 @@ function page(file: string | undefined, restored?: EditorFileTreeViewWire) {
     },
     watch: () => undefined,
     ask: () => Promise.resolve(0),
-    pathForFile: () => "",
     remote: undefined,
   };
   const editor = {
@@ -145,7 +144,11 @@ function page(file: string | undefined, restored?: EditorFileTreeViewWire) {
     menus,
     choose,
     entries,
-    show() {
+    get session() {
+      return session;
+    },
+    /** Another window on the tree, current: its id. */
+    show(): WindowId {
       const files = withFilesBuffer(session);
       const added = addWindow(files.session, {
         buffer: files.buffer,
@@ -153,6 +156,7 @@ function page(file: string | undefined, restored?: EditorFileTreeViewWire) {
       });
       treeWindow = added.window;
       set({ ...added.session, current: added.window });
+      return added.window;
     },
     hide() {
       const windows = new Map(session.windows);
@@ -261,6 +265,20 @@ describe("the tree shown", () => {
   });
 });
 
+describe("two windows on the one tree", () => {
+  it("the keys and q are the current window's; the other stays, showing the tree", async () => {
+    const p = page(undefined);
+    const first = p.show();
+    const second = p.show();
+    await settle();
+    expect(p.tree.focused).toBe(true);
+    p.tree.close();
+    expect(p.session.windows.has(second)).toBe(false);
+    expect(p.session.windows.has(first)).toBe(true);
+    expect(p.tree.open).toBe(true);
+  });
+});
+
 describe("the file operations", () => {
   const keys = (p: ReturnType<typeof page>, ...typed: string[]) => {
     for (const key of typed) p.tree.handleKey(key);
@@ -269,14 +287,18 @@ describe("the file operations", () => {
   setPersonBindings({
     bindings: [],
     taken: [],
-    files: [
-      { keys: "<D-c>", command: "files:copy", source: "default" },
-      { keys: "<D-x>", command: "files:cut", source: "default" },
-      { keys: "<D-v>", command: "files:paste", source: "default" },
-      { keys: "<D-d>", command: "files:duplicate", source: "default" },
-      { keys: "gy", command: "files:copyPath", source: "default" },
-      { keys: "Y", command: "files:copyRelativePath", source: "default" },
-    ],
+    places: {
+      files: [
+        { keys: "<D-c>", command: "files:copy", source: "default" },
+        { keys: "<D-x>", command: "files:cut", source: "default" },
+        { keys: "<D-v>", command: "files:paste", source: "default" },
+        { keys: "<D-d>", command: "files:duplicate", source: "default" },
+        { keys: "gy", command: "files:copyPath", source: "default" },
+        { keys: "Y", command: "files:copyRelativePath", source: "default" },
+      ],
+      picker: [],
+      field: [],
+    },
   });
 
   it("copy and paste: one copy into the folder of the row, main naming it", async () => {
