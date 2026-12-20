@@ -13,8 +13,9 @@
  *
  * Not a picker: its entries have buttons, so it is not a list of rows to
  * choose from. Tab goes through the buttons, Escape or a press outside
- * closes it. The float says what was pressed (`historyPress`,
- * `NOTIFICATION_HISTORY_CLEARED`); main does the rest.
+ * closes it. The float says which button was pressed (`historyPress`);
+ * main does the rest. "Clear all" runs its command
+ * (`clear_notification_history`) and puts the float away.
  */
 
 import type { CSSProperties } from "react";
@@ -30,9 +31,9 @@ import {
   historyPress,
   NOTIFICATION_HISTORY,
   NOTIFICATION_HISTORY_CLEAR,
-  NOTIFICATION_HISTORY_CLEARED,
 } from "../../model/notificationHistory";
 import { useKeysOffPanes } from "../window/keysOffPanes";
+import { runCommandLine } from "../window/runCommandLine";
 
 export interface NotificationHistoryProps {
   readonly rows: readonly NotificationHistoryRowWire[];
@@ -40,8 +41,8 @@ export interface NotificationHistoryProps {
   readonly anchor?: PopoverAnchorWire;
   /**
    * What was pressed: `historyPress(row, action)` for a notice's button,
-   * `NOTIFICATION_HISTORY_CLEARED` for "clear all", or nothing when it was
-   * closed.
+   * or nothing when it was closed (its "clear all" too, which runs its
+   * command first).
    */
   readonly onDismiss: (pressed?: number) => void;
   /** The button just pressed that left its entry as it was: it says so. */
@@ -101,7 +102,8 @@ export function NotificationHistory({
               className="mac-button"
               data-kind="quiet"
               onClick={() => {
-                onDismiss(NOTIFICATION_HISTORY_CLEARED);
+                runCommandLine("clear_notification_history");
+                onDismiss();
               }}
             >
               {NOTIFICATION_HISTORY_CLEAR}

@@ -95,7 +95,6 @@ function Page() {
               canGoForward={true}
               keepAwake={false}
               unreadNotifications={0}
-              onDispatch={() => undefined}
             />
           </ShellPageProvider>
           <div className="window-drag-strip" aria-hidden="true" />

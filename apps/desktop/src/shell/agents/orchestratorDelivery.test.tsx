@@ -26,10 +26,10 @@ import { OrchestratorBoard } from "./OrchestratorScreen";
 import { forgetOrchestratorMemory } from "./orchestratorMemory";
 import { agentsValue } from "./agentsFixture";
 
-const setOrchestratorMode = vi.fn(() => Promise.resolve());
+const runCommandLine = vi.fn(() => Promise.resolve(null));
 window.devhub = {
   openLink: vi.fn(() => Promise.resolve()),
-  setOrchestratorMode,
+  runCommandLine,
   conversation: { resolvePaths: () => Promise.resolve([]) },
 } as unknown as typeof window.devhub;
 
@@ -119,9 +119,11 @@ describe("the run mode's status item", () => {
   it("changes the mode with one press on another; a press on the one in force does nothing", () => {
     mount({ mode: "full" });
     fireEvent.click(chosen());
-    expect(setOrchestratorMode).not.toHaveBeenCalled();
+    expect(runCommandLine).not.toHaveBeenCalled();
     fireEvent.click(within(item()).getByRole("radio", { name: "Saving" }));
-    expect(setOrchestratorMode).toHaveBeenCalledExactlyOnceWith("saving");
+    expect(runCommandLine).toHaveBeenCalledExactlyOnceWith(
+      "orchestrator_saving",
+    );
   });
 
   it("says when saving came by itself, and why in its tooltip", () => {

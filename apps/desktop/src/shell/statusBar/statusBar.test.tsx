@@ -183,8 +183,9 @@ describe("the status bar", () => {
   });
 
   it("draws the file sending as one popup led by what it is of, its labels saying what happens (#310)", () => {
-    const send = vi.fn();
-    registerStatus("p", [fileSendingStatus("ask", send)]);
+    const runCommandLine = vi.fn(async () => null);
+    window.devhub = { runCommandLine };
+    registerStatus("p", [fileSendingStatus("ask")]);
     render(<StatusBar rect={RECT} page="p" back={() => {}} />);
     const item = document.querySelector('[data-item="browser.file-sending"]')!;
     expect(item).toHaveClass("status-bar-popup");
@@ -197,10 +198,10 @@ describe("the status bar", () => {
       "確かめずに送る",
     ]);
     fireEvent.change(select, { target: { value: "agent" } });
-    expect(send).toHaveBeenCalledExactlyOnceWith({
-      kind: "browser-file-sending",
-      sending: "agent",
-    });
+    expect(runCommandLine).toHaveBeenCalledExactlyOnceWith(
+      "browser_file_sending_agent",
+    );
+    window.devhub = undefined;
   });
 
   it("offers the terminals' and the browser's choices in one order, the most an Agent may do first (#309)", () => {

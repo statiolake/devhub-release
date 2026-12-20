@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
-"""The tools release: its names, its tarball's layout, and the pins the app
-build checks it against.
+"""The tools release: its names, its tarball's layout, and the workflow that
+publishes it.
 
 `scripts/build_tools.py` writes the tarball, `.github/workflows/tools.yml`
-publishes it, and `apps/desktop/scripts/fetch-binaries.mjs` downloads it by
-the URL `apps/desktop/product.json` states. Nothing checks at runtime that
-these agree. If they do not, the app build fails with a 404 or with a sha256
-that does not match.
+publishes it, immutable, from the CI of the repository that builds the app,
+and `apps/desktop/scripts/fetch-binaries.mjs` downloads it by its tag and
+name from the checkout's own repository (`repository.mjs`). Nothing checks
+at runtime that these agree. If they do not, the app build finds no release
+(and builds this machine's tools from source, saying so).
 
     python3 -m unittest discover -s scripts -p "*_test.py"
 """
@@ -34,47 +35,39 @@ class Pins(unittest.TestCase):
 			with self.subTest(tool=tool):
 				self.assertEqual(PRODUCT[f"{tool}Version"], version)
 
-	def test_the_bundled_release_is_this_one_or_the_one_before_while_unpinned(self) -> None:
-		# `toolsDownloadVersion` names the release the app bundles while the
-		# one this tree builds (`toolsVersion`) is not yet tagged and pinned;
-		# the pin commit drops it.
+	def test_the_bundled_release_is_this_one_or_the_one_before_it(self) -> None:
+		# `toolsDownloadVersion`, when stated, names an earlier release the app
+		# bundles instead of the one this tree builds (`toolsVersion`).
 		built = int(build_tools.tools_version())
 		bundled = int(bundled_tools_release(PRODUCT))
 		self.assertIn(bundled, (built, built - 1))
 		if "toolsDownloadVersion" in PRODUCT:
 			self.assertNotEqual(PRODUCT["toolsDownloadVersion"], build_tools.tools_version())
 
-	def test_every_target_has_a_url_on_the_tools_release(self) -> None:
-		version = bundled_tools_release(PRODUCT)
-		urls = PRODUCT["toolsDownloadUrls"]
-		self.assertEqual(set(urls), set(TARGETS))
-		for target in TARGETS:
-			with self.subTest(target=target):
-				self.assertEqual(
-					urls[target],
-					"https://github.com/statiolake/devhub/releases/download/"
-					f"{release_tag(version)}/{tarball_name(version, target)}",
-				)
+	def test_the_app_build_names_the_release_and_its_assets_as_they_are_built(self) -> None:
+		# No repository is written anywhere: the tree is the same in the
+		# development repository and its public mirror (docs/release-mirror.md).
+		self.assertNotIn("toolsDownloadUrls", PRODUCT)
+		fetch = (REPO_ROOT / "apps" / "desktop" / "scripts" / "fetch-binaries.mjs").read_text()
+		version, target = "${toolsDownloadVersion}", "${platform}"
+		self.assertIn(f"`{tarball_name(version, target)}`", fetch)
+		self.assertIn(f"`{release_tag(version)}`", fetch)
 
-	def test_every_target_is_pinned_by_sha256(self) -> None:
-		pins = PRODUCT["toolsDownloadSha256"]
-		self.assertEqual(set(pins), set(TARGETS))
-		for target, digest in pins.items():
-			with self.subTest(target=target):
-				self.assertRegex(
-					digest,
-					r"^[0-9a-f]{64}$",
-					f"tools-{bundled_tools_release(PRODUCT)} is not pinned for {target}: tag it, "
-					"and copy toolsDownloadSha256 from the tools workflow's summary",
-				)
+	def test_the_release_is_not_pinned_in_the_tree(self) -> None:
+		# Tools builds are not reproducible, so a pin would hold for one
+		# repository's release only; the release is immutable instead.
+		self.assertNotIn("toolsDownloadSha256", PRODUCT)
 
 	def test_the_only_upstream_binaries_pinned_are_rg_and_node(self) -> None:
-		# Every binary DevHub carries is its own tools release's, but ripgrep,
+		# Every binary DevHub carries is its own tools release's (immutable,
+		# not pinned), but ripgrep,
 		# which upstream publishes as exactly what DevHub needs: a static musl
 		# build per Linux host, and this Mac's own; and Node, the hosts' only
 		# (docs/bundled-binaries.md says which hosts its build starts on).
-		pinned = {key[: -len("DownloadUrls")] for key in PRODUCT if key.endswith("DownloadUrls")}
-		self.assertEqual(pinned, {"tools", "rg", "node"})
+		pinned = {key[: -len("DownloadSha256")] for key in PRODUCT if key.endswith("DownloadSha256")}
+		self.assertEqual(pinned, {"rg", "node"})
+		located = {key[: -len("DownloadUrls")] for key in PRODUCT if key.endswith("DownloadUrls")}
+		self.assertEqual(located, {"rg", "node"})
 
 	def test_node_is_pinned_for_the_linux_hosts_only(self) -> None:
 		# This Mac's Node is Electron's, run as Node: none is downloaded for it.
@@ -208,13 +201,19 @@ class Workflow(unittest.TestCase):
 				self.assertIn(f"- target: {target}\n            runner: {runner}", self.workflow)
 		self.assertEqual(set(TARGETS), {"darwin-arm64", "linux-x64", "linux-arm64"})
 
-	def test_runs_on_the_tag_and_checks_it_against_the_script(self) -> None:
-		self.assertIn('tags: ["tools-*"]', self.workflow)
+	def test_is_called_by_the_workflows_that_build_the_app(self) -> None:
+		self.assertIn("workflow_call:", self.workflow)
+		self.assertNotIn("tags:", self.workflow)
 		self.assertIn("scripts/build_tools.py --print-version", self.workflow)
-		self.assertIn('"tools-$version"', self.workflow)
+		for name in ("ci.yml", "nightly.yml"):
+			with self.subTest(workflow=name):
+				caller = (REPO_ROOT / ".github" / "workflows" / name).read_text()
+				self.assertIn("uses: ./.github/workflows/tools.yml", caller)
 
-	def test_publishes_sha256sums_beside_the_tarballs(self) -> None:
-		self.assertIn("dist/devhub-tools-*.tar.gz dist/SHA256SUMS", self.workflow)
+	def test_publishes_only_from_main_and_checks_the_release_is_immutable(self) -> None:
+		self.assertIn('"refs/heads/main"', self.workflow)
+		self.assertIn("dist/devhub-tools-*.tar.gz", self.workflow)
+		self.assertGreaterEqual(self.workflow.count("--jq .immutable"), 2)
 
 	def test_nightly_publishes_no_tool_release_of_its_own(self) -> None:
 		nightly = (REPO_ROOT / ".github" / "workflows" / "nightly.yml").read_text()

@@ -135,13 +135,13 @@ describe("the command line's entry of a declared extension that does not run", (
 				},
 			],
 		});
-		const answer = (
+		const answer = await (
 			app as unknown as {
 				runCommandLineText(
 					host: unknown,
 					now: { entries: typeof entries },
 					line: string,
-				): unknown;
+				): Promise<unknown>;
 			}
 		).runCommandLineText(
 			{},

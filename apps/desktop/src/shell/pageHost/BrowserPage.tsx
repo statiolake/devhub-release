@@ -72,6 +72,7 @@ import type {
 } from "../../ipc/contract";
 import { toAppError } from "../failure";
 import { shellBridge } from "../window/bridge";
+import { runCommandLine } from "../window/runCommandLine";
 import { Hand, Svg } from "./browserIcons";
 import { usePageHost } from "./pageHostBridge";
 import { nameWithKeys } from "../../model/keybindings";
@@ -89,6 +90,12 @@ import {
  * pane's (`regionPage`): showing another tab changes `tab`, and the strip
  * and the toolbar stay.
  */
+/**
+ * What a browser pane's buttons run: its commands (`BrowserCommandId`), and
+ * the Workspace's take-over, which its driving buttons are.
+ */
+type PaneCommand = BrowserCommandId | "browser_take_over";
+
 export function BrowserPage({
   tab,
   focused,
@@ -148,17 +155,9 @@ export function BrowserPage({
   // A browser pane's command (`BrowserCommandId`), as its key runs it: on
   // the tab in front, which this pane's is made first. A refusal is said.
   const run = useCallback(
-    (command: BrowserCommandId) => {
+    (command: PaneCommand) => {
       if (front !== tab) send({ kind: "select-tab", id: tab });
-      void shellBridge()
-        .runCommandLine(command)
-        .then((answer) => {
-          if (answer?.kind === "refused")
-            shellBridge().raiseFailure(toAppError(new Error(answer.why)));
-        })
-        .catch((error: unknown) =>
-          shellBridge().raiseFailure(toAppError(error)),
-        );
+      runCommandLine(command);
     },
     [send, front, tab],
   );
@@ -178,7 +177,7 @@ export function BrowserPage({
     "browser-mode",
     side === undefined
       ? []
-      : [...mode, fileSendingStatus(side.browser.fileSending, send)],
+      : [...mode, fileSendingStatus(side.browser.fileSending)],
   );
   const workspace = side?.workspaceId;
   const show = useCallback(
@@ -214,7 +213,6 @@ export function BrowserPage({
  */
 export function fileSendingStatus(
   current: BrowserChromeWire["fileSending"],
-  send: (action: PageHostAction) => void,
 ): StatusItem {
   const sending =
     BROWSER_FILE_SENDING.find((one) => one.sending === current) ??
@@ -235,8 +233,9 @@ export function fileSendingStatus(
       chosen: current,
       choose: (id) => {
         const chosen = BROWSER_FILE_SENDING.find((one) => one.sending === id);
+        // Its command (`browser_file_sending_*`), as the line runs it.
         if (chosen !== undefined)
-          send({ kind: "browser-file-sending", sending: chosen.sending });
+          runCommandLine(`browser_file_sending_${chosen.sending}`);
       },
     },
   };
@@ -259,7 +258,7 @@ export function BrowserPane({
   readonly focused: boolean;
   readonly act: (action: PageHostAction) => void;
   /** Run a browser pane's command on this pane's tab (`BrowserCommandId`). */
-  readonly run: (command: BrowserCommandId) => void;
+  readonly run: (command: PaneCommand) => void;
   /** Show another of the browser's tabs in this view. */
   readonly show: (tab: number) => void;
   /** Where its page is seen (`slots.ts`). */
@@ -734,7 +733,7 @@ function Toolbar({
 }: {
   readonly browser: BrowserChromeWire;
   readonly act: (action: PageHostAction) => void;
-  readonly run: (command: BrowserCommandId) => void;
+  readonly run: (command: PaneCommand) => void;
   readonly state: BrowserState;
   /** Its tab is the browser's in front: `Cmd+L` is its. */
   readonly inFront: boolean;
@@ -909,7 +908,7 @@ function Toolbar({
       >
         <External />
       </IconButton>
-      <Driving browser={browser} act={act} state={state} />
+      <Driving browser={browser} run={run} state={state} />
       <span className="browser-toolbar-end">
         <NewTabSplit run={run} />
       </span>
@@ -920,11 +919,12 @@ function Toolbar({
 /** Who has the browser, said where the eye already is. */
 function Driving({
   browser,
-  act,
+  run,
   state,
 }: {
   readonly browser: BrowserChromeWire;
-  readonly act: (action: PageHostAction) => void;
+  /** Both of its buttons are `browser_take_over`, as its key is. */
+  readonly run: (command: "browser_take_over") => void;
   readonly state: BrowserState;
 }) {
   const keys = useKeysByLine();
@@ -940,7 +940,7 @@ function Driving({
           className="browser-action"
           data-tone="accent"
           title={`${browser.actor ?? "エージェント"} が操作中${browser.lastAction === undefined ? "" : `: ${browser.lastAction}`}。${nameWithKeys("引き継ぐ", ["browser_take_over"], keys)}`}
-          onClick={() => act({ kind: "take-over" })}
+          onClick={() => run("browser_take_over")}
         >
           <Hand />
           引き継ぐ
@@ -960,7 +960,7 @@ function Driving({
           className="browser-action"
           data-tone="waiting"
           title={`${state === "asked" ? "あなたの操作待ち" : "あなたが操作中"}。${nameWithKeys("返す", ["browser_take_over"], keys)}`}
-          onClick={() => act({ kind: "hand-back" })}
+          onClick={() => run("browser_take_over")}
         >
           <Give />
           返す

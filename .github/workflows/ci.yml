@@ -8,17 +8,25 @@ name: CI
 # longer tests against that packaged app. See docs/ci.md for the whole
 # pipeline.
 #
-#   Test: static checks and unit tests (Linux) ──────────────┐
-#   Test: desktop tests (macOS) ─────────────────────────────┤  all in parallel
-#   Build: DevHub.app (macOS) ──> Test: app (macOS) ─────────┘
+#   Test: static checks and unit tests (Linux) ──────────────────────┐
+#   Tools ──┬─> Test: host tools on a baseline CPU (Linux) ──────────┤  in parallel
+#           ├─> Test: desktop tests (macOS) ─────────────────────────┤
+#           └─> Build: DevHub.app (macOS) ──> Test: app (macOS) ─────┘
+#
+# Tools (tools.yml) publishes `tools-<toolsVersion>` when it is not published
+# yet, and is a check of a few seconds when it is: every job that fetches the
+# bundled binaries needs it, so a toolsVersion bump is built here first.
 #
 # Together the jobs run exactly what `pnpm run check` runs, plus a test build
 # of the app and the app-level tests on it. Nothing here touches the `vscode`
 # submodule: DevHub no longer has one to build (docs/without-vscode.md).
 #
-# The repository is public, so the standard runners cost nothing; they still
-# cost *time*, so `concurrency` cancels a branch's older run the moment a newer
-# commit lands on it.
+# Every job runs on the public mirror only (`endsWith(github.repository,
+# '-release')`; jobs that need one of them follow it): the same tree is in
+# the private development repository, which pushes each change of `main` to
+# the mirror (release-mirror.yml, docs/release-mirror.md), and the mirror's
+# public runners cost nothing. They still cost *time*, so `concurrency`
+# cancels a branch's older run the moment a newer commit lands on it.
 on:
   push:
     branches: [main]
@@ -37,14 +45,25 @@ concurrency:
 
 env:
   CI: "true"
-  # `build:binaries` downloads the tools release with `gh`.
+  # `build:binaries` downloads the tools release, through `gh` when an
+  # anonymous download is refused.
   GH_TOKEN: ${{ github.token }}
 
 jobs:
+  # The tools release this tree bundles, built and published first when it
+  # is not published yet (only on main: tools.yml).
+  tools:
+    name: Tools
+    if: endsWith(github.repository, '-release')
+    permissions:
+      contents: write
+    uses: ./.github/workflows/tools.yml
+
   # Everything in `pnpm run check` that does not need macOS: formatting, lint,
   # the typecheck and the Python script tests.
   checks:
     name: "Test: static checks and script tests (Linux)"
+    if: endsWith(github.repository, '-release')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -76,6 +95,8 @@ jobs:
   # (issue #52). On a native runner for each.
   baseline-cpu:
     name: "Test: host tools run on a baseline CPU (${{ matrix.target }})"
+    needs: tools
+    if: endsWith(github.repository, '-release')
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     strategy:
@@ -144,6 +165,8 @@ jobs:
   # terminal tests that load node-pty in DevHub's own Electron.
   test-desktop:
     name: "Test: desktop unit tests (macOS)"
+    needs: tools
+    if: endsWith(github.repository, '-release')
     runs-on: macos-15
     timeout-minutes: 60
     steps:
@@ -164,6 +187,8 @@ jobs:
   # recogniser and no zip; the nightly builds and tests those for real.
   build-app:
     name: "Build: DevHub.app test build (macOS)"
+    needs: tools
+    if: endsWith(github.repository, '-release')
     runs-on: macos-15
     timeout-minutes: 60
     steps:

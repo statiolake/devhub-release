@@ -244,7 +244,15 @@ describe("the registry checks what it is given", () => {
     id: string,
     keys: string[],
     modes?: ("normal" | "visual")[],
-  ) => defineAction({ id, keys, modes, run: () => undefined });
+  ) =>
+    defineAction({
+      title: "テスト",
+      english: "Test",
+      id,
+      keys,
+      modes,
+      run: () => undefined,
+    });
   const operator = (id: string, keys: string[]) =>
     defineOperator({ id, keys, run: () => undefined });
 
@@ -280,6 +288,8 @@ describe("the registry checks what it is given", () => {
     expect(() =>
       registryOf([
         defineAction({
+          title: "テスト",
+          english: "Test",
           id: "a",
           keys: ["q"],
           modes: ["normal", "visual"],
@@ -313,6 +323,8 @@ describe("the registry checks what it is given", () => {
     const registry = registryOf([
       tildeop,
       defineAction({
+        title: "テスト",
+        english: "Test",
         id: "toggle",
         keys: ["~"],
         when: { option: tildeop, is: false },
@@ -341,12 +353,16 @@ describe("the registry checks what it is given", () => {
       registryOf([
         tildeop,
         defineAction({
+          title: "テスト",
+          english: "Test",
           id: "a",
           keys: ["~"],
           when: { option: tildeop, is: true },
           run: () => undefined,
         }),
         defineAction({
+          title: "テスト",
+          english: "Test",
           id: "b",
           keys: ["~"],
           when: { option: tildeop, is: true },
@@ -369,6 +385,8 @@ describe("the registry checks what it is given", () => {
         run: () => undefined,
       }),
       defineAction({
+        title: "テスト",
+        english: "Test",
         id: "deleteSurround",
         keys: ["ds"],
         chars: 1,
@@ -535,7 +553,13 @@ describe("aliases, hooks and state", () => {
   });
 
   it("an alias that does not complete a command is a mistake", () => {
-    const bad = defineAlias({ id: "bad", keys: ["<F6>"], to: "d" });
+    const bad = defineAlias({
+      title: "テスト",
+      english: "Test",
+      id: "bad",
+      keys: ["<F6>"],
+      to: "d",
+    });
     expect(() => vim("|abc", { entries: [bad] }).keys("<F6>x")).not.toThrow();
     // `<F6>` waits for d's motion, as `d` would
     vim("|abc", { entries: [bad] })
@@ -575,6 +599,8 @@ describe("aliases, hooks and state", () => {
       init: () => 0,
     });
     const bump = defineAction({
+      title: "テスト",
+      english: "Test",
       id: "test.bump",
       keys: ["<F7>"],
       run(ctx) {

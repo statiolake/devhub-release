@@ -14,6 +14,8 @@ import { splitWindow } from "./windows";
 import { nextTab } from "./treeTabs";
 
 const split = defineAction({
+  title: "テスト",
+  english: "Test",
   id: "splitHorizontally",
   keys: ["<C-w>s"],
   run(ctx) {
@@ -27,6 +29,8 @@ const split = defineAction({
 });
 
 const fail = defineAction({
+  title: "テスト",
+  english: "Test",
   id: "quitThisWindow",
   keys: ["<C-w>q"],
   run(ctx) {
@@ -36,6 +40,8 @@ const fail = defineAction({
 
 const applied: boolean[] = [];
 const tabNext = defineAction({
+  title: "テスト",
+  english: "Test",
   id: "nextTabPage",
   keys: ["gt"],
   run(ctx) {

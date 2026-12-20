@@ -82,8 +82,6 @@ vi.mock("../electron.js", () => ({
 const { installMenu, refreshMenu } = await import("./menu.js");
 const { EDITING_COMMAND_GROUPS } = await import("./editingCommands.js");
 
-let settingsOpened = 0;
-let settingsSections: (string | undefined)[] = [];
 let commandsRun: string[] = [];
 let awaiting = 0;
 
@@ -93,10 +91,6 @@ function host() {
 		focusedWindow: () => "shell" as const,
 		runCommand: (id: string) => {
 			commandsRun.push(id);
-		},
-		openSettings: (section?: string) => {
-			settingsOpened += 1;
-			settingsSections.push(section);
 		},
 		extensionsAwaiting: () => awaiting,
 	};
@@ -115,8 +109,6 @@ function itemLabelled(menu: FakeMenu | null, label: string) {
 
 beforeEach(() => {
 	applied = null;
-	settingsOpened = 0;
-	settingsSections = [];
 	awaiting = 0;
 	commandsRun = [];
 	installMenu(host());
@@ -132,8 +124,11 @@ describe("the application menu's Settings and Developer Tools", () => {
 		itemLabelled(applied, "設定…")?.click?.();
 		itemLabelled(applied, "開発者ツール")?.click?.();
 		itemLabelled(applied, "DevHub を終了")?.click?.();
-		expect(settingsOpened).toBe(1);
-		expect(commandsRun).toEqual(["open_developer_tools", "quit"]);
+		expect(commandsRun).toEqual([
+			"open_settings",
+			"open_developer_tools",
+			"quit",
+		]);
 	});
 });
 
@@ -155,7 +150,7 @@ describe("an item that is one of DevHub's commands", () => {
 });
 
 describe("Settings… while an extension waits on Install or Allow", () => {
-	it("says so, quietly, and opens at Settings ▸ Extensions", () => {
+	it("says so, quietly, and runs open_settings (which opens at Extensions then)", () => {
 		awaiting = 1;
 		refreshMenu();
 		expect(appMenuLabels(applied)).toContain(
@@ -165,12 +160,10 @@ describe("Settings… while an extension waits on Install or Allow", () => {
 			applied,
 			"設定…（インストール待ちの拡張機能 1 件）",
 		)?.click?.();
-		expect(settingsSections).toEqual(["Extensions"]);
+		expect(commandsRun).toEqual(["open_settings"]);
 		awaiting = 0;
 		refreshMenu();
 		expect(appMenuLabels(applied)).toContain("設定…");
-		itemLabelled(applied, "設定…")?.click?.();
-		expect(settingsSections).toEqual(["Extensions", undefined]);
 	});
 });
 

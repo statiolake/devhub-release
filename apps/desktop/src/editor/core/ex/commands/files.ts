@@ -497,6 +497,8 @@ export const enew = defineEx({
 /** `ZZ`: `:x`. */
 export const writeQuit = defineAction({
   id: "writeQuit",
+  title: "変更があれば保存してウィンドウを閉じる",
+  english: "Write and Close Window",
   keys: ["ZZ"],
   run(ctx) {
     if (!ctx.runEx("x")) ctx.fail();
@@ -506,6 +508,8 @@ export const writeQuit = defineAction({
 /** `ZQ`: `:q!`. */
 export const quitDiscard = defineAction({
   id: "quitDiscard",
+  title: "変更を捨ててウィンドウを閉じる",
+  english: "Close Window Discarding Changes",
   keys: ["ZQ"],
   run(ctx) {
     if (!ctx.runEx("q!")) ctx.fail();

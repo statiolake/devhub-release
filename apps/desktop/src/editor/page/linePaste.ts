@@ -82,12 +82,16 @@ export function lineRegistry(
     // here it is `<Paste>`'s, so a person's binding of it holds too.
     defineAlias({
       id: guiPaste.id,
+      title: guiPaste.title,
+      english: guiPaste.english,
       keys: [],
       ...(guiPaste.modes === undefined ? {} : { modes: guiPaste.modes }),
       to: ACT_KEYS.paste,
     }),
     defineAction({
       id: "linePaste",
+      title: "貼り付け",
+      english: "Paste",
       keys: guiPaste.keys,
       ...(guiPaste.modes === undefined ? {} : { modes: guiPaste.modes }),
       run(ctx) {

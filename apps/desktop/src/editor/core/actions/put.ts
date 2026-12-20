@@ -283,6 +283,8 @@ function put(ctx: ChangeContext, count: number, kind: PutKind): void {
 
 export const putAfter = defineAction({
   id: "put",
+  title: "カーソルの後ろに貼り付け",
+  english: "Put After Cursor",
   keys: ["p"],
   repeatable: true,
   run: (ctx, count) => put(ctx, count, { before: false }),
@@ -290,6 +292,8 @@ export const putAfter = defineAction({
 
 export const putBefore = defineAction({
   id: "putBefore",
+  title: "カーソルの前に貼り付け",
+  english: "Put Before Cursor",
   keys: ["P"],
   repeatable: true,
   run: (ctx, count) => put(ctx, count, { before: true }),
@@ -297,6 +301,8 @@ export const putBefore = defineAction({
 
 export const putAfterCursorEnd = defineAction({
   id: "putCursorEnd",
+  title: "カーソルの後ろに貼り付けて末尾へ移動",
+  english: "Put After and Move Past",
   keys: [],
   repeatable: true,
   run: (ctx, count) => put(ctx, count, { before: false, cursorEnd: true }),
@@ -304,6 +310,8 @@ export const putAfterCursorEnd = defineAction({
 
 export const putBeforeCursorEnd = defineAction({
   id: "putBeforeCursorEnd",
+  title: "カーソルの前に貼り付けて末尾へ移動",
+  english: "Put Before and Move Past",
   keys: ["gP"],
   repeatable: true,
   run: (ctx, count) => put(ctx, count, { before: true, cursorEnd: true }),
@@ -311,6 +319,8 @@ export const putBeforeCursorEnd = defineAction({
 
 export const putIndented = defineAction({
   id: "putIndented",
+  title: "インデントを合わせて後ろに貼り付け",
+  english: "Put After with Indent",
   keys: ["]p"],
   repeatable: true,
   run: (ctx, count) => put(ctx, count, { before: false, fixIndent: true }),
@@ -318,6 +328,8 @@ export const putIndented = defineAction({
 
 export const putBeforeIndented = defineAction({
   id: "putBeforeIndented",
+  title: "インデントを合わせて前に貼り付け",
+  english: "Put Before with Indent",
   keys: ["[p", "]P", "[P"],
   repeatable: true,
   run: (ctx, count) => put(ctx, count, { before: true, fixIndent: true }),

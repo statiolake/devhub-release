@@ -302,7 +302,7 @@ function Pane({
 function AgentAccessStatus({ workspaceId }: { readonly workspaceId: string }) {
   useStatusItems(
     "agent-access",
-    useAgentAccessItems(workspaceId, ["terminal", "browser"], 2),
+    useAgentAccessItems(workspaceId, ["terminal", "browser"], 2, "workspace"),
   );
   return null;
 }

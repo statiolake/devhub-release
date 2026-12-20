@@ -369,6 +369,25 @@ describe("a waiting command", () => {
     expect(v.engine.awaitedLine).toBeUndefined();
     v.is("|x!\nb");
   });
+
+  it("a held line that stops a recording leaves itself out of the macro", async () => {
+    const { v, server } = waitingVim("|a\nb");
+    v.keys("qa=j");
+    v.keys(":action:macroRecord<CR>");
+    await server.last<string>().answer("");
+    expect(v.engine.recording).toBeUndefined();
+    expect(v.register("a")).toMatchObject({ values: [["=j"]] });
+  });
+
+  it("a line held keys began and the page ended leaves both out of the macro", async () => {
+    const { v, server } = waitingVim("|a\nb");
+    v.keys("qa=j");
+    v.keys(":action:macro");
+    await server.last<string>().answer("");
+    v.keys("Record<CR>");
+    expect(v.engine.recording).toBeUndefined();
+    expect(v.register("a")).toMatchObject({ values: [["=j"]] });
+  });
 });
 
 describe("repeating and replaying", () => {

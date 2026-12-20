@@ -66,11 +66,10 @@ import { nameWithKeys, type KeysByLine } from "../../../model/keybindings";
 import { useKeysByLine } from "../../model/keysByLine";
 import { NOTIFICATION_HISTORY } from "../../../model/notificationHistory";
 import { useModel } from "../../model/documentModel";
-import type { AppIntent } from "../../../ipc/appShell";
 import { TITLE_SEPARATOR } from "../../../ipc/windowTitles";
 import type { PopoverAnchorWire } from "../../../ipc/contract";
 import { Count, Lingers } from "../../motion";
-import { shellBridge } from "../../window/bridge";
+import { runCommandLine } from "../../window/runCommandLine";
 
 export interface TitleBarProps {
   /** Whether the Sidebar is a rail right now — what the button reports. */
@@ -83,7 +82,6 @@ export interface TitleBarProps {
   readonly keepAwake: boolean;
   /** Notifications in the history not seen yet: the bell's count. */
   readonly unreadNotifications: number;
-  readonly onDispatch: (intent: AppIntent) => void;
 }
 
 /**
@@ -243,7 +241,6 @@ export function TitleBar({
   canGoForward,
   keepAwake,
   unreadNotifications,
-  onDispatch,
 }: TitleBarProps) {
   const windowTitle = useModel(["windowTitle"], (model) => model.windowTitle);
   const keys = useKeysByLine();
@@ -259,7 +256,7 @@ export function TitleBar({
           aria-pressed={!sidebarCollapsed}
           title={nameWithKeys("サイドバーの表示切替", ["toggle_sidebar"], keys)}
           onClick={() => {
-            onDispatch({ type: "toggle_sidebar" });
+            runCommandLine("toggle_sidebar");
           }}
         >
           <SidebarMark />
@@ -271,7 +268,7 @@ export function TitleBar({
           title={nameWithKeys("戻る", ["navigate_back"], keys)}
           disabled={!canGoBack}
           onClick={() => {
-            onDispatch({ type: "navigate_history", direction: "back" });
+            runCommandLine("navigate_back");
           }}
         >
           <ChevronMark direction="back" />
@@ -283,7 +280,7 @@ export function TitleBar({
           title={nameWithKeys("進む", ["navigate_forward"], keys)}
           disabled={!canGoForward}
           onClick={() => {
-            onDispatch({ type: "navigate_history", direction: "forward" });
+            runCommandLine("navigate_forward");
           }}
         >
           <ChevronMark direction="forward" />
@@ -304,7 +301,7 @@ export function TitleBar({
           title={notificationsTitle(unreadNotifications, keys)}
           {...(unreadNotifications > 0 ? { "data-unread": "" } : {})}
           onClick={() => {
-            onDispatch({ type: "open_notification_history" });
+            runCommandLine("open_notification_history");
           }}
         >
           <BellMark />
@@ -331,7 +328,7 @@ export function TitleBar({
           }
           // The command (`toggle_keep_awake`), as the command line runs it.
           onClick={() => {
-            void shellBridge().runCommandLine("toggle_keep_awake");
+            runCommandLine("toggle_keep_awake");
           }}
         >
           <KeepAwakeMark />

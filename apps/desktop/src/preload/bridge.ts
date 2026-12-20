@@ -27,6 +27,7 @@ import {
 	type AgentProfilesBridge,
 	type AppearanceBridge,
 	type AssignmentBranchWire,
+	type CommandRunBridge,
 	type LinkTarget,
 	type OriginFetchWire,
 	type BranchListWire,
@@ -58,6 +59,7 @@ import type {
 } from "../ipc/appShell.js";
 import type { WebFrameReadWire, WebFramesBridge } from "../ipc/contract.js";
 import type { BrowserOpener } from "../model/fileOpeners.js";
+import type { LineAnswer } from "../model/commandLine.js";
 import type {
 	OrchestratorBoardWire,
 	RepositoryStatusWire,
@@ -125,6 +127,22 @@ export function pageBridge(): PageBridge {
 			ipcRenderer.send(CHANNELS.raiseFailure, error);
 		},
 		onTheme: (listener) => on<ShellPalette>(CHANNELS.themeChanged, listener),
+	};
+}
+
+/**
+ * A press's command (`CommandRunBridge`): what the window's pages and
+ * DevHub's other windows (Settings, a page's overlay) run their buttons'
+ * commands through, the line its key and the command line run.
+ */
+export function commandRunBridge(): CommandRunBridge {
+	return {
+		runCommandLine: (line, said) =>
+			ipcRenderer.invoke(
+				CHANNELS.runCommandLine,
+				line,
+				said === true,
+			) as Promise<LineAnswer | null>,
 	};
 }
 

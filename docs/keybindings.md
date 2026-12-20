@@ -366,7 +366,7 @@ can name).
 | `g.` (normal, visual)                                         | code actions                                  | `action:codeAction`                                  |                                                 |
 | `gd`, `g;` (normal)                                           | the diagnostics at the cursor, in a float     | `action:diagnosticFloat`                             | `motion:localDeclaration`, `motion:changeOlder` |
 | `gp` (normal)                                                 | the Workspace's diagnostics, in a result list | `action:diagnosticsList` (what `:diagnostics` runs)  | `action:putCursorEnd`                           |
-| `<M-n>` `<C-n>`, `]d` / `<M-p>` `<C-p>`, `[d`                 | the next / previous diagnostic                | `motion:nextDiagnostic`, `motion:previousDiagnostic` | `nextLine`, `previousLine` (`j`, `k`)           |
+| `<M-n>` `<C-n>`, `]d` / `<M-p>` `<C-p>`, `[d`                 | the next / previous diagnostic                | `motion:nextDiagnostic`, `motion:previousDiagnostic` | `motion:down`, `motion:up` (`j`, `k`)           |
 | `gq`, `gw` (normal, visual)                                   | format, the cursor staying where it was       | `operator:formatKeep`                                | `operator:format`                               |
 | `<M-i>`, `<C-s>` (insert, on the Mac)                         | signature help                                | `insert:signatureHelp`                               |                                                 |
 | `<Tab>` (completion)                                          | accept the selected item, or the first        | `insert:acceptCompletion`                            |                                                 |
@@ -521,6 +521,43 @@ Every command is also run by name, with one grammar
   typed. Only such a command declared `range` takes a range (`%`, `5,10`,
   `'<,'>`, read by Vim's addresses), and a name may be abbreviated down to
   its declared abbreviation (`:s`, `:w`).
+- **The Editor's actions and aliases** are commands of the line too, by
+  the names bindings give them: `action:<id>` and `alias:<id>`, titled by
+  their entries, run in the focused Editor as their keys would be in the
+  mode the line was opened in (`docs/editor.md` "Actions on the command
+  line"). An Editor's command (an ex command, an action) is a disabled
+  item where there is no Editor, and an action of another mode than the
+  line's is disabled in it, saying why. The file tree's commands
+  (`files:<id>`) are too, run on the tree's cursor row from a line opened
+  in its window, and disabled on any other line.
+- **Every command is on the line**, an entry of its completion whether or
+  not it would do something now: one that would not is a disabled item.
+  The only ones left out cannot run from a line at all, and are listed in
+  one place with why (`NOT_ON_THE_LINE`, `model/commandLineEntries.ts`):
+  `forward_prefix` (a key to pass on, and a line has none) and the line
+  itself (`open_command_line`, the Editor's `:`).
+- **A button or a menu item runs a command**, the one its key and the
+  line run (`runCommandLine` from a page, `runCommand` from a menu):
+  the title bar's buttons, the browser pane's toolbar, the menu bar's
+  items, a pane's tab strip. What a person can press that is not a
+  command is one list with why (`model/actsOutsideCommands.ts`): an act
+  on the one row or card pressed (the selection's is the command), a
+  change to how the element pressed is drawn, an answer to what is in
+  front of it, a piece of content opened or copied where it is drawn,
+  an edit of the Settings form and its sections' own acts on what they
+  show, an extension page's own controls, and the phone's own page (its
+  sign-in, its router). Settings runs its buttons' commands as the
+  window's pages do (Theme: Preview… is `preview_color_theme`); a page's
+  overlay's 引き継ぐ takes over the page it is over, as the pane's toolbar
+  does (`browser_take_over` toggles the selected Workspace's).
+  The pages the phone shares run their commands there too, through
+  the phone's call, which runs only the commands whose act the phone
+  already has and refuses any other line saying so
+  (`model/phoneCommands.ts`). A test
+  counts every press of the pages and the menus against it, so a new
+  button that bypasses the commands fails until it runs one or is
+  written down there; what should be a command and is not yet is marked
+  so in it.
 - **A binding's `args`** are each one token of the same shapes (a flag; a
   JSON value when it starts with `{` or `[`; else a word, blanks and all),
   resolved as a line is.

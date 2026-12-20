@@ -139,6 +139,8 @@ export const visualJoinRaw = joinOperator("visualJoinRaw", "gJ", false);
 
 export const visualLowercase = defineAlias({
   id: "visualLowercase",
+  title: "選択範囲を小文字にする",
+  english: "Lowercase Selection",
   keys: ["u"],
   modes: ["visual"],
   to: "gu",
@@ -146,6 +148,8 @@ export const visualLowercase = defineAlias({
 
 export const visualUppercase = defineAlias({
   id: "visualUppercase",
+  title: "選択範囲を大文字にする",
+  english: "Uppercase Selection",
   keys: ["U"],
   modes: ["visual"],
   to: "gU",

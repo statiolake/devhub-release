@@ -225,6 +225,14 @@ export interface OperatorSpec extends Keyed {
 }
 
 export interface ActionSpec extends Keyed {
+  /**
+   * What it does, one line, as DevHub's commands' titles say it
+   * (`折り畳みを開く`): its entry on the command line, `action:<id>`
+   * (`docs/editor.md` "Actions on the command line").
+   */
+  readonly title: string;
+  /** The same in English (`Open Fold`): shown under it and matched as it is. */
+  readonly english: string;
   /** Default: normal mode. */
   readonly modes?: readonly ("normal" | "visual")[];
   /**
@@ -251,6 +259,10 @@ export interface InsertActionSpec extends Keyed {
 }
 
 export interface AliasSpec extends Keyed {
+  /** What it does, as an action's (`ActionSpec.title`): its entry on the command line, `alias:<id>`. */
+  readonly title: string;
+  /** The same in English. */
+  readonly english: string;
   /** Default: normal mode. */
   readonly modes?: readonly ("normal" | "visual")[];
   /** The keys it stands for, as notation (`"dl"`); the count and register are kept. */
@@ -394,6 +406,23 @@ export function defineOperator(spec: OperatorSpec): OperatorEntry {
 }
 export function defineAction(spec: ActionSpec): ActionEntry {
   return { ...spec, kind: "action" };
+}
+
+/**
+ * Why `action` cannot run from a command line opened in `mode`, or
+ * `undefined` when it can: it runs as its key would in that mode, so one
+ * bound only in another mode is refused (and its entry on the line is
+ * disabled), saying which.
+ */
+export function actionRefusal(
+  action: ActionEntry | AliasEntry,
+  mode: "normal" | "visual",
+): string | undefined {
+  const modes = action.modes ?? ["normal"];
+  if (modes.includes(mode)) return undefined;
+  return modes.includes("visual")
+    ? "ビジュアルモードで使う操作です"
+    : "ノーマルモードで使う操作です";
 }
 export function defineInsertAction(spec: InsertActionSpec): InsertActionEntry {
   return { ...spec, kind: "insert" };
@@ -791,6 +820,26 @@ export class Registry {
         typed.length >= (e.abbrev ?? e.name).length &&
         typed.startsWith(e.abbrev ?? e.name),
     );
+  }
+
+  /** Every action (the command line names each, `action:<id>`). */
+  actions(): readonly ActionEntry[] {
+    return [...(this.byKind.get("action")?.values() ?? [])] as ActionEntry[];
+  }
+
+  /** Every alias (the command line names each, `alias:<id>`). */
+  aliases(): readonly AliasEntry[] {
+    return [...(this.byKind.get("alias")?.values() ?? [])] as AliasEntry[];
+  }
+
+  /** The alias of `id`, or `undefined` (a line naming one that is not). */
+  findAlias(id: string): AliasEntry | undefined {
+    return this.byKind.get("alias")?.get(id) as AliasEntry | undefined;
+  }
+
+  /** The action of `id`, or `undefined` (a line naming one that is not). */
+  findAction(id: string): ActionEntry | undefined {
+    return this.byKind.get("action")?.get(id) as ActionEntry | undefined;
   }
 
   /** Every ex command (completion, `:help`-like lists). */

@@ -685,8 +685,6 @@ export interface SettingsApi {
 	/** Main asks the open window to show a section (`openSettingsWindow("Extensions")`). */
 	onShowSection(listener: (section: SettingsSectionWire) => void): () => void;
 	themes(): Promise<SettingsThemesWire>;
-	/** Theme: Preview… in the main window. */
-	previewThemes(): Promise<void>;
 	/** Voice input: turned on and off, and its models (`ipc/voice.ts`). */
 	readonly voice: VoiceSetupApi;
 	/** Phone: the sign-in QR code for the page for a phone (`ipc/web.ts`). */
@@ -714,5 +712,4 @@ export const SETTINGS_CHANNELS = {
 	changed: "devhub-settings:changed",
 	showSection: "devhub-settings:show-section",
 	themes: "devhub-settings:themes",
-	previewThemes: "devhub-settings:preview-themes",
 } as const;

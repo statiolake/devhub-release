@@ -6,8 +6,8 @@
  * The rule the list keeps: **what the phone asks does what the desktop
  * does**. A call whose effect is drawn on the desktop (a sheet, a native
  * dialog, a file in the Editor) runs there all the same, and the page says
- * it happened on the desktop; nothing is refused because it came from the
- * phone. What is not on the list is what the window's pages ask about
+ * it happened on the desktop; no call on the list is refused because it came
+ * from the phone (a command line is, unless it is a phone command: below). What is not on the list is what the window's pages ask about
  * themselves (their layout, tooltips, pointer, focus), which the page
  * answers itself, and what has no carrier to the phone yet (a terminal,
  * dictation).
@@ -24,10 +24,22 @@
  *   own (`webConversations.ts`).
  * - `browser`: a Workspace's browser, by the Workspace, since the phone is
  *   no page host's page: what it is, and what its Agents may do with it.
+ *
+ * And `runCommandLine`, a press of the pages the phone shares run as its
+ * command (`shell/window/runCommandLine.ts`): only the commands of
+ * `PHONE_COMMANDS` (`model/phoneCommands.ts`), each the act of a call
+ * already on the list, named alone (no words, no range, no `--help`).
+ * Every other line is refused, saying so, before anything is read or run.
  */
 
 import { CHANNELS } from "../../ipc/contract.js";
 import { CONVERSATION_CHANNELS } from "../../ipc/conversation.js";
+import type { LineAnswer } from "../../model/commandLine.js";
+import type { CommandId } from "../../model/commands.js";
+import {
+	NOT_A_PHONE_COMMAND,
+	phoneCommandOf,
+} from "../../model/phoneCommands.js";
 import type { AgentId } from "../../model/domain.js";
 import type { ConversationWork } from "../shell/conversationIpc.js";
 
@@ -139,6 +151,11 @@ export interface WebCallTargets {
 	escalationDrafts(stream: string, ids: readonly number[]): void;
 	/** What Copy Link (or Copy Markdown Link) copies for a `devhub:` link: copied by the phone, to its own clipboard. */
 	devhubLinkText(link: string, markdown: boolean): string;
+	/**
+	 * One of `PHONE_COMMANDS`, run as its key runs it and waited for:
+	 * refused and why when it has nothing to act on, rejected when it fails.
+	 */
+	runCommand(id: CommandId): Promise<LineAnswer | null>;
 }
 
 /** What a phone's request stands for to a handler: no page of the window. */
@@ -175,6 +192,17 @@ export async function runWebCall(
 			throw new CallRefused(503, "DevHub はまだ起動中です。");
 		return await run(agentId as AgentId, ...rest);
 	}
+	if (call === "runCommandLine") {
+		const [line] = args;
+		if (typeof line !== "string")
+			throw new CallRefused(400, "A command line is a string.");
+		// The whole line is the command's name, or it is refused: no words,
+		// no range, no `--help` reach anything.
+		const command = phoneCommandOf(line);
+		if (command === undefined)
+			return { kind: "refused", why: NOT_A_PHONE_COMMAND } satisfies LineAnswer;
+		return await targets.runCommand(command.id);
+	}
 	if (call === "devhubLinkText") {
 		const [link, markdown] = args;
 		if (typeof link !== "string")
@@ -190,6 +218,7 @@ export const WEB_CALLS: readonly string[] = [
 	...Object.keys(CONVERSATION_CALLS),
 	"setEscalationDrafts",
 	"devhubLinkText",
+	"runCommandLine",
 	"conversation.attach",
 	"conversation.detach",
 ];

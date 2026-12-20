@@ -685,6 +685,8 @@ function pairsAt(
 /** `ds{target}`: the pair goes, what it held stays; the lines it was alone on go too. */
 export const deleteSurround = defineAction({
   id: "deleteSurround",
+  title: "囲みを削除",
+  english: "Delete Surrounding",
   keys: ["ds"],
   chars: targetChars,
   repeatable: true,
@@ -746,9 +748,17 @@ export const deleteSurround = defineAction({
   },
 });
 
-function changeSurroundAction(id: string, keys: string[], special: boolean) {
+function changeSurroundAction(
+  id: string,
+  keys: string[],
+  special: boolean,
+  title: string,
+  english: string,
+) {
   return defineAction({
     id,
+    title,
+    english,
     keys,
     chars: targetAndReplacement,
     repeatable: true,
@@ -808,6 +818,8 @@ export const changeSurround = changeSurroundAction(
   "changeSurround",
   ["cs"],
   false,
+  "囲みを別の囲みに変える",
+  "Change Surrounding",
 );
 
 /** `cS{target}{char}`: the new pair on lines of its own, the text indented. */
@@ -815,4 +827,6 @@ export const changeSurroundLines = changeSurroundAction(
   "changeSurroundLines",
   ["cS"],
   true,
+  "囲みを別の囲みに変え、中身を別の行に置く",
+  "Change Surrounding onto Own Lines",
 );

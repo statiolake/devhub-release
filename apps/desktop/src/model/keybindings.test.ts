@@ -481,8 +481,9 @@ describe("the picker's and a field's places", () => {
   });
 
   it("says a key main's layer takes first, never reaching the tree", () => {
+    // `<D-q>g` is main's (`open_tab_picker`), taken before the tree sees it.
     expect(
-      checkKeybindings([spec("<D-b>", "files", "files:copy")]).map(
+      checkKeybindings([spec("<D-q>g", "files", "files:copy")]).map(
         (p) => p.code,
       ),
     ).toEqual(["conflicting_keys"]);

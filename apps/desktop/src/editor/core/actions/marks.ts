@@ -66,6 +66,8 @@ function withMark(
 
 export const setMark = defineAction({
   id: "setMark",
+  title: "マークを付ける",
+  english: "Set Mark",
   keys: ["m"],
   chars: 1,
   run(ctx) {

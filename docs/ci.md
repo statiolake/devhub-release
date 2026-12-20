@@ -15,13 +15,34 @@ Neither touches the `vscode` submodule: DevHub has no VS Code to build
 Job names say which stage a job is: `Decide:`, `Build:`, `Test:` or
 `Publish:`.
 
+## Where they run: the public mirror
+
+The same tree is in the private development repository and in its public
+mirror, `<repository>-release`, which gets a snapshot of `main` on every push
+and every day (`.github/workflows/release-mirror.yml`,
+`docs/release-mirror.md`). CI, the nightly and the tools release run on the
+mirror only, where the runners are free: their first jobs carry
+`if: endsWith(github.repository, '-release')`, and the jobs after them need
+those. In the development repository they show as skipped. The snapshot
+workflow is the reverse: it runs there and is skipped on the mirror.
+
+Each snapshot is pushed with a deploy key, so it starts the mirror's CI (a
+push with `GITHUB_TOKEN` would not). A pull request in the
+development repository gets no CI: its change is checked on the mirror once
+it is on `main` and snapshotted. Nothing is merged on the mirror; the next
+snapshot would replace it.
+
 ## CI: per push
 
 ```
-Test: static checks and script tests (Linux) ──────────────┐
-Test: desktop unit tests (macOS) ──────────────────────────┤  in parallel
-Build: DevHub.app test build (macOS) ──> Test: app (macOS) ┘
+Test: static checks and script tests (Linux) ───────────────────────┐
+Tools ──┬─> Test: host tools run on a baseline CPU (Linux) ─────────┤  in parallel
+        ├─> Test: desktop unit tests (macOS) ───────────────────────┤
+        └─> Build: DevHub.app test build (macOS) ──> Test: app ─────┘
 ```
+
+`Tools` (`tools.yml`, below) publishes `tools-<toolsVersion>` first when it
+is not published yet; when it is, it is a check of seconds.
 
 | Job            | Runner        | What it runs                                                                                                                                                                                                                                                                                                                                                                                 |
 | -------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -80,34 +101,48 @@ app), not a substitute for the full run.
 ## Nightly: the product build
 
 ```
-Decide ──> Build: DevHub.app ──> Test: packaged app ──> Publish: nightly release
+Tools ──┐
+Decide ─┴─> Build: DevHub.app ──> Test: packaged app ──> Publish: nightly release
 ```
 
-and, on a `tools-<toolsVersion>` tag (`tools.yml`):
+where Tools (`tools.yml`, called by CI and the nightly alike) is:
 
 ```
-Check the tag ──> Build: tools darwin-arm64, linux-x64, linux-arm64 ──> Publish: tools release
+Check: published? ──> Build: tools darwin-arm64, linux-x64, linux-arm64 ──> Publish: tools release
 ```
 
 - **Decide** stops a scheduled run when `main` has not moved since the last
-  nightly (`scripts/nightly-build-needed.sh`). A run started by hand always
+  nightly, the latest release (`scripts/nightly-build-needed.sh`). A run started by hand always
   builds.
 - **Build: DevHub.app** (macos-15): builds the speech recogniser (cached),
   runs `pnpm run build` — the same entry point a developer uses — and hands
   the zip on.
 - **Test: packaged app** (macos-15) unpacks that zip, exactly what will be
   released, and tests it: today the smoke test.
-- **Publish: nightly release** replaces the rolling `nightly` prerelease, only
-  after the tests pass.
+- **Publish: nightly release**, only after the tests pass, publishes a
+  release of its own, tagged `nightly-<date in JST>` (`-2`, `-3`, ... for
+  another build that day), and marks it the repository's latest. Releases
+  are immutable, so none is ever replaced or deleted; the asset is always
+  `DevHub-darwin-arm64.zip`, so
+  `<repository>/releases/latest/download/DevHub-darwin-arm64.zip` is the
+  newest nightly. It fails unless GitHub reports the release `immutable` and
+  latest. The tools releases are prereleases, never latest.
 - The visual-stability and chaos jobs that ran here went with the Neovim
   editor they were mostly about (their suite drove it); the app-level
   harness they started DevHub with is kept, `apps/desktop/test/harness/`.
-- **Tools** (`.github/workflows/tools.yml`) is a workflow of its own. It runs
-  when a tag `tools-<toolsVersion>` is pushed, and builds DevHub's tools
+- **Tools** (`.github/workflows/tools.yml`) is a reusable workflow that CI
+  and the nightly call first; every job of theirs that fetches the bundled
+  binaries needs it. `Check` asks whether `tools-<toolsVersion>` (from
+  `apps/desktop/product.json`) is published. When it is, and immutable, the
+  rest is skipped. When it is missing, a run on `main` builds DevHub's tools
   release (`scripts/build_tools.py`: tmux, bash and, since tools-4, the
-  OpenSSH client) on macos-15, ubuntu-24.04 and ubuntu-24.04-arm. It publishes the three tarballs and their `SHA256SUMS`
-  as release `tools-<toolsVersion>`, and its summary prints the
-  `toolsDownloadSha256` that `apps/desktop/product.json` takes.
+  OpenSSH client) on macos-15, ubuntu-24.04 and ubuntu-24.04-arm, publishes
+  the three tarballs as release `tools-<toolsVersion>` on this commit, and
+  fails unless GitHub reports the release `immutable` (the repository's
+  "immutable releases" setting). A pull request never publishes: one that
+  bumps `toolsVersion` fails at `Check`, saying so. A CI run that a newer
+  push cancels cancels its tools build too; the nightly, never cancelled,
+  finishes it. Nothing is tagged by hand.
 
 The `devhub` command a host is given is not a release: it is built from
 `cli/` (Go) by the app build and carried inside the app
@@ -117,8 +152,9 @@ The `devhub` command a host is given is not a release: it is built from
 Every binary the app bundles and does not compile itself is fetched by one
 step, `build:binaries` (`apps/desktop/scripts/fetch-binaries.mjs`): the tools
 release, pinned in `apps/desktop/product.json`
-by URL and sha256 (the tools release is downloaded with `gh`, so the
-workflows set `GH_TOKEN`). It unpacks this machine's tmux, bash and ssh into
+by sha256 and found on the repository the workflow runs in
+(`apps/desktop/scripts/repository.mjs`; through `gh` when an anonymous
+download is refused, so the workflows set `GH_TOKEN`). It unpacks this machine's tmux, bash and ssh into
 `out/tmux`, `out/bash` and `out/openssh`, and keeps every Linux host's tools,
 compressed, in `out/host-tools`. The downloads are cached in
 `~/.cache/devhub/downloads`, which `setup-node-pnpm` restores (keyed on

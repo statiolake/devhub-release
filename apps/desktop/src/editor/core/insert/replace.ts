@@ -33,6 +33,8 @@ const overwritten = defineState<readonly (readonly Overwritten[])[]>({
 
 export const replaceMode = defineAction({
   id: "replaceMode",
+  title: "置換モード",
+  english: "Replace Mode",
   keys: ["R"],
   repeatable: true,
   run(ctx, count) {

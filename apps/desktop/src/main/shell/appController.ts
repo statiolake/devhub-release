@@ -714,7 +714,7 @@ import {
 	registerConversationIpc,
 	type ConversationWork,
 } from "./conversationIpc.js";
-import type { WebCallTargets } from "../web/webCalls.js";
+import { CallRefused, type WebCallTargets } from "../web/webCalls.js";
 import {
 	WebConversations,
 	type EnginePortEnd,
@@ -914,7 +914,6 @@ import {
 } from "../../model/recentlyClosed.js";
 import {
 	historyPressed,
-	NOTIFICATION_HISTORY_CLEARED,
 	notificationRows,
 } from "../../model/notificationHistory.js";
 import {
@@ -1111,6 +1110,7 @@ import {
 	installKeyboard,
 	setArmingObserver,
 	runCommand,
+	runCommandSettled,
 	setKeymap,
 	type ChordHost,
 } from "./keyboard.js";
@@ -1150,6 +1150,7 @@ import type { NavigationDirection } from "../../model/navigationHistory.js";
 import { chordInputSourcePort } from "./inputSourceHelper.js";
 import {
 	COMMANDS,
+	commandById,
 	isBoundCommandId,
 	isCommandId,
 	agentProfileOf,
@@ -3721,9 +3722,6 @@ export class AppController {
 					throw new Error("the menu runs a command before the keys are wired");
 				runCommand(host, id, [], "explicit");
 			},
-			openSettings: (section) => {
-				openSettingsWindow(section);
-			},
 			extensionsAwaiting: () => this.extensionsAwaitingValue,
 		});
 	}
@@ -4027,6 +4025,14 @@ export class AppController {
 					!this.browsers.agentsOn(workspaceId),
 				);
 			},
+			setBrowserMode: (workspaceId, mode) => {
+				if (this.browsers === undefined) report(new Error(BROWSERS_NOT_YET));
+				else this.browsers.setMode(workspaceId, mode);
+			},
+			setBrowserFileSending: (workspaceId, sending) => {
+				if (this.browsers === undefined) report(new Error(BROWSERS_NOT_YET));
+				else this.browsers.setFileSending(workspaceId, sending);
+			},
 			toggleBrowserFileSending: (workspaceId) => {
 				this.browsers?.toggleFileSending(workspaceId);
 			},
@@ -4103,6 +4109,7 @@ export class AppController {
 			reportKeyFailure: (text) => {
 				this.report(this.noticeOf(errorWire(new Error(text), "キー操作")));
 			},
+			reportFailure: report,
 			terminalZoom: (direction) => {
 				// A question that is up holds the keyboard, so this is all but
 				// unreachable while one is — and "all but" is not a rule. The
@@ -4178,6 +4185,9 @@ export class AppController {
 			openNotificationHistory: () => {
 				void this.openNotificationHistory().catch(report);
 			},
+			clearNotificationHistory: () => {
+				this.board.clear();
+			},
 			reorderEntries: (order, workspaceId) => {
 				// The same intents the Sidebar's own drag raises, through the same
 				// door: a chord is another way to raise a command DevHub has.
@@ -4199,7 +4209,11 @@ export class AppController {
 				});
 			},
 			openSettings: () => {
-				openSettingsWindow();
+				// At Settings ▸ Extensions while one waits on Install or Allow
+				// there, as Settings… in the menu says (`settingsLabel`).
+				openSettingsWindow(
+					this.extensionsAwaitingValue === 0 ? undefined : "Extensions",
+				);
 			},
 			openLog: () => {
 				void this.openLog().catch(report);
@@ -4262,14 +4276,14 @@ export class AppController {
 				this.openDeveloperTools();
 			},
 			openHelp: () => {
-				openOutside(
-					"https://github.com/statiolake/devhub#readme",
-					"ヘルプ",
-				).catch(report);
+				openOutside(`${devhubProduct().homepage}#readme`, "ヘルプ").catch(
+					report,
+				);
 			},
 			quit: () => {
 				electron.app.quit();
 			},
+			startOrchestrator: () => this.startOrchestratorFromWindow(),
 			recheckOrchestrator: () => {
 				try {
 					this.requireOrchestrator().recheck();
@@ -5958,11 +5972,11 @@ export class AppController {
 	 * what it says back (`LineAnswer`: refused and
 	 * why, or the command's `--help`), or nothing when it ran. A failure while it runs is said as a notice.
 	 */
-	private runCommandLineText(
+	private async runCommandLineText(
 		host: ChordHost,
 		now: CommandLineNow,
 		line: string,
-	): LineAnswer | undefined {
+	): Promise<LineAnswer | undefined> {
 		const fail = (failure: unknown): void => {
 			this.report(this.commandFailure(failure, "コマンドの実行"));
 		};
@@ -6021,8 +6035,16 @@ export class AppController {
 				this.runExtensionRow(now.workspaceId, extensionRow);
 			return undefined;
 		}
-		if (!runCommand(host, name, lineWords(read.invocation.text), "explicit"))
-			return { kind: "refused", why: `${name}: 今は何もできません` };
+		const ran = runCommandSettled(
+			host,
+			name,
+			lineWords(read.invocation.text),
+			"explicit",
+		);
+		if (ran.outcome !== "done") return nothingNow(name);
+		// What settles later (the Orchestrator's start) is waited for: its
+		// failure is the line's, said where it was run.
+		await ran.settled;
 		return undefined;
 	}
 
@@ -6040,7 +6062,7 @@ export class AppController {
 				kind: "refused",
 				why: "実行する対象が画面にありません",
 			};
-		return this.runCommandLineText(host, now, line) ?? null;
+		return (await this.runCommandLineText(host, now, line)) ?? null;
 	}
 
 	/**
@@ -7877,10 +7899,6 @@ export class AppController {
 				? {}
 				: { confirmed: { row: confirmedRow, action: confirmed.action } }),
 		});
-		if (chosen === NOTIFICATION_HISTORY_CLEARED) {
-			this.board.clear();
-			return;
-		}
 		// A button of an entry, pressed in the history as on the notice.
 		const pressed = historyPressed(chosen);
 		const entry = pressed === undefined ? undefined : entries[pressed.row];
@@ -9750,6 +9768,15 @@ export class AppController {
 					| undefined,
 			conversationWork: () => this.conversationWork,
 			devhubLinkText: (link, markdown) => this.devhubLinkText(link, markdown),
+			runCommand: async (id) => {
+				const host = this.chordHost;
+				if (host === undefined)
+					throw new CallRefused(503, "DevHub はまだ起動中です。");
+				const ran = runCommandSettled(host, id, [], "explicit");
+				if (ran.outcome !== "done") return nothingNow(id);
+				await ran.settled;
+				return null;
+			},
 			escalationDrafts: (stream, ids) => {
 				if (ids.length === 0) {
 					if (!this.escalationDrafts.delete(`phone:${stream}`)) return;
@@ -20710,7 +20737,12 @@ export class AppController {
 			async (_event, line: unknown, said: unknown) => {
 				if (typeof line !== "string")
 					throw new Error("the command line's line is malformed");
-				const answer = await this.runCommandLineFrom(line);
+				let answer: LineAnswer | null;
+				try {
+					answer = await this.runCommandLineFrom(line);
+				} catch (error: unknown) {
+					throw namedFailure(error);
+				}
 				// Typed where output has no place: the answer asked for is a notice.
 				if (said !== true || answer?.kind !== "help") return answer;
 				// The command, and under it what it does and takes: an info with
@@ -20732,6 +20764,18 @@ export class AppController {
 
 	//#endregion
 }
+
+/** A command line naming a command with nothing to act on now: by its title, as its button says it. */
+function nothingNow(name: string): LineAnswer {
+	return {
+		kind: "refused",
+		why: `「${commandById(name)?.label ?? name}」は今は何もできません`,
+	};
+}
+
+/** A browser choice made before DevHub's browsers run. */
+const BROWSERS_NOT_YET =
+	"DevHub のブラウザはまだ動いていません。少ししてからやり直してください。";
 
 /** How a `--goto` position reads back in the sentence the command prints. */
 /**

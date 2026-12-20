@@ -10,6 +10,13 @@
  * page there keeps both in its sheet. The words are the lists'
  * (`model/browserModes.ts`, `model/terminalModes.ts`); each item carries
  * its kind's glyph, so the two sets read apart where both stand.
+ *
+ * A choice in the window is its command (`terminal_access_*`,
+ * `browser_access_*`), run as the line runs it: on the selected
+ * Workspace, whose page has the keys and so the bar. The phone's sheet is
+ * of the Workspace its page shows, which need not be the desktop's
+ * selection, and a command names no Workspace: there the choice is set
+ * on that Workspace (`setAgentAccess`, a call the phone has).
  */
 
 import type { AgentAccessWire } from "../../ipc/appShell";
@@ -20,6 +27,7 @@ import { useModel } from "../model/documentModel";
 import { PageKindGlyph } from "../pane/PaneHandle";
 import { shellBridge } from "../window/bridge";
 import { toAppError } from "../failure";
+import { runCommandLine } from "../window/runCommandLine";
 import type { StatusItem } from "./registry";
 
 /** Which of the Workspace's switches a page shows. */
@@ -91,6 +99,12 @@ export function terminalAccessItem(
 }
 
 /**
+ * How a choice is set: `"command"`, the window's, runs its command on the
+ * selected Workspace; `"workspace"`, the phone's, sets it on the page's.
+ */
+export type AccessChoosing = "command" | "workspace";
+
+/**
  * The Workspace's switches of `kinds`, in that order from the bar's right
  * edge, starting at `order`: none until the snapshot says them.
  */
@@ -98,6 +112,7 @@ export function useAgentAccessItems(
   workspaceId: string | undefined,
   kinds: readonly AgentAccessKind[],
   order: number,
+  choosing: AccessChoosing = "command",
 ): readonly StatusItem[] {
   const workspace = useModel(["snapshot"], ({ snapshot }) => {
     const found =
@@ -113,20 +128,25 @@ export function useAgentAccessItems(
   });
   const access = workspace?.access;
   if (workspaceId === undefined || access === undefined) return [];
-  const set = (change: Parameters<typeof setAccess>[1]) => {
-    setAccess(workspaceId, change);
-  };
   return kinds.map((kind, index) =>
     kind === "browser"
       ? browserModeItem(
           access.browser,
-          (browser) => set({ browser }),
+          (browser) => {
+            if (choosing === "command")
+              runCommandLine(`browser_access_${browser}`);
+            else setAccess(workspaceId, { browser });
+          },
           order + index,
           workspace?.browserUsers,
         )
       : terminalAccessItem(
           access.terminal,
-          (terminal) => set({ terminal }),
+          (terminal) => {
+            if (choosing === "command")
+              runCommandLine(`terminal_access_${terminal}`);
+            else setAccess(workspaceId, { terminal });
+          },
           order + index,
         ),
   );

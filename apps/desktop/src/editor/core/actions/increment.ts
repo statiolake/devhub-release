@@ -50,6 +50,8 @@ function add(ctx: ChangeContext, delta: number): void {
 
 export const increment = defineAction({
   id: "increment",
+  title: "カーソル位置の数値を増やす",
+  english: "Increment Number",
   keys: ["<C-a>"],
   repeatable: true,
   run(ctx, count) {
@@ -59,6 +61,8 @@ export const increment = defineAction({
 
 export const decrement = defineAction({
   id: "decrement",
+  title: "カーソル位置の数値を減らす",
+  english: "Decrement Number",
   keys: ["<C-x>"],
   repeatable: true,
   run(ctx, count) {

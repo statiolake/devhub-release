@@ -1,6 +1,7 @@
 /**
  * Appearance's colour themes, behind the Settings window: every theme
- * `[appearance] theme` can name, and Theme: Preview… to try them on.
+ * `[appearance] theme` can name (Theme: Preview… to try them on is the
+ * command `preview_color_theme`, which Settings' button runs).
  */
 
 import type { SettingsThemesWire } from "../../ipc/settings.js";
@@ -9,8 +10,6 @@ import type { ShellTheme } from "./shellTheme.js";
 
 export interface ThemeSettingsOptions {
 	readonly theme: () => ShellTheme;
-	/** Open Theme: Preview… in the main window. */
-	readonly preview: () => void;
 }
 
 export function themeSettings(
@@ -25,7 +24,6 @@ export function themeSettings(
 				...(temporary ? { temporary: temporary.name } : {}),
 			});
 		},
-		preview: options.preview,
 		revertTemporary() {
 			const shell = options.theme();
 			if (shell.temporaryTheme()) shell.wearTemporarily(undefined, "session");

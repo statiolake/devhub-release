@@ -213,10 +213,10 @@ function walker(
   return new Walker(ctx.buffer, cursor.head, big);
 }
 
-function forwardMotion(id: string, key: string, big: boolean) {
+function forwardMotion(id: string, keys: readonly string[], big: boolean) {
   return defineMotion({
     id,
-    keys: [key],
+    keys,
     type: "exclusive",
     run(ctx, cursor, count) {
       const w = walker(ctx, cursor, big);
@@ -245,10 +245,10 @@ function endMotion(id: string, key: string, big: boolean) {
   });
 }
 
-function backwardMotion(id: string, key: string, big: boolean) {
+function backwardMotion(id: string, keys: readonly string[], big: boolean) {
   return defineMotion({
     id,
-    keys: [key],
+    keys,
     type: "exclusive",
     run(ctx, cursor, count) {
       const w = walker(ctx, cursor, big);
@@ -271,10 +271,26 @@ function backwardEndMotion(id: string, key: string, big: boolean) {
   });
 }
 
-export const wordForward = forwardMotion("wordForward", "w", false);
-export const wordForwardBig = forwardMotion("wordForwardBig", "W", true);
-export const wordBackward = backwardMotion("wordBackward", "b", false);
-export const wordBackwardBig = backwardMotion("wordBackwardBig", "B", true);
+export const wordForward = forwardMotion(
+  "wordForward",
+  ["w", "<S-Right>"],
+  false,
+);
+export const wordForwardBig = forwardMotion(
+  "wordForwardBig",
+  ["W", "<C-Right>", "<M-Right>"],
+  true,
+);
+export const wordBackward = backwardMotion(
+  "wordBackward",
+  ["b", "<S-Left>"],
+  false,
+);
+export const wordBackwardBig = backwardMotion(
+  "wordBackwardBig",
+  ["B", "<C-Left>", "<M-Left>"],
+  true,
+);
 export const wordEndForward = endMotion("wordEndForward", "e", false);
 export const wordEndForwardBig = endMotion("wordEndForwardBig", "E", true);
 export const wordEndBackward = backwardEndMotion(

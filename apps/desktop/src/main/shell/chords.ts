@@ -42,6 +42,8 @@ import {
 	type BrowserCommandId,
 } from "../../model/browserCommands.js";
 import { type TerminalAccess } from "../../model/terminalModes.js";
+import { type BrowserMode } from "../../model/browserModes.js";
+import { type BrowserFileSending } from "../../model/browserFiles.js";
 import { moveAgent, moveWorkspace } from "../../model/workspaceOrder.js";
 import { formatDevhubLink } from "../../model/devhubLink.js";
 import { agentContinuation } from "../../model/domain.js";
@@ -132,6 +134,16 @@ export type ChordEffect =
 			readonly where: BrowserOpener;
 	  }
 	| { readonly kind: "toggle-browser-agents"; readonly workspaceId: string }
+	| {
+			readonly kind: "set-browser-mode";
+			readonly workspaceId: string;
+			readonly mode: BrowserMode;
+	  }
+	| {
+			readonly kind: "set-browser-file-sending";
+			readonly workspaceId: string;
+			readonly sending: BrowserFileSending;
+	  }
 	| {
 			readonly kind: "toggle-browser-file-sending";
 			readonly workspaceId: string;
@@ -243,6 +255,8 @@ export type ChordEffect =
 	| { readonly kind: "open-help" }
 	| { readonly kind: "quit" }
 	| { readonly kind: "orchestrator-recheck" }
+	| { readonly kind: "orchestrator-start" }
+	| { readonly kind: "clear-notification-history" }
 	/**
 	 * The task open over the board deleted, asked first
 	 * (`main/shell/taskDeletion.ts`): with its worktrees, or only the task.
@@ -711,6 +725,9 @@ export function resolveChord(
 			// when it has nothing to put away.
 			return { kind: "dismiss-alert" };
 
+		case "clear_notification_history":
+			return { kind: "clear-notification-history" };
+
 		case "open_notification_history":
 			return { kind: "open-notification-history" };
 
@@ -745,6 +762,11 @@ export function resolveChord(
 			return { kind: "open-help" };
 		case "quit":
 			return { kind: "quit" };
+		case "orchestrator_start":
+			// Before there is one: once it runs, restarting is its own command.
+			return snapshot.orchestratorAgentId === undefined
+				? { kind: "orchestrator-start" }
+				: undefined;
 		case "orchestrator_recheck":
 			// The board's rule: only while an orchestrator runs.
 			return snapshot.orchestratorAgentId === undefined
@@ -854,6 +876,27 @@ export function resolveChord(
 			// The current Workspace's switch: each Workspace has its own.
 			if (!workspace) return undefined;
 			return { kind: "toggle-terminal-agents", workspaceId: workspace.id };
+
+		case "browser_access_full":
+		case "browser_access_secret":
+		case "browser_access_off":
+			if (!workspace) return undefined;
+			return {
+				kind: "set-browser-mode",
+				workspaceId: workspace.id,
+				mode: commandId.slice("browser_access_".length) as BrowserMode,
+			};
+
+		case "browser_file_sending_ask":
+		case "browser_file_sending_agent":
+			if (!workspace) return undefined;
+			return {
+				kind: "set-browser-file-sending",
+				workspaceId: workspace.id,
+				sending: commandId.slice(
+					"browser_file_sending_".length,
+				) as BrowserFileSending,
+			};
 
 		case "terminal_access_off":
 		case "terminal_access_text":

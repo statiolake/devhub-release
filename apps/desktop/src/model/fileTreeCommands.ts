@@ -10,10 +10,15 @@
 import type { DefaultKeys } from "./keybindings.js";
 import type { Platform } from "./keyNotation.js";
 
-/** A file tree command: its id, its words in the menu, and DevHub's default keys in `files`. */
+/**
+ * A file tree command: its id, its words in the menu and on the command
+ * line (`files:<id>`, with its English), and DevHub's default keys in
+ * `files`.
+ */
 export interface FileTreeCommand {
   readonly id: FileTreeCommandId;
   readonly title: string;
+  readonly english: string;
   /**
    * Its default keys (`DefaultKeys`): Vim notation alone is keys in the
    * `files` place on every platform; a row names its platforms with `on`.
@@ -59,25 +64,57 @@ const mac = (keys: string): DefaultKeys => ({
  * and `<F2>` (VS Code's) rename.
  */
 export const FILE_TREE_COMMANDS: readonly FileTreeCommand[] = [
-  { id: "newFile", title: "新しいファイル", keys: ["a"] },
-  { id: "newFolder", title: "新しいフォルダ", keys: ["A"] },
-  { id: "cut", title: "切り取り", keys: [mac("<D-x>"), "x"] },
-  { id: "copy", title: "コピー", keys: [mac("<D-c>"), "c"] },
-  { id: "paste", title: "貼り付け", keys: [mac("<D-v>"), "p"] },
-  { id: "duplicate", title: "複製", keys: [mac("<D-d>")] },
-  { id: "rename", title: "名前を変更", keys: ["r", "<F2>"] },
+  { id: "newFile", title: "新しいファイル", english: "New File", keys: ["a"] },
+  {
+    id: "newFolder",
+    title: "新しいフォルダ",
+    english: "New Folder",
+    keys: ["A"],
+  },
+  { id: "cut", title: "切り取り", english: "Cut", keys: [mac("<D-x>"), "x"] },
+  { id: "copy", title: "コピー", english: "Copy", keys: [mac("<D-c>"), "c"] },
+  {
+    id: "paste",
+    title: "貼り付け",
+    english: "Paste",
+    keys: [mac("<D-v>"), "p"],
+  },
+  {
+    id: "duplicate",
+    title: "複製",
+    english: "Duplicate",
+    keys: [mac("<D-d>")],
+  },
+  { id: "rename", title: "名前を変更", english: "Rename", keys: ["r", "<F2>"] },
   {
     id: "trash",
     title: "ゴミ箱に入れる",
+    english: "Move to Trash",
     keys: ["d", mac("<D-BS>"), { keys: "<Del>", in: ["files"], on: OFF_MAC }],
   },
-  { id: "copyPath", title: "パスをコピー", keys: ["gy"] },
-  { id: "copyRelativePath", title: "相対パスをコピー", keys: ["Y"] },
-  { id: "revealInFinder", title: "Finder で表示", keys: [] },
-  { id: "openInTerminal", title: "ターミナルで開く", keys: [] },
+  { id: "copyPath", title: "パスをコピー", english: "Copy Path", keys: ["gy"] },
+  {
+    id: "copyRelativePath",
+    title: "相対パスをコピー",
+    english: "Copy Relative Path",
+    keys: ["Y"],
+  },
+  {
+    id: "revealInFinder",
+    title: "Finder で表示",
+    english: "Reveal in Finder",
+    keys: [],
+  },
+  {
+    id: "openInTerminal",
+    title: "ターミナルで開く",
+    english: "Open in Terminal",
+    keys: [],
+  },
   {
     id: "setRoot",
     title: "ルートにする",
+    english: "Set as Root",
     // nvim-tree's `;` (DevHub's `+` too), and the platform's chord on Return.
     keys: [
       ";",

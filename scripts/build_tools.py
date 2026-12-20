@@ -15,13 +15,15 @@ architecture's in one tarball on one release:
         devhub-tools-<toolsVersion>-darwin-arm64.tar.gz
         devhub-tools-<toolsVersion>-linux-x64.tar.gz
         devhub-tools-<toolsVersion>-linux-arm64.tar.gz
-        SHA256SUMS
 
 `toolsVersion` is the release's own version, independent of DevHub's and of
-the tools': `apps/desktop/product.json` pins it, together with each asset's
-sha256 and the tmux, bash and OpenSSH versions the release holds. A new pin of
-any tool, or a change to how one is built, is a new `toolsVersion`. A release
-never moves: an app built against `tools-1` keeps finding `tools-1`.
+the tools': `apps/desktop/product.json` states it, together with the tmux,
+bash and OpenSSH versions the release holds. A new pin of any tool, or a
+change to how one is built, is a new `toolsVersion`. The CI of the repository
+that builds the app publishes the release when it is missing
+(`.github/workflows/tools.yml`), immutable: an app built against `tools-1`
+keeps finding the same `tools-1`. Its bytes are pinned nowhere, since these
+builds are not reproducible.
 
 The tarball holds each tool's own tarball unchanged, exactly as the tool's
 build script writes it, plus `tools.json`, which names them:
@@ -43,7 +45,7 @@ There is no cross-build. Each architecture builds on a runner of its own
 made.
 
     scripts/build_tools.py [--out-dir dist]     this machine's tarball
-    scripts/build_tools.py --print-version      the pinned toolsVersion
+    scripts/build_tools.py --print-version      the toolsVersion product.json states
 """
 
 from __future__ import annotations
@@ -170,7 +172,7 @@ def main() -> int:
 	parser.add_argument(
 		"--print-version",
 		action="store_true",
-		help="print the toolsVersion product.json pins and exit (CI checks the tag against it)",
+		help="print the toolsVersion product.json states and exit (CI publishes tools-<it>)",
 	)
 	parser.add_argument("--out-dir", type=Path, default=REPO_ROOT / "dist")
 	parser.add_argument(

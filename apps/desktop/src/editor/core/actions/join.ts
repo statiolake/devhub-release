@@ -129,6 +129,8 @@ function ofCursors(ctx: ChangeContext, count: number): JoinRequest[] {
 
 export const join = defineAction({
   id: "join",
+  title: "行を連結",
+  english: "Join Lines",
   keys: ["J"],
   repeatable: true,
   run(ctx, count) {
@@ -138,6 +140,8 @@ export const join = defineAction({
 
 export const joinRaw = defineAction({
   id: "joinRaw",
+  title: "空白を調整せずに行を連結",
+  english: "Join Lines Without Spaces",
   keys: ["gJ"],
   repeatable: true,
   run(ctx, count) {

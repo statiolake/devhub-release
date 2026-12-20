@@ -25,9 +25,7 @@ export const OPENSSH_SINCE_TOOLS = 4;
 
 /**
  * The tools release this build bundles: `toolsDownloadVersion`, or
- * `toolsVersion` when `product.json` states none. They differ between a tools
- * change landing and its release being tagged and pinned
- * (`scripts/fetch-binaries.mjs`).
+ * `toolsVersion` when `product.json` states none (`scripts/fetch-binaries.mjs`).
  */
 export function bundledToolsRelease(
 	product: DevhubProduct = devhubProduct(),

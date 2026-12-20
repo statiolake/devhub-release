@@ -29,12 +29,12 @@ import { closedAgo } from "./recentlyClosed.js";
  */
 export const NOTIFICATION_HISTORY = "通知履歴";
 
-/**
+/*
  * What the history closes with, as the one number a question's answer is:
- * "clear all", or button `action` of entry `row`. Said and read here, so
- * the page and main cannot disagree about it.
+ * button `action` of entry `row`. Said and read here, so the page and main
+ * cannot disagree about it. "Clear all" is its command
+ * (`clear_notification_history`), which its button runs.
  */
-export const NOTIFICATION_HISTORY_CLEARED = -2;
 
 /** More buttons than any notice has: the stride of `historyPress`. */
 const ACTIONS_STRIDE = 16;

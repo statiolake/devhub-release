@@ -33,18 +33,24 @@ function redo(ctx: ChangeContext | InsertContext, count: number): void {
 
 export const undoAction = defineAction({
   id: "undo",
+  title: "元に戻す",
+  english: "Undo",
   keys: ["u", onMac("<D-z>"), offMac("<C-z>")],
   run: (ctx, count) => undo(ctx, count),
 });
 
 export const redoAction = defineAction({
   id: "redo",
+  title: "やり直す",
+  english: "Redo",
   keys: ["<C-r>", onMac("<D-S-z>"), offMac("<C-S-z>")],
   run: (ctx, count) => redo(ctx, count),
 });
 
 export const repeatChange = defineAction({
   id: "repeat",
+  title: "直前の変更を繰り返す",
+  english: "Repeat Last Change",
   keys: ["."],
   run(ctx) {
     if (!ctx.repeatLast(ctx.count)) ctx.fail();

@@ -1,16 +1,17 @@
 # The product build: package `main` every night, test the packaged app, and
-# publish it as a rolling prerelease. The per-push CI (ci.yml) only asks
+# publish it as a release of its own. The per-push CI (ci.yml) only asks
 # whether a change is broken; everything that makes a DevHub someone downloads
 # — the speech recogniser, the zip, the release — is built here. See
 # docs/ci.md.
 #
-#   Decide ──> Build: DevHub.app ──> Test: packaged app ──> Publish: nightly release
+#   Tools ──┐
+#   Decide ─┴─> Build: DevHub.app ──> Test: packaged app ──> Publish: nightly release
 #
 # 18:00 UTC is 03:00 the next morning in JST, so the build that runs is the one
 # for the day's work. A scheduled run first asks scripts/nightly-build-needed.sh
-# whether main has moved since the standing release was cut, and stops there if
-# it has not: rebuilding the same commit costs hours of runners, produces an
-# equivalent app, and breaks every existing download link to publish it. A run
+# whether main has moved since the latest nightly was cut, and stops there if
+# it has not: rebuilding the same commit costs hours of runners and publishes
+# an equivalent app under a new tag. A run
 # someone asks for by hand (Actions -> Nightly -> Run workflow, or `gh workflow
 # run Nightly`) always builds — asking for it is the point.
 #
@@ -18,8 +19,23 @@
 # Developer identity in the repository's secrets; until there is one, the
 # release notes tell people how to clear the quarantine flag themselves.
 #
-# The tmux and bash the app bundles are not built here: they come from the
-# tools release (tools.yml, scripts/build_tools.py), pinned in product.json.
+# It runs on the public mirror only (`endsWith(github.repository,
+# '-release')` on `decide`; every other job needs it), and publishes there:
+# docs/release-mirror.md.
+#
+# Releases are immutable there (the repository's "immutable releases"
+# setting), so a release is never replaced or deleted: each build is a new
+# release, tagged `nightly-<date in JST>` (`-2`, `-3`, ... for a second build
+# that day), and marked the repository's latest. Its one asset has the same
+# name every night, `DevHub-darwin-arm64.zip`, so
+# `<repository>/releases/latest/download/DevHub-darwin-arm64.zip` is always
+# the newest nightly. The tools releases are prereleases and never latest.
+#
+# The tmux, bash and OpenSSH the app bundles come from the tools release
+# `tools-<toolsVersion>` (scripts/build_tools.py), which the Tools job
+# (tools.yml) publishes first when it is not published yet. It runs whatever
+# Decide says, and the nightly is never cancelled, so a tools build a newer
+# push cancelled in CI is finished here.
 name: Nightly
 
 on:
@@ -32,19 +48,27 @@ permissions:
   contents: write
 
 concurrency:
-  # Never two nightlies at once: they would race for the same rolling tag.
+  # Never two nightlies at once: they would race for the same day's tag and
+  # for which one is latest.
   group: nightly
   cancel-in-progress: false
 
 env:
   CI: "true"
-  # `build:binaries` downloads the tools release with `gh`.
+  # `build:binaries` downloads the tools release, through `gh` when an
+  # anonymous download is refused.
   GH_TOKEN: ${{ github.token }}
 
 jobs:
+  tools:
+    name: Tools
+    if: endsWith(github.repository, '-release')
+    uses: ./.github/workflows/tools.yml
+
   # A minute of a Linux runner to decide whether to spend the macOS ones.
   decide:
     name: "Decide: anything new to package?"
+    if: endsWith(github.repository, '-release')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -80,7 +104,7 @@ jobs:
 
   package:
     name: "Build: DevHub.app (darwin-arm64)"
-    needs: decide
+    needs: [decide, tools]
     if: needs.decide.outputs.needed == 'true'
     runs-on: macos-15
     timeout-minutes: 120
@@ -98,7 +122,7 @@ jobs:
         id: meta
         run: |
           {
-            echo "date=$(date -u +%Y%m%d)"
+            echo "date=$(TZ=Asia/Tokyo date +%Y%m%d)"
             echo "sha=$(git rev-parse --short HEAD)"
           } >> "$GITHUB_OUTPUT"
 
@@ -124,7 +148,10 @@ jobs:
       # build to keep working rather than a local one and a CI one. It repeats
       # the install above, which is idempotent and costs seconds once done,
       # and then builds DevHub and assembles the bundle and its zip.
+      # In JST, so the date the bundle carries is the release tag's.
       - name: Build DevHub.app
+        env:
+          TZ: Asia/Tokyo
         run: pnpm run build
 
       # The zip is what is tested and what is released: the test job unpacks
@@ -191,7 +218,7 @@ jobs:
           only then unpack it:
 
           ```sh
-          xattr -d com.apple.quarantine ~/Downloads/DevHub-darwin-arm64-*.zip
+          xattr -d com.apple.quarantine ~/Downloads/DevHub-darwin-arm64.zip
           ```
 
           Then unzip it — double-clicking is enough — and move `DevHub.app`
@@ -212,23 +239,59 @@ jobs:
             echo "[The run that produced it]($RUN_URL)"
           } >> dist/notes.md
 
-      # One rolling prerelease, replaced whole: the tag has to move to the
-      # commit that was packaged, and a release cannot be retagged in place.
+      # A release of its own per build: an immutable release's tag can never
+      # be moved or reused, even after the release is deleted. The tag is the
+      # day in JST, with a suffix when that day already has one; `--latest`
+      # makes `releases/latest/download/<asset>` serve it.
       - name: Publish the nightly release
+        id: release
         env:
           GH_TOKEN: ${{ github.token }}
           # No checkout here, so `gh` has no working tree to infer the
           # repository from and has to be told.
           GH_REPO: ${{ github.repository }}
-          TITLE: Nightly ${{ needs.package.outputs.date }} (${{ needs.package.outputs.sha }})
+          DATE: ${{ needs.package.outputs.date }}
+          SHA: ${{ needs.package.outputs.sha }}
         run: |
           set -euo pipefail
-          if gh release view nightly >/dev/null 2>&1; then
-            gh release delete nightly --yes --cleanup-tag
+          tag="nightly-$DATE"
+          n=1
+          while gh api "repos/$GH_REPO/git/ref/tags/$tag" >/dev/null 2>asked.err; do
+            n=$((n + 1))
+            tag="nightly-$DATE-$n"
+          done
+          if ! grep -q "HTTP 404" asked.err; then
+            cat asked.err >&2
+            echo "Could not ask $GH_REPO whether the tag $tag is taken (above), so nothing is published." >&2
+            exit 1
           fi
-          gh release create nightly \
-            --prerelease \
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          # With assets, `gh` creates a draft, uploads them and only then
+          # publishes it, which is when an immutable release locks.
+          gh release create "$tag" \
+            --latest \
             --target "$GITHUB_SHA" \
-            --title "$TITLE" \
+            --title "Nightly $DATE ($SHA)" \
             --notes-file dist/notes.md \
-            dist/*.zip
+            dist/DevHub-darwin-arm64.zip
+
+      - name: Check the release is immutable and latest
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          immutable="$(gh api "repos/$GH_REPO/releases/tags/$TAG" --jq .immutable)"
+          if [ "$immutable" != "true" ]; then
+            echo "$TAG is published but GitHub reports it immutable=$immutable: \"immutable releases\" is off in $GH_REPO's settings, so its download could be replaced." >&2
+            echo "Turn the setting on; the next nightly is published immutable (docs/release-mirror.md)." >&2
+            exit 1
+          fi
+          latest="$(gh api "repos/$GH_REPO/releases/latest" --jq .tag_name)"
+          if [ "$latest" != "$TAG" ]; then
+            echo "$TAG is published but $GH_REPO's latest release is $latest, so releases/latest/download/ does not serve this nightly." >&2
+            exit 1
+          fi
+          url="$GITHUB_SERVER_URL/$GH_REPO/releases/latest/download/DevHub-darwin-arm64.zip"
+          echo "$TAG is published, immutable and latest: $url" | tee -a "$GITHUB_STEP_SUMMARY"

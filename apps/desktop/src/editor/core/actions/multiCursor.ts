@@ -205,6 +205,8 @@ function addMatch(ctx: ChangeContext, count: number, all: boolean): void {
 
 export const addCursorAtNextMatch = defineAction({
   id: "addCursorAtNextMatch",
+  title: "次に一致する箇所にカーソルを追加",
+  english: "Add Cursor at Next Match",
   keys: ["gb", onMac("<D-d>")],
   modes: ["normal", "visual"],
   run(ctx, count) {
@@ -214,6 +216,8 @@ export const addCursorAtNextMatch = defineAction({
 
 export const addCursorsAtAllMatches = defineAction({
   id: "addCursorsAtAllMatches",
+  title: "一致する箇所すべてにカーソルを追加",
+  english: "Add Cursors at All Matches",
   keys: ["gB", onMac("<D-S-l>"), offMac("<C-S-l>")],
   modes: ["normal", "visual"],
   run(ctx) {
@@ -244,6 +248,8 @@ function addLines(ctx: ChangeContext, count: number, down: boolean): void {
 
 export const addCursorBelow = defineAction({
   id: "addCursorBelow",
+  title: "下の行にカーソルを追加",
+  english: "Add Cursor Below",
   keys: [
     onMac("<D-M-Down>"),
     { keys: "<C-M-Down>", on: ["windows"] },
@@ -256,6 +262,8 @@ export const addCursorBelow = defineAction({
 
 export const addCursorAbove = defineAction({
   id: "addCursorAbove",
+  title: "上の行にカーソルを追加",
+  english: "Add Cursor Above",
   keys: [
     onMac("<D-M-Up>"),
     { keys: "<C-M-Up>", on: ["windows"] },

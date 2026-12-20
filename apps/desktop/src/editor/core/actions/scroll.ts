@@ -100,6 +100,8 @@ function keepPrimaryIn(ctx: ChangeContext, from: number, to: number): void {
 
 export const scrollUp = defineAction({
   id: "scrollUp",
+  title: "1 行上へスクロール",
+  english: "Scroll Line Up",
   keys: ["<C-y>"],
   modes: ["normal", "visual"],
   run(ctx, count) {
@@ -129,6 +131,8 @@ function moveAll(ctx: ChangeContext, rows: number, total: number): void {
 
 export const scrollHalfDown = defineAction({
   id: "scrollHalfDown",
+  title: "半画面下へスクロール",
+  english: "Scroll Half Page Down",
   keys: ["<C-d>"],
   modes: ["normal", "visual"],
   run(ctx) {
@@ -147,6 +151,8 @@ export const scrollHalfDown = defineAction({
 
 export const scrollHalfUp = defineAction({
   id: "scrollHalfUp",
+  title: "半画面上へスクロール",
+  english: "Scroll Half Page Up",
   keys: ["<C-u>"],
   modes: ["normal", "visual"],
   run(ctx) {
@@ -165,7 +171,9 @@ export const scrollHalfUp = defineAction({
 
 export const scrollPageDown = defineAction({
   id: "scrollPageDown",
-  keys: ["<PageDown>"],
+  title: "1 画面下へスクロール",
+  english: "Scroll Page Down",
+  keys: ["<PageDown>", "<S-Down>"],
   modes: ["normal", "visual"],
   run(ctx, count) {
     const { first, total } = window(ctx);
@@ -183,7 +191,9 @@ export const scrollPageDown = defineAction({
 
 export const scrollPageUp = defineAction({
   id: "scrollPageUp",
-  keys: ["<PageUp>"],
+  title: "1 画面上へスクロール",
+  english: "Scroll Page Up",
+  keys: ["<PageUp>", "<S-Up>"],
   modes: ["normal", "visual"],
   run(ctx, count) {
     const { first } = window(ctx);
@@ -266,6 +276,8 @@ function placeOnLine(
 
 export const scrollTop = defineAction({
   id: "scrollTop",
+  title: "カーソル行を画面の上端に",
+  english: "Scroll Cursor Line to Top",
   keys: ["zt"],
   modes: ["normal", "visual"],
   run: (ctx) => scrollLine(ctx, "top", false),
@@ -273,6 +285,8 @@ export const scrollTop = defineAction({
 
 export const scrollCenter = defineAction({
   id: "scrollCenter",
+  title: "カーソル行を画面の中央に",
+  english: "Scroll Cursor Line to Center",
   keys: ["zz"],
   modes: ["normal", "visual"],
   run: (ctx) => scrollLine(ctx, "center", false),
@@ -280,6 +294,8 @@ export const scrollCenter = defineAction({
 
 export const scrollBottom = defineAction({
   id: "scrollBottom",
+  title: "カーソル行を画面の下端に",
+  english: "Scroll Cursor Line to Bottom",
   keys: ["zb"],
   modes: ["normal", "visual"],
   run: (ctx) => scrollLine(ctx, "bottom", false),
@@ -287,6 +303,8 @@ export const scrollBottom = defineAction({
 
 export const scrollTopFirstNonBlank = defineAction({
   id: "scrollTopFirstNonBlank",
+  title: "カーソル行を画面の上端にして行頭へ",
+  english: "Scroll to Top and Go to First Non-Blank",
   keys: ["z<CR>"],
   modes: ["normal", "visual"],
   run: (ctx) => scrollLine(ctx, "top", true),
@@ -294,6 +312,8 @@ export const scrollTopFirstNonBlank = defineAction({
 
 export const scrollCenterFirstNonBlank = defineAction({
   id: "scrollCenterFirstNonBlank",
+  title: "カーソル行を画面の中央にして行頭へ",
+  english: "Scroll to Center and Go to First Non-Blank",
   keys: ["z."],
   modes: ["normal", "visual"],
   run: (ctx) => scrollLine(ctx, "center", true),
@@ -301,6 +321,8 @@ export const scrollCenterFirstNonBlank = defineAction({
 
 export const scrollBottomFirstNonBlank = defineAction({
   id: "scrollBottomFirstNonBlank",
+  title: "カーソル行を画面の下端にして行頭へ",
+  english: "Scroll to Bottom and Go to First Non-Blank",
   keys: ["z-"],
   modes: ["normal", "visual"],
   run: (ctx) => scrollLine(ctx, "bottom", true),

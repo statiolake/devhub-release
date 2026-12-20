@@ -103,30 +103,40 @@ function jumpInSplit(ctx: ExContext, location: Location): void {
 
 export const definitionJump = defineAction({
   id: "definitionJump",
+  title: "定義へ移動",
+  english: "Go to Definition",
   keys: ["<C-]>", "go"],
   run: (ctx) => go(ctx, "definition", {}),
 });
 
 export const definitionSplit = defineAction({
   id: "definitionSplit",
+  title: "定義を分割したウィンドウで開く",
+  english: "Open Definition in Split",
   keys: [],
   run: (ctx) => go(ctx, "definition", { split: true }),
 });
 
 export const declarationJump = defineAction({
   id: "declarationJump",
+  title: "宣言へ移動",
+  english: "Go to Declaration",
   keys: [],
   run: (ctx) => go(ctx, "declaration", {}),
 });
 
 export const typeDefinition = defineAction({
   id: "typeDefinition",
+  title: "型定義へ移動",
+  english: "Go to Type Definition",
   keys: ["gy"],
   run: (ctx) => go(ctx, "typeDefinition", { list: true }),
 });
 
 export const implementation = defineAction({
   id: "implementation",
+  title: "実装へ移動",
+  english: "Go to Implementation",
   keys: ["gI"],
   run: (ctx) => go(ctx, "implementation", { list: true }),
 });

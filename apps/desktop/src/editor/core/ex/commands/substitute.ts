@@ -926,6 +926,8 @@ export const substituteSearch = defineEx({
 /** `&`: `:s`, the last substitute without its flags. */
 export const repeatSubstitute = defineAction({
   id: "repeatSubstitute",
+  title: "直前の置換を繰り返す",
+  english: "Repeat Last Substitute",
   keys: ["&"],
   run(ctx) {
     ctx.runEx("s");
@@ -935,6 +937,8 @@ export const repeatSubstitute = defineAction({
 /** `g&`: `:%s//~/&`, the last substitute with its flags on every line, with the last search pattern. */
 export const repeatSubstituteAll = defineAction({
   id: "repeatSubstituteAll",
+  title: "直前の置換をすべての行で繰り返す",
+  english: "Repeat Last Substitute on All Lines",
   keys: ["g&"],
   run(ctx) {
     ctx.runEx("%&&r");

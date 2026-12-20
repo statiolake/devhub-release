@@ -16,20 +16,27 @@ export interface DevhubProduct {
 	readonly nameShort: string;
 	readonly nameLong: string;
 	readonly applicationName: string;
+	/**
+	 * DevHub's public home: the public mirror of its repository
+	 * (`docs/release-mirror.md`), where anyone can read its README. A fixed
+	 * fact about where DevHub is published, not which repository this tree
+	 * was built from: the development repository is private.
+	 */
+	readonly homepage: string;
 	/** The directory under a host's home DevHub installs its tools in. */
 	readonly serverDataFolderName: string;
 	readonly darwinBundleIdentifier: string;
 	/**
 	 * The binaries the app build bundles (`scripts/fetch-binaries.mjs`,
 	 * `docs/bundled-binaries.md`): each `<tool>Version`, and per `<os>-<arch>`
-	 * its asset's URL and sha256. The app reads only the versions at runtime;
+	 * an upstream's URL and sha256 (the tools release is found by its tag
+	 * on the checkout's own repository, immutable, not pinned). The app reads only the versions at runtime;
 	 * what it runs and delivers is in `out/`, and nothing is downloaded.
 	 *
 	 * `tools` is DevHub's own release (`scripts/build_tools.py`) holding tmux,
 	 * bash and, from tools-4, OpenSSH. `toolsVersion` is the release this
 	 * tree builds; `toolsDownloadVersion`, when stated, the earlier one it
-	 * still bundles until that release is tagged and pinned
-	 * (`runtime/bundledSsh.ts`, `bundlesOpenssh`).
+	 * bundles instead (`runtime/bundledSsh.ts`, `bundlesOpenssh`).
 	 */
 	readonly toolsVersion?: string;
 	readonly toolsDownloadVersion?: string;

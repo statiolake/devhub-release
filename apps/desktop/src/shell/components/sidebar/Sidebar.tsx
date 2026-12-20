@@ -42,6 +42,7 @@ import {
 } from "../../sidebar/SidebarContext";
 import { UsageLimits } from "./UsageLimits";
 import { shellBridge } from "../../window/bridge";
+import { runCommandLine } from "../../window/runCommandLine";
 import { useDragShield, useOverDividerShield } from "../../window/dragShield";
 import { isImeComposing } from "../../accessibility/ime";
 import { Glyph, type GlyphName } from "./icons";
@@ -1718,14 +1719,10 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
     [closeWorkspace],
   );
 
+  // `add_workspace` (the heading's +, File ▸ Add Workspace…, its key)
+  // arrives here as main's menu command: the picker is opened by this page.
   const openPicker = useCallback(() => {
     void shellBridge().openModal({ kind: "workspace-picker" });
-  }, []);
-  // Assigning an Issue is a way of starting work, so it stands beside the way
-  // of opening one — same heading, same kind of request to main, and the
-  // wizard it opens is drawn on the same layer as every other modal.
-  const openIssueAssignment = useCallback(() => {
-    void shellBridge().openModal({ kind: "issue-assignment" });
   }, []);
   const pickerTriggerRef = useRef<HTMLButtonElement>(null);
   const workspaceTreeRef = useRef<HTMLUListElement>(null);
@@ -2255,7 +2252,9 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
                     className="mac-icon-button"
                     type="button"
                     aria-label="Issue をアサイン"
-                    onClick={openIssueAssignment}
+                    onClick={() => {
+                      runCommandLine("open_issue_picker");
+                    }}
                   >
                     {/* An act, not a state: DevHub's own mark, the same one the
                     Agent shortcut for opening an Issue wears. The Octicon a
@@ -2268,7 +2267,9 @@ export function Sidebar({ snapshot: published }: SidebarProps) {
                     className="mac-icon-button"
                     type="button"
                     aria-label="ワークスペースピッカーを開く"
-                    onClick={openPicker}
+                    onClick={() => {
+                      runCommandLine("add_workspace");
+                    }}
                   >
                     <Glyph name="plus" />
                   </button>

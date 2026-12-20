@@ -17,12 +17,16 @@ import { graphemeStart, nextGrapheme } from "../text";
 
 export const deleteChar = defineAlias({
   id: "deleteChar",
+  title: "カーソル位置の文字を削除",
+  english: "Delete Character",
   keys: ["x"],
   to: "dl",
 });
 
 export const deleteSelection = defineAlias({
   id: "deleteSelection",
+  title: "選択範囲を削除",
+  english: "Delete Selection",
   keys: ["x"],
   modes: ["visual"],
   to: "d",
@@ -30,18 +34,24 @@ export const deleteSelection = defineAlias({
 
 export const deleteCharBefore = defineAlias({
   id: "deleteCharBefore",
+  title: "カーソルの前の文字を削除",
+  english: "Delete Character Before Cursor",
   keys: ["X"],
   to: "dh",
 });
 
 export const deleteKey = defineAlias({
   id: "deleteKey",
+  title: "カーソル位置の文字を削除（Delete キー）",
+  english: "Delete Character (Delete Key)",
   keys: ["<Del>"],
   to: "dl",
 });
 
 export const deleteKeySelection = defineAlias({
   id: "deleteKeySelection",
+  title: "選択範囲を削除（Delete キー）",
+  english: "Delete Selection (Delete Key)",
   keys: ["<Del>"],
   modes: ["visual"],
   to: "d",
@@ -49,12 +59,16 @@ export const deleteKeySelection = defineAlias({
 
 export const substituteChar = defineAlias({
   id: "substituteChar",
+  title: "文字を消して挿入",
+  english: "Substitute Character",
   keys: ["s"],
   to: "cl",
 });
 
 export const substituteSelection = defineAlias({
   id: "substituteSelection",
+  title: "選択範囲を消して挿入",
+  english: "Substitute Selection",
   keys: ["s"],
   modes: ["visual"],
   to: "c",
@@ -62,30 +76,40 @@ export const substituteSelection = defineAlias({
 
 export const substituteLine = defineAlias({
   id: "substituteLine",
+  title: "行を消して挿入",
+  english: "Substitute Line",
   keys: ["S"],
   to: "cc",
 });
 
 export const changeToEnd = defineAlias({
   id: "changeToEnd",
+  title: "行末までを消して挿入",
+  english: "Change to Line End",
   keys: ["C"],
   to: "c$",
 });
 
 export const deleteToEnd = defineAlias({
   id: "deleteToEnd",
+  title: "行末までを削除",
+  english: "Delete to Line End",
   keys: ["D"],
   to: "d$",
 });
 
 export const yankLine = defineAlias({
   id: "yankLine",
+  title: "行をヤンク",
+  english: "Yank Line",
   keys: ["Y"],
   to: "yy",
 });
 
 export const replaceChar = defineAction({
   id: "replaceChar",
+  title: "カーソル位置の文字を置き換える",
+  english: "Replace Character",
   keys: ["r"],
   repeatable: true,
   chars: 1,

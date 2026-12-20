@@ -455,6 +455,17 @@ export const Composer = memo(function Composer({
   /** The text whose completion list Esc closed; typing again reopens it. */
   const [dismissed, setDismissed] = useState<string | undefined>(undefined);
   const draft = useDraftReport(draftWords(pending, edits, text), savedDraft);
+  /**
+   * The words and images of the last send main took, until the field is
+   * drawn changed: a second press in between (a slow frame under load) read
+   * the field as it was and sent them twice, two held messages for one.
+   */
+  const sent = useRef<
+    { readonly text: string; readonly images: readonly ImageRef[] } | undefined
+  >(undefined);
+  useLayoutEffect(() => {
+    sent.current = undefined;
+  }, [text, attachments]);
   useLayoutEffect(() => {
     draftFlush.current = draft.flush;
   }, [draftFlush, draft.flush]);
@@ -533,20 +544,28 @@ export const Composer = memo(function Composer({
     if (
       answered !== undefined ||
       (line.trim() === "" && images.length === 0) ||
-      refusal !== undefined
+      refusal !== undefined ||
+      (sent.current?.text === line && sent.current.images === images)
     )
       return undefined;
     onSend?.();
-    return sending.track(send(line, images)).then(() => {
-      // Only what was sent is cleared: anything typed or attached since stays.
-      // Main is told at once, so a restart right after cannot bring it back.
-      draft.flushNext();
-      setText((current) => (current === line ? "" : current));
-      setAttachments((current) =>
-        current.filter((image) => !images.includes(image)),
-      );
-      setRecalled(undefined);
-    });
+    return sending.track(
+      send(line, images).then(() => {
+        // Main has these words now. Until the cleared field is drawn, a key
+        // handled meanwhile still reads them in it: they are not sent again.
+        // Marked before the send stops being in flight, which `track`
+        // does only once this has run.
+        sent.current = { text: line, images };
+        // Only what was sent is cleared: anything typed or attached since stays.
+        // Main is told at once, so a restart right after cannot bring it back.
+        draft.flushNext();
+        setText((current) => (current === line ? "" : current));
+        setAttachments((current) =>
+          current.filter((image) => !images.includes(image)),
+        );
+        setRecalled(undefined);
+      }),
+    );
   };
   useLayoutEffect(() => {
     if (composerSend !== undefined) composerSend.current = sendComposed;

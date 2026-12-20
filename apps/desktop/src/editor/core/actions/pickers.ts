@@ -18,16 +18,53 @@ import type { ChangeContext } from "../context";
 import type { PickerKind } from "../languageFeatures";
 import { defineAction, offMac, onMac } from "../registry";
 
-const opener = (id: string, kind: PickerKind, mac: string, pc: string) =>
+const opener = (
+  id: string,
+  kind: PickerKind,
+  mac: string,
+  pc: string,
+  title: string,
+  english: string,
+) =>
   defineAction({
     id,
+    title,
+    english,
     keys: [onMac(mac), offMac(pc)],
     run(ctx: ChangeContext) {
       if (!ctx.pickers.open(kind)) ctx.error("E: ここではピッカーを開けません");
     },
   });
 
-export const pickFiles = opener("pickFiles", "files", "<D-e>", "<C-S-e>");
-export const pickGrep = opener("pickGrep", "grep", "<D-f>", "<C-S-f>");
-export const pickBuffers = opener("pickBuffers", "buffers", "<D-t>", "<C-S-t>");
-export const pickResume = opener("pickResume", "resume", "<D-s>", "<C-S-s>");
+export const pickFiles = opener(
+  "pickFiles",
+  "files",
+  "<D-e>",
+  "<C-S-e>",
+  "ファイルを探して開く",
+  "Find File",
+);
+export const pickGrep = opener(
+  "pickGrep",
+  "grep",
+  "<D-f>",
+  "<C-S-f>",
+  "ファイルの中身を検索",
+  "Search in Files",
+);
+export const pickBuffers = opener(
+  "pickBuffers",
+  "buffers",
+  "<D-t>",
+  "<C-S-t>",
+  "バッファを選ぶ",
+  "Choose Buffer",
+);
+export const pickResume = opener(
+  "pickResume",
+  "resume",
+  "<D-s>",
+  "<C-S-s>",
+  "前回のピッカーを開き直す",
+  "Resume Last Picker",
+);

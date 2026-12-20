@@ -247,7 +247,15 @@ describe("a page an Agent operates", () => {
       canGoBack: true,
       tabs: [{ ...tabOf(1), canGoBack: true, actor: "s2" }],
     } as unknown as BrowserChromeWire;
-    const { bridge, acts } = port({ ...wire, browser });
+    const { bridge } = port({ ...wire, browser });
+    // Its press runs its command (`browser_take_over`), as its key does.
+    const lines: string[] = [];
+    window.devhub = quiet({
+      runCommandLine: (line: string) => {
+        lines.push(line);
+        return Promise.resolve(null);
+      },
+    });
     const drawn = render(draw(bridge, 1, false));
     await act(() => Promise.resolve());
     const toolbar = drawn.container.querySelector(".browser-toolbar")!;
@@ -262,7 +270,8 @@ describe("a page an Agent operates", () => {
     ].find((one) => one.textContent?.includes("引き継ぐ"));
     expect(takeOver).toBeEnabled();
     act(() => takeOver!.click());
-    expect(acts).toContainEqual({ kind: "take-over" });
+    expect(lines).toEqual(["browser_take_over"]);
+    window.devhub = quiet({});
   });
 });
 

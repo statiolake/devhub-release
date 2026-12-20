@@ -167,6 +167,8 @@ const yank = defineOperator({
 
 /** A2's `p`, linewise below and characterwise after the cursor, spread over the cursors. */
 const put = defineAction({
+  title: "テスト",
+  english: "Test",
   id: "put",
   keys: ["p"],
   repeatable: true,

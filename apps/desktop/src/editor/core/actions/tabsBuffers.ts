@@ -34,6 +34,8 @@ function editFound(session: Session, found: Found): Step {
 
 export const nextTabPage = defineAction({
   id: "nextTabPage",
+  title: "次のタブページへ",
+  english: "Next Tab Page",
   keys: [],
   run: (ctx) => {
     ctx.session.apply(
@@ -44,6 +46,8 @@ export const nextTabPage = defineAction({
 
 export const previousTabPage = defineAction({
   id: "previousTabPage",
+  title: "前のタブページへ",
+  english: "Previous Tab Page",
   keys: [],
   run: (ctx) => {
     ctx.session.apply(
@@ -59,18 +63,24 @@ function bufferStep(ctx: ChangeContext, sign: 1 | -1, count: number): void {
 
 export const nextBuffer = defineAction({
   id: "nextBuffer",
+  title: "次のバッファへ",
+  english: "Next Buffer",
   keys: ["]b"],
   run: (ctx, count) => bufferStep(ctx, 1, count),
 });
 
 export const previousBuffer = defineAction({
   id: "previousBuffer",
+  title: "前のバッファへ",
+  english: "Previous Buffer",
   keys: ["[b"],
   run: (ctx, count) => bufferStep(ctx, -1, count),
 });
 
 export const lastBuffer = defineAction({
   id: "lastBuffer",
+  title: "最後のバッファへ",
+  english: "Last Buffer",
   keys: ["]B"],
   run(ctx) {
     const { state } = ctx.session;
@@ -80,6 +90,8 @@ export const lastBuffer = defineAction({
 
 export const firstBuffer = defineAction({
   id: "firstBuffer",
+  title: "最初のバッファへ",
+  english: "First Buffer",
   keys: ["[B"],
   run(ctx) {
     const { state } = ctx.session;
@@ -89,6 +101,8 @@ export const firstBuffer = defineAction({
 
 export const alternateBuffer = defineAction({
   id: "alternateBuffer",
+  title: "直前のバッファへ",
+  english: "Alternate Buffer",
   keys: ["<C-^>"],
   run(ctx) {
     const { state } = ctx.session;

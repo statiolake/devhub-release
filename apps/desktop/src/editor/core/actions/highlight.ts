@@ -407,6 +407,8 @@ export function endIncsearch(host: HighlightHost): void {
 /** `CTRL-L`: clear the search highlights until the next search (as Neovim's default mapping). */
 export const clearHighlights = defineAction({
   id: "clearHighlights",
+  title: "検索の強調表示を消す",
+  english: "Clear Search Highlights",
   keys: ["<C-l>"],
   run(ctx) {
     ctx.set(switchedOff, ctx.get(lastSearch));

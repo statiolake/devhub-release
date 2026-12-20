@@ -7,10 +7,10 @@
 import { useEffect, useState } from "react";
 import type { SettingsThemesWire } from "../ipc/settings";
 import { Row } from "./controls";
+import { runCommandLine } from "../shell/window/runCommandLine";
 
 export interface ThemesClient {
   themes(): Promise<SettingsThemesWire>;
-  preview(): Promise<void>;
 }
 
 export function ThemePreviewRow({ client }: { readonly client: ThemesClient }) {
@@ -42,7 +42,8 @@ export function ThemePreviewRow({ client }: { readonly client: ThemesClient }) {
         type="button"
         className="mac-button"
         onClick={() => {
-          void client.preview();
+          // Its command (`preview_color_theme`), as the line runs it.
+          runCommandLine("preview_color_theme");
         }}
       >
         テーマをプレビュー…

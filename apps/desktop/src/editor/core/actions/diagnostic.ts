@@ -23,6 +23,8 @@ export function diagnosticMarkdown(d: Diagnostic): string {
 /** The Workspace's diagnostics in a result list: what `:diagnostics` runs. */
 export const diagnosticsList = defineAction({
   id: "diagnosticsList",
+  title: "ワークスペースの診断を一覧で表示",
+  english: "List Workspace Diagnostics",
   keys: ["gp"],
   run(ctx) {
     ctx.runEx("diagnostics");
@@ -31,6 +33,8 @@ export const diagnosticsList = defineAction({
 
 export const diagnosticFloat = defineAction({
   id: "diagnosticFloat",
+  title: "カーソル行の診断を表示",
+  english: "Show Line Diagnostics",
   keys: ["gd", "g;"],
   run(ctx) {
     if (ctx.floats.focus()) return;

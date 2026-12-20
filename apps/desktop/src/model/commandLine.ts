@@ -119,6 +119,8 @@ export interface CommandDeclaration {
    * line naming it is refused, saying why, where it runs.
    */
   readonly disabled?: true;
+  /** Why it is disabled, when the table knows: said in its help. */
+  readonly why?: string;
 }
 
 /** A `pane` line an Editor's command stands for where there is no Editor. */
@@ -240,9 +242,23 @@ export function readHead(table: CommandTable, line: string): Head {
       nameEnd: i + word.length,
       typed: word,
     };
-  // A range, then a name that is its letters (`5,10d`, `%s/a/b/`, `w!`).
+  // A range, then a name that is its letters (`5,10d`, `%s/a/b/`, `w!`),
+  // or a word of its own (`'<,'>action:visualOtherEnd`).
   const range = afterBlanks.slice(0, rangeLength(afterBlanks));
   const at = i + range.length;
+  const after = NAME_WORD.exec(line.slice(at))?.[0] ?? "";
+  const named =
+    range === "" || !after.includes(":")
+      ? undefined
+      : findCommand(table, after);
+  if (named !== undefined)
+    return {
+      command: named,
+      range,
+      nameStart: at,
+      nameEnd: at + after.length,
+      typed: after,
+    };
   const letters = LETTERS.exec(line.slice(at))?.[0] ?? "";
   const command = letters === "" ? undefined : findCommand(table, letters);
   return {
@@ -956,6 +972,9 @@ export function helpMarkdown(command: CommandDeclaration): string {
     ...(command.title === undefined ? [] : [command.title]),
     ...(command.english === undefined ? [] : [command.english]),
     ...(facts.length === 0 ? [] : [facts.join(" · ")]),
+    ...(command.why === undefined
+      ? []
+      : [`ここでは使えません: ${command.why}`]),
   ].join("\n\n");
 }
 

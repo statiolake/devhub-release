@@ -37,13 +37,14 @@ import { UNRESOLVED } from "./change";
 import { clamp, isVisual, normalise } from "./cursors";
 import { CHAR_KEY, COMMIT_KEY } from "./keys";
 import { keymapMode, transition, type ModeEvent } from "./modes";
-import type { Command, Keymap, LineKind, ParserState } from "./parser";
+import type { Binding, Command, Keymap, LineKind, ParserState } from "./parser";
 import {
   awaitedLine,
   awaitsChar,
   commit,
   INITIAL,
   isPending,
+  pressAction,
   step,
   submitLine,
 } from "./parser";
@@ -164,6 +165,15 @@ export interface EngineCore {
   repeatLast(count: number | undefined): Outcome;
   /** Keys as if typed (a macro, `:normal`); stops at the first command that fails. */
   feedKeys(keys: readonly Key[], options?: FeedOptions): Outcome;
+  /**
+   * An action run by its name (`:action:<id>`) in this mode, as if its key
+   * were typed, after `count` when one is given: it runs now, or waits for
+   * its characters or its line.
+   */
+  pressAction(
+    binding: Extract<Binding, { kind: "action" }>,
+    count: number | undefined,
+  ): Outcome;
   /**
    * An ex command waits for the shell (`ExShell.run`): `start` begins the
    * work and is given `done`, to call once, later, with the answer; it
@@ -394,10 +404,18 @@ export class Engine implements EngineCore {
   private oneCommandAtEol: readonly (number | undefined)[] = [];
   /** The keys of the command being run (`stopRecording` leaves them out). */
   private runningKeys: readonly Key[] = [];
+  /**
+   * The keys of the line being run after its start (what was typed and
+   * `<CR>`): its own too, so an action it names that stops a recording
+   * (`:action:macroRecord`) leaves the whole line out.
+   */
+  private runningLine = 0;
   private readonly clock: Clock;
   private readonly wake: (f: () => void) => void;
   /** The command line typed by held keys so far (`takeHeld`): the page's line starts with it. */
   private heldLine: CmdlineState | undefined;
+  /** How many held keys typed `heldLine` (its `<CR>` included at its submit): its `runningLine`. */
+  private heldLineKeys = 0;
   /** A command's question waiting for its key (`suspendForKey`). */
   private asked:
     | {
@@ -794,6 +812,8 @@ export class Engine implements EngineCore {
       return;
     }
     // A command line a held key opened: the page's input is not open yet.
+    this.heldLineKeys =
+      (this.heldLine === undefined ? 0 : this.heldLineKeys) + 1;
     const result = cmdlineKey(
       this.heldLine ?? openCmdline(kind, this.lineStartOf()),
       key,
@@ -804,7 +824,7 @@ export class Engine implements EngineCore {
       this.heldLine = undefined;
       const submitted = submitLine(this.parser, result.state.text);
       this.parser = submitted.state;
-      if (submitted.command) this.run(submitted.command);
+      if (submitted.command) this.runLine(submitted.command, this.heldLineKeys);
     } else if (result.done === "cancel") {
       this.leaveLine();
     }
@@ -1026,11 +1046,26 @@ export class Engine implements EngineCore {
         ? graphemes(line.slice(start.length)).map((g) => g.text)
         : ["<C-u>", ...graphemes(line).map((g) => g.text)];
       this.recordKeys([...typed, "<CR>"]);
+      // Held keys that began it were recorded one by one: theirs too.
+      const held = this.heldLine === undefined ? 0 : this.heldLineKeys;
       this.heldLine = undefined;
       const result = submitLine(this.parser, line);
       this.parser = result.state;
-      if (result.command) this.run(result.command);
+      const command = result.command;
+      if (command === undefined) return;
+      this.runLine(command, held + typed.length + 1);
     });
+  }
+
+  /** Run a line's `command`, `keys` the keys that typed it after its start (`runningLine`). */
+  private runLine(command: Command, keys: number): void {
+    const outer = this.runningLine;
+    this.runningLine = keys;
+    try {
+      this.run(command);
+    } finally {
+      this.runningLine = outer;
+    }
   }
 
   /** The command line was left without running it (`<Esc>`, `<BS>` on an empty line). */
@@ -1286,7 +1321,7 @@ export class Engine implements EngineCore {
     const macro = this.shared.macro;
     if (!macro) throw new Error("engine: no macro is being recorded");
     this.shared.macro = undefined;
-    const own = this.runningKeys.length;
+    const own = this.runningKeys.length + this.runningLine;
     return macro.keys.slice(0, Math.max(0, macro.keys.length - own));
   }
 
@@ -1553,6 +1588,21 @@ export class Engine implements EngineCore {
         this.undoStop();
       }
     }
+  }
+
+  pressAction(
+    binding: Extract<Binding, { kind: "action" }>,
+    count: number | undefined,
+  ): Outcome {
+    const result = pressAction(
+      count === undefined ? this.parser : { ...this.parser, count },
+      binding,
+    );
+    this.parser = result.state;
+    this.failedNow = false;
+    // Run from the line, its keys are the line's (`runningKeys`).
+    if (result.command) this.run({ ...result.command, keys: this.runningKeys });
+    return { failed: this.failedNow };
   }
 
   /** A command among fed `keys` began to wait at `index`: the keys after it wait with it. */

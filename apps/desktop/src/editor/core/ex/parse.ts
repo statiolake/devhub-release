@@ -446,6 +446,40 @@ export function parseExLine(
   }
 }
 
+/** A line naming one of the Editor's actions or aliases (`actionLine`): which, and the count its range gives. */
+export type ActionLine =
+  | {
+      readonly kind: "action" | "alias";
+      readonly id: string;
+      readonly count?: number;
+    }
+  | { readonly error: string };
+
+/**
+ * A line that names one of the Editor's actions or aliases, `action:<id>`
+ * or `alias:<id>` (the name a binding gives it; `docs/editor.md` "Actions on the command line"), or
+ * `undefined` for any other line. It takes no argument, and of ranges only
+ * those the line itself starts with (`lineStart`): `'<,'>` from visual
+ * mode (it runs there, on the selection), and `.` or `.,.+{n}` from a
+ * count, which is its count as its key's would be.
+ */
+export function actionLine(line: string): ActionLine | undefined {
+  const m =
+    /^[\s:]*([0-9.,;$%'<>+*-]*)\s*(action|alias):([A-Za-z0-9_]+)(.*)$/su.exec(
+      line,
+    );
+  if (m === null) return undefined;
+  const [, range, kind, id, rest] = m;
+  const named = { kind: kind as "action" | "alias", id };
+  if (rest.trim() !== "")
+    return { error: `E488: 余分な文字があります: ${rest.trim()}` };
+  if (range === "" || range === "'<,'>") return named;
+  if (range === ".") return { ...named, count: 1 };
+  const counted = /^\.,\.\+(\d+)$/u.exec(range);
+  if (counted !== null) return { ...named, count: Number(counted[1]) + 1 };
+  return { error: "E481: このコマンドには範囲を付けられません" };
+}
+
 /**
  * The text a command line starts with (`docs/editor.md` "The command
  * line"): `'<,'>` for `:` in visual mode, `.,.+{count-1}` for `{count}:`

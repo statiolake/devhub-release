@@ -100,6 +100,8 @@ function take(ctx: ExContext, action: CodeAction): void {
 
 export const codeAction = defineAction({
   id: "codeAction",
+  title: "コードアクションを選ぶ",
+  english: "Choose Code Action",
   keys: ["g."],
   modes: ["normal", "visual"],
   run(ctx) {

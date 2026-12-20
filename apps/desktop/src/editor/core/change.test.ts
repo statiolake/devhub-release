@@ -207,6 +207,8 @@ describe("c and insert, dot repeat, undo", () => {
 
   it("a throw in an insert leaves no insert session behind", () => {
     const boom = defineAction({
+      title: "テスト",
+      english: "Test",
       id: "test.boom",
       keys: ["<F4>"],
       run() {
@@ -223,6 +225,8 @@ describe("c and insert, dot repeat, undo", () => {
 describe("what an insert does as it begins, and i_CTRL-O", () => {
   // Test-only keys: A3's `o` and A6's `<C-o>` are built the same way.
   const openBelow = defineAction({
+    title: "テスト",
+    english: "Test",
     id: "test.openBelow",
     keys: ["<F9>"],
     repeatable: true,
@@ -246,6 +250,8 @@ describe("what an insert does as it begins, and i_CTRL-O", () => {
   });
   // Its beforeEach edits and places the cursors itself, numbered by repetition.
   const markEach = defineAction({
+    title: "テスト",
+    english: "Test",
     id: "test.markEach",
     keys: ["<F8>"],
     repeatable: true,
@@ -309,6 +315,8 @@ describe("keys as if typed, and macros", () => {
     init: () => [],
   });
   const record = defineAction({
+    title: "テスト",
+    english: "Test",
     id: "test.record",
     keys: ["<F2>"],
     run(ctx) {
@@ -317,6 +325,8 @@ describe("keys as if typed, and macros", () => {
     },
   });
   const play = defineAction({
+    title: "テスト",
+    english: "Test",
     id: "test.play",
     keys: ["<F3>"],
     run(ctx) {

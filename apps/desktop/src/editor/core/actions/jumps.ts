@@ -173,12 +173,16 @@ function moveJumps(ctx: ChangeContext, count: number): void {
 
 export const jumpOlder = defineAction({
   id: "jumpOlder",
+  title: "ジャンプリストを戻る",
+  english: "Jump Back",
   keys: ["<C-o>"],
   run: (ctx, count) => moveJumps(ctx, -count),
 });
 
 export const jumpNewer = defineAction({
   id: "jumpNewer",
+  title: "ジャンプリストを進む",
+  english: "Jump Forward",
   keys: ["<C-i>", "<Tab>"],
   run: (ctx, count) => moveJumps(ctx, count),
 });

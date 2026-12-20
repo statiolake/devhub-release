@@ -34,6 +34,8 @@ function indentLength(text: string): number {
 
 export const insertBefore = defineAction({
   id: "insertBefore",
+  title: "カーソルの前から挿入",
+  english: "Insert Before Cursor",
   keys: ["i"],
   repeatable: true,
   run(ctx, count) {
@@ -43,6 +45,8 @@ export const insertBefore = defineAction({
 
 export const appendAfter = defineAction({
   id: "appendAfter",
+  title: "カーソルの後ろから挿入",
+  english: "Append After Cursor",
   keys: ["a"],
   repeatable: true,
   run(ctx, count) {
@@ -60,6 +64,8 @@ export const appendAfter = defineAction({
 
 export const insertFirstNonBlank = defineAction({
   id: "insertFirstNonBlank",
+  title: "行の最初の空白以外の文字の前から挿入",
+  english: "Insert at First Non-Blank",
   keys: ["I"],
   repeatable: true,
   run(ctx, count) {
@@ -70,6 +76,8 @@ export const insertFirstNonBlank = defineAction({
 
 export const insertColumnOne = defineAction({
   id: "insertColumnOne",
+  title: "行頭から挿入",
+  english: "Insert at Column One",
   keys: [],
   repeatable: true,
   run(ctx, count) {
@@ -81,6 +89,8 @@ export const insertColumnOne = defineAction({
 /** `gi`: insert where insert mode stopped last (`'^`), as `i` where there is none. */
 export const insertAtLastStop = defineAction({
   id: "insertAtLastStop",
+  title: "前回挿入をやめた位置から挿入",
+  english: "Insert Where Insert Last Stopped",
   keys: ["gi"],
   repeatable: true,
   run(ctx, count) {
@@ -94,6 +104,8 @@ export const insertAtLastStop = defineAction({
 
 export const appendAtEnd = defineAction({
   id: "appendAtEnd",
+  title: "行末から挿入",
+  english: "Append at Line End",
   keys: ["A"],
   repeatable: true,
   run(ctx, count) {
@@ -109,6 +121,8 @@ export const appendAtEnd = defineAction({
  */
 export const openBelow = defineAction({
   id: "openBelow",
+  title: "下に行を開いて挿入",
+  english: "Open Line Below",
   keys: ["o"],
   repeatable: true,
   run(ctx, count) {
@@ -139,6 +153,8 @@ export const openBelow = defineAction({
  */
 export const openAbove = defineAction({
   id: "openAbove",
+  title: "上に行を開いて挿入",
+  english: "Open Line Above",
   keys: ["O"],
   repeatable: true,
   run(ctx, count) {

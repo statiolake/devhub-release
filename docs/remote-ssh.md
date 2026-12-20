@@ -133,18 +133,22 @@ architecture is one tarball (`scripts/build_tools.py`) holding each tool's
 tarball as it was built, plus a `tools.json` naming them:
 
 ```
-https://github.com/statiolake/devhub/releases/download/tools-<toolsVersion>/devhub-tools-<toolsVersion>-<os>-<arch>.tar.gz
-                                                                            …/SHA256SUMS
+https://github.com/<repository>/releases/download/tools-<toolsVersion>/devhub-tools-<toolsVersion>-<os>-<arch>.tar.gz
 ```
 
+`<repository>` is not written anywhere: the build reads it from the
+checkout's `origin`, and looks on its public mirror too
+(`apps/desktop/scripts/repository.mjs`, `docs/release-mirror.md`).
+
 `darwin-arm64`, `linux-x64` and `linux-arm64` are each built on a runner of
-their own architecture, with no cross-build, by `.github/workflows/tools.yml`
-when a tag `tools-<toolsVersion>` is pushed. `toolsVersion` is the release's
-own version, independent of DevHub's and of the tools'. `product.json` pins it
-and each asset's URL and sha256 (`toolsDownloadUrls`, `toolsDownloadSha256`),
-along with the tmux and bash versions the release must hold. A release never
-moves. A new tool pin, or a change to the build, is a new `toolsVersion` and
-a new tag. The run's summary prints the `toolsDownloadSha256` to paste in.
+their own architecture, with no cross-build, by `.github/workflows/tools.yml`,
+which CI and the nightly call first: it publishes `tools-<toolsVersion>` when
+the release is missing. `toolsVersion` is the release's own version,
+independent of DevHub's and of the tools'. `product.json` states it, along
+with the tmux and bash versions the release must hold. A release never
+moves: it is immutable (`docs/bundled-binaries.md`), and its bytes are not
+pinned in the tree. A new tool pin, or a change to the build, is a new
+`toolsVersion`.
 
 ### Static, and why musl
 
@@ -245,7 +249,7 @@ tmux inside DevHub.app.
 
 `scripts/build_tools.py` builds this machine's whole tools tarball (tmux and
 bash). To build the app against one before its release exists, put the tarballs
-and a `SHA256SUMS` in one directory and set `DEVHUB_TOOLS_DIR` to it for
+in one directory and set `DEVHUB_TOOLS_DIR` to it for
 `build:binaries`. The manifest then records the local build, and packaging a
 downloadable app refuses it.
 

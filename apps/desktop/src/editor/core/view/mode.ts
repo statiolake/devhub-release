@@ -183,21 +183,7 @@ const DROP_ACTIONS = new Set([
 /** A view has no pickers: live grep's keys search the view (`/`), as a browser's find does. */
 const VIEW_GREP = "pickGrep";
 
-const KEEP_ALIASES = new Set([
-  "nextLine",
-  "previousLine",
-  "guiSearch",
-  "yankLine",
-  // `actions/cursorKeys.ts`: moves.
-  "shiftLeft",
-  "shiftRight",
-  "ctrlLeft",
-  "ctrlRight",
-  "ctrlHome",
-  "ctrlEnd",
-  "shiftUp",
-  "shiftDown",
-]);
+const KEEP_ALIASES = new Set(["guiSearch", "yankLine"]);
 
 const CHANGE_ALIASES = new Set([
   "guiPaste",
@@ -464,7 +450,13 @@ function classify(entry: Entry): Entry[] {
       if (DROP_ACTIONS.has(entry.id)) return [];
       if (entry.id === VIEW_GREP)
         return [
-          defineAlias({ id: `view.${entry.id}`, keys: entry.keys, to: "/" }),
+          defineAlias({
+            id: `view.${entry.id}`,
+            title: "検索",
+            english: "Search",
+            keys: entry.keys,
+            to: "/",
+          }),
         ];
       if (CHANGE_ACTIONS.has(entry.id)) {
         return [
@@ -484,6 +476,8 @@ function classify(entry: Entry): Entry[] {
       if (CHANGE_ALIASES.has(entry.id)) {
         const stub: ActionEntry = defineAction({
           id: `view.${entry.id}`,
+          title: entry.title,
+          english: entry.english,
           keys: entry.keys,
           modes: entry.modes,
           when: entry.when,
@@ -547,6 +541,8 @@ export function viewRegistry(
   entries.push(
     defineAction({
       id: "view.help",
+      title: "このビューのキーを一覧で表示",
+      english: "List This View's Keys",
       keys: [VIEW_HELP_KEY],
       modes: ["normal", "visual"],
       run: (ctx) => {
@@ -557,6 +553,8 @@ export function viewRegistry(
     ...bound.map((action, index) =>
       defineAction({
         id: `view.action.${String(index)}`,
+        title: action.name,
+        english: action.name,
         keys: [action.key],
         modes: action.modes,
         run: (ctx) => {

@@ -146,9 +146,17 @@ export const searchMatchPrevious = defineObject(
   true,
 );
 
-function defineSelect(id: string, key: string, backwards: boolean) {
+function defineSelect(
+  id: string,
+  key: string,
+  backwards: boolean,
+  title: string,
+  english: string,
+) {
   return defineAction({
     id,
+    title,
+    english,
     keys: [key],
     run(ctx, count) {
       const places = ctx.cursors.cursors.map((c) => {
@@ -175,9 +183,17 @@ function defineSelect(id: string, key: string, backwards: boolean) {
   });
 }
 
-export const selectMatchNext = defineSelect("selectMatchNext", "gn", false);
+export const selectMatchNext = defineSelect(
+  "selectMatchNext",
+  "gn",
+  false,
+  "次の検索一致を選択",
+  "Select Next Match",
+);
 export const selectMatchPrevious = defineSelect(
   "selectMatchPrevious",
   "gN",
   true,
+  "前の検索一致を選択",
+  "Select Previous Match",
 );

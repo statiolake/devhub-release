@@ -628,6 +628,21 @@ export class FileTree {
   }
 
   /**
+   * A file tree command from a command line opened over the tree
+   * (`files:<id>`): on the cursor's row, as its key runs it. Why it does
+   * not run now, or nothing.
+   */
+  lineCommand(id: FileTreeCommandId): string | undefined {
+    if (this.editor.waitsForKey()) return "コマンドの応答を待っています";
+    if (!this.applies(id, this.cursorPath()))
+      return id === "paste"
+        ? "貼り付けるものがありません"
+        : "カーソルの行に使えないコマンドです";
+    void this.command(id);
+    return undefined;
+  }
+
+  /**
    * A file tree command (`files:<id>`, a key or a menu item) on `path`: the
    * cursor's row by default; undefined, the root.
    */

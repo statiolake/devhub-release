@@ -60,6 +60,8 @@
  * | (command line only)         | `toggle_browser_file_sending` |
  * | (command line only)         | `toggle_terminal_agents`  |
  * | (command line only)         | `terminal_access_full` / `_text` / `_off` |
+ * | (command line only)         | `browser_access_full` / `_secret` / `_off` |
+ * | (command line only)         | `browser_file_sending_ask` / `_agent` |
  * | `Cmd+Shift+C` over a browser | `browser_pick_element`   |
  * | a browser's keys over a browser pane | `browser_back`, `browser_reload`, … (`BrowserCommandId`) |
  * | (command line only)         | `import_browser_cookies`  |
@@ -84,6 +86,7 @@
  * | `Cmd+Q Shift+D`             | `dismiss_alert`           |
  * | `Cmd+Q D`                   | `detach_page`             |
  * | `Cmd+Q Cmd+M`               | `open_notification_history` |
+ * | (command line only)         | `clear_notification_history` |
  * | `Cmd+Q Shift+,`             | `open_settings`           |
  * | (command line only)         | `open_log`                |
  * | (command line only)         | `preview_color_theme`     |
@@ -93,7 +96,7 @@
  * | (command line only)         | `restart_terminals`       |
  * | (command line only)         | `toggle_broadcast`        |
  * | (command line only)         | `orchestrator_full` / `orchestrator_saving` / `orchestrator_off` / `orchestrator_mode` |
- * | (command line only)         | `orchestrator_restart` / `orchestrator_clean_restart` |
+ * | (command line only)         | `orchestrator_start` / `orchestrator_restart` / `orchestrator_clean_restart` |
  * | (command line only)         | `delete_task` / `delete_task_and_worktree` |
  * | `Cmd+Q ?`                   | `show_chord_help`         |
  * | `Cmd+Q :`                   | `open_command_line`       |
@@ -364,6 +367,12 @@ import type { DefaultKeys, Place, Region } from "./keybindings.js";
 import type { Platform } from "./keyNotation.js";
 import { NOTIFICATION_HISTORY } from "./notificationHistory.js";
 import { DIRECT_TALK_MODE } from "./directTalk.js";
+import { BROWSER_MODES, type BrowserMode } from "./browserModes.js";
+import { TERMINAL_ACCESS, type TerminalAccess } from "./terminalModes.js";
+import {
+  BROWSER_FILE_SENDING,
+  type BrowserFileSending,
+} from "./browserFiles.js";
 
 /** Where the terminal zoom keys are the Agent panes' (`model/terminalZoom.ts`). */
 const TERMINAL_ZOOM_REGIONS: readonly Region[] = [
@@ -394,6 +403,12 @@ function browserKey(key: string): readonly DefaultKeys[] {
 export type SelectEntryDigit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
 export type SelectEntryCommandId = `select_entry_${SelectEntryDigit}`;
+
+/** One choice of what the current Workspace's Agents may do with its terminals or its browser. */
+export type AccessCommandId =
+  | `terminal_access_${TerminalAccess}`
+  | `browser_access_${BrowserMode}`
+  | `browser_file_sending_${BrowserFileSending}`;
 
 export type CommandId =
   | SelectEntryCommandId
@@ -451,14 +466,13 @@ export type CommandId =
   | "toggle_browser_agents"
   | "toggle_browser_file_sending"
   | "toggle_terminal_agents"
-  | "terminal_access_full"
-  | "terminal_access_text"
-  | "terminal_access_off"
+  | AccessCommandId
   | BrowserCommandId
   | "import_browser_cookies"
   | "refresh_repositories"
   | "dismiss_alert"
   | "open_notification_history"
+  | "clear_notification_history"
   | "open_settings"
   | "open_log"
   | "preview_color_theme"
@@ -478,6 +492,7 @@ export type CommandId =
   | "orchestrator_mode"
   | "orchestrator_restart"
   | "orchestrator_clean_restart"
+  | "orchestrator_start"
   | "orchestrator_recheck"
   | "delete_task"
   | "delete_task_and_worktree"
@@ -575,6 +590,50 @@ const SELECT_ENTRY_COMMANDS: readonly CommandDefinition[] = Array.from(
     };
   },
 );
+
+/**
+ * Each choice of the current Workspace's terminal access, browser mode and
+ * file sending (`model/terminalModes.ts`, `model/browserModes.ts`,
+ * `model/browserFiles.ts`): one command each, from the lists, which the
+ * status bar's choices run as the line does. Command line only.
+ */
+const FILE_SENDING_ENGLISH: Readonly<Record<BrowserFileSending, string>> = {
+  ask: "Confirm Before Sending",
+  agent: "Send Without Confirming",
+};
+
+const ACCESS_COMMANDS: readonly CommandDefinition[] = [
+  ...TERMINAL_ACCESS.map(
+    (one): CommandDefinition => ({
+      id: `terminal_access_${one.access}`,
+      label: `エージェントのターミナル操作: ${one.label}`,
+      english: `Agent Terminal Access: ${one.label}`,
+      needs: "nothing",
+      category: "DevHub",
+      defaultKeys: [],
+    }),
+  ),
+  ...BROWSER_MODES.map(
+    (one): CommandDefinition => ({
+      id: `browser_access_${one.mode}`,
+      label: `エージェントのブラウザ操作: ${one.label}`,
+      english: `Agent Browser Control: ${one.label}`,
+      needs: "nothing",
+      category: "DevHub",
+      defaultKeys: [],
+    }),
+  ),
+  ...BROWSER_FILE_SENDING.map(
+    (one): CommandDefinition => ({
+      id: `browser_file_sending_${one.sending}`,
+      label: `エージェントのファイル送信: ${one.label}`,
+      english: `Agent File Sending: ${FILE_SENDING_ENGLISH[one.sending]}`,
+      needs: "nothing",
+      category: "DevHub",
+      defaultKeys: [],
+    }),
+  ),
+];
 
 /**
  * Every command, in the order the help overlay lists them.
@@ -801,7 +860,8 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // The current Workspace's Agents' access to DevHub's browser, Off or on
     // (`[browser] mode`, else Secret Only): Off stops them at once and leaves
     // every tab as it is. Command line only; the status bar's Full · Secret
-    // Only · Off, while a browser pane has the keys, chooses any of the three.
+    // Only · Off, while a browser pane has the keys, run `browser_access_*`
+    // (`ACCESS_COMMANDS`).
     id: "toggle_browser_agents",
     label: "エージェントのブラウザ操作のオン/オフを切り替える",
     english: "Toggle Agent Browser Control",
@@ -812,8 +872,8 @@ export const COMMANDS: readonly CommandDefinition[] = [
   {
     // The current Workspace's ファイル送信 (`model/browserFiles.ts`):
     // 送る前に確かめる and 確かめずに送る, one to the other. Command line only;
-    // the status bar's choices, while a browser pane has the keys, are the
-    // same switch.
+    // the status bar's choices, while a browser pane has the keys, run
+    // `browser_file_sending_*` (`ACCESS_COMMANDS`).
     id: "toggle_browser_file_sending",
     label:
       "エージェントのファイル送信（送る前に確かめる／確かめずに送る）を切り替える",
@@ -827,7 +887,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     // The current Workspace's terminal access (`model/terminalModes.ts`),
     // Off or on (`[terminal] agent_access`, else Text only), as the
     // browser's switch. Command line only; the status bar's Full access ·
-    // Text only · Off, and the three below, choose any of the three.
+    // Text only · Off run `terminal_access_*` (`ACCESS_COMMANDS`).
     id: "toggle_terminal_agents",
     label: "エージェントのターミナル操作のオン/オフを切り替える",
     english: "Toggle Agent Terminal Access",
@@ -835,30 +895,7 @@ export const COMMANDS: readonly CommandDefinition[] = [
     category: "DevHub",
     defaultKeys: [],
   },
-  {
-    id: "terminal_access_full",
-    label: "エージェントのターミナル操作: Full access",
-    english: "Agent Terminal Access: Full Access",
-    needs: "nothing",
-    category: "DevHub",
-    defaultKeys: [],
-  },
-  {
-    id: "terminal_access_text",
-    label: "エージェントのターミナル操作: Text only",
-    english: "Agent Terminal Access: Text Only",
-    needs: "nothing",
-    category: "DevHub",
-    defaultKeys: [],
-  },
-  {
-    id: "terminal_access_off",
-    label: "エージェントのターミナル操作: Off",
-    english: "Agent Terminal Access: Off",
-    needs: "nothing",
-    category: "DevHub",
-    defaultKeys: [],
-  },
+  ...ACCESS_COMMANDS,
   {
     // Comments on a page (docs/browser.md): pick an element of the page
     // in front, or stop: `Cmd+Shift+C` over the page and its chrome, as a
@@ -1309,6 +1346,16 @@ export const COMMANDS: readonly CommandDefinition[] = [
     category: "DevHub",
     defaultKeys: ["<D-q><D-m>"],
   },
+  {
+    // The history's すべて消す runs it. Command line only: see
+    // `LINE_ONLY_COMMANDS`.
+    id: "clear_notification_history",
+    label: "通知履歴をすべて消す",
+    english: "Clear Notification History",
+    needs: "nothing",
+    category: "DevHub",
+    defaultKeys: [],
+  },
 
   {
     id: "open_settings",
@@ -1545,6 +1592,17 @@ export const COMMANDS: readonly CommandDefinition[] = [
     defaultKeys: [],
   },
   {
+    // The board's Orchestrator を開始, before there is one, which runs it
+    // and waits for the start (on the phone too: `model/phoneCommands.ts`).
+    // Command line only: see `LINE_ONLY_COMMANDS`.
+    id: "orchestrator_start",
+    label: "Orchestrator を開始",
+    english: "Start Orchestrator",
+    needs: "nothing",
+    category: "Orchestrator",
+    defaultKeys: [],
+  },
+  {
     // The board's status item 一括再確認 (`OrchestratorService.recheck`,
     // which the item calls itself: the board is the phone's page too, which
     // has no command line). Command line only: see `LINE_ONLY_COMMANDS`.
@@ -1701,9 +1759,7 @@ export const LINE_ONLY_COMMANDS: ReadonlySet<CommandId> = new Set([
   "toggle_browser_agents",
   "toggle_browser_file_sending",
   "toggle_terminal_agents",
-  "terminal_access_full",
-  "terminal_access_text",
-  "terminal_access_off",
+  ...ACCESS_COMMANDS.map((one) => one.id),
   "browser_new_full_session_tab",
   "import_browser_cookies",
   "attach_container",
@@ -1722,6 +1778,8 @@ export const LINE_ONLY_COMMANDS: ReadonlySet<CommandId> = new Set([
   "open_developer_tools",
   "open_help",
   "quit",
+  "clear_notification_history",
+  "orchestrator_start",
   "orchestrator_recheck",
   "orchestrator_memory",
   "delete_task",

@@ -1,7 +1,7 @@
 /**
  * The Workspace's own DevHub folder, `.devhub/` in its folder: the
- * Workspace's settings file, which is the repository's
- * (`.devhub/editor-settings.toml`, `SETTINGS_LAYERS`), and what DevHub
+ * Workspace's settings file, which is the repository's (its layer in
+ * `SETTINGS_LAYERS`), and what DevHub
  * writes there for itself (an Agent's downloads, the files dropped on an
  * Agent's tab).
  *

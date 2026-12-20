@@ -17,10 +17,7 @@ import {
 } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { NotificationHistoryRowWire } from "../../ipc/contract";
-import {
-  historyPress,
-  NOTIFICATION_HISTORY_CLEARED,
-} from "../../model/notificationHistory";
+import { historyPress } from "../../model/notificationHistory";
 import { NotificationHistory } from "./NotificationHistory";
 
 afterEach(cleanup);
@@ -111,9 +108,16 @@ describe("the notification history", () => {
 
   it("has one control of its own, clear all, and none when there is nothing to clear", () => {
     const onDismiss = vi.fn();
+    const runCommandLine = vi.fn(async () => null);
+    window.devhub = { runCommandLine };
     render(<NotificationHistory rows={ROWS} onDismiss={onDismiss} />);
     fireEvent.click(screen.getByRole("button", { name: "すべて消す" }));
-    expect(onDismiss).toHaveBeenCalledWith(NOTIFICATION_HISTORY_CLEARED);
+    // Its command, and the history put away.
+    expect(runCommandLine).toHaveBeenCalledExactlyOnceWith(
+      "clear_notification_history",
+    );
+    expect(onDismiss).toHaveBeenCalledExactlyOnceWith();
+    window.devhub = undefined;
     cleanup();
     render(<NotificationHistory rows={[]} onDismiss={() => {}} />);
     expect(screen.queryByRole("button", { name: "すべて消す" })).toBeNull();

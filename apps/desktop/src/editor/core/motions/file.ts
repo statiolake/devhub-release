@@ -38,7 +38,7 @@ function toLine(
 
 export const fileEnd = defineMotion({
   id: "fileEnd",
-  keys: ["G"],
+  keys: ["G", "<C-End>"],
   type: "linewise",
   jump: true,
   absolute: true,
@@ -51,7 +51,7 @@ export const fileEnd = defineMotion({
 
 export const fileStart = defineMotion({
   id: "fileStart",
-  keys: ["gg"],
+  keys: ["gg", "<C-Home>"],
   type: "linewise",
   jump: true,
   absolute: true,

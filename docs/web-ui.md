@@ -97,8 +97,9 @@ selection does not move the phone: the page's router is its selection.
 
 ### What a phone may do (the allowlist)
 
-**What the phone asks does exactly what the desktop does.** A call is never
-refused because it came from the phone. A call whose effect is drawn on the
+**What the phone asks does exactly what the desktop does.** A call on the
+list is never refused because it came from the phone (a command line other
+than the phone's commands is: below). A call whose effect is drawn on the
 desktop — a sheet (`openModal`), a native dialog (choosing a container,
 saving slides, dropping an Orchestrator fork with the person's words), a
 file in the Editor, an Agent carried on in a terminal — runs there, the
@@ -132,7 +133,17 @@ On the list:
   mode, its forks, pins, a file it names (on the desktop), an escalation's
   pictures.
 - **The Workspace's switches** (`setAgentAccess`): the browser's mode and
-  the terminals' access, as the window's status bar sets them (below).
+  the terminals' access, on the Workspace the phone's page shows (the
+  window's status bar runs their commands, which act on the desktop's
+  selection; below).
+- **A press's command** (`runCommandLine`): the buttons of the pages the
+  phone shares run their commands (`shell/window/runCommandLine.ts`), and
+  the phone's line runs only those of `model/phoneCommands.ts`, each the
+  act of a call above (the Workspace picker and the Issue assignment on the
+  desktop, the Orchestrator's start, its re-check and its modes), named alone. Any other
+  line — another command, words, a range, `--help` — is refused, saying
+  so, before anything is read or run: the line gives the phone nothing it
+  did not have.
 - **The page's own, by its stream**: the escalations it has an answer being
   typed for (`setEscalationDrafts`), held for the person with the window's
   own — the Orchestrator holds the union — until the stream closes; and

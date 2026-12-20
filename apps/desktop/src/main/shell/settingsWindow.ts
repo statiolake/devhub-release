@@ -134,7 +134,6 @@ function requireExtensions(): ExtensionsSettingsApi {
 
 export interface SettingsThemesHost {
 	themes(): Promise<SettingsThemesWire>;
-	preview(): void;
 	/** Reload: a theme worn for the session only goes, as with a save. */
 	revertTemporary(): void;
 }
@@ -866,9 +865,6 @@ function registerIpc(): void {
 			return trust.grants();
 		},
 	);
-	handle(SETTINGS_CHANNELS.previewThemes, () => {
-		requireThemes().preview();
-	});
 }
 
 /**

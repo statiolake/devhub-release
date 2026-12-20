@@ -49,7 +49,9 @@ runs.
 - **The command line** (no default key), for the current Workspace:
   `toggle_terminal_agents` (Off, or on again at `[terminal] agent_access`,
   Text only when that is Off too, as the browser's `toggle_browser_agents`)
-  and `terminal_access_full` / `_text` / `_off`.
+  and `terminal_access_full` / `_text` / `_off`, which the status bar's
+  choices run as the line does (the phone's sheet sets its page's
+  Workspace directly: a command names no Workspace).
 - **`devhub --tell terminal-access [full|text|off] [--workspace W]`**: the
   person's only (an Agent is refused it); no word says it.
 - **Settings** (ターミナル → エージェント) and `[terminal] agent_access`: what

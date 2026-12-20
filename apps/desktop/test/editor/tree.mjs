@@ -190,8 +190,9 @@ export async function answerTheTree(ipcMain, mainOut) {
   /**
    * The file tree made as the person makes any page: the new-page picker
    * (`pane split --choose`, `<D-q>v`'s line) answered with its row, left of
-   * the pane at the top left so it is the leftmost, at a size so it is
-   * never stacked instead (`splitPlace`).
+   * the tab's first pane (the top left, whatever the layout: `whole` when it
+   * is the only one) so it is the leftmost, at a size so it is never stacked
+   * instead (`splitPlace`).
    */
   state.openFileTree = async () => {
     state.answers.push((question) =>
@@ -201,7 +202,7 @@ export async function answerTheTree(ipcMain, mainOut) {
       "split",
       "left",
       "--of",
-      "top-left",
+      "first",
       "--size",
       "30",
       "--choose",

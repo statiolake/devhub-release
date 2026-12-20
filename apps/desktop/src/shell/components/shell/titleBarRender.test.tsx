@@ -61,7 +61,6 @@ function mount(
   unreadNotifications = 0,
 ) {
   let publishTitle: (title: string) => void = () => undefined;
-  const onDispatch = vi.fn();
   const runCommandLine = vi.fn(async () => null);
 
   const client = {
@@ -96,13 +95,11 @@ function mount(
         canGoForward={history.forward}
         keepAwake={keepAwake}
         unreadNotifications={unreadNotifications}
-        onDispatch={onDispatch}
       />
     </ShellPageProvider>,
   );
 
   return {
-    onDispatch,
     runCommandLine,
     rename: async (title: string) => {
       act(() => {
@@ -163,13 +160,13 @@ describe("the title bar DevHub draws", () => {
     await answered();
   });
 
-  it("reaches `toggle_sidebar` — the chord's own command — and nothing else", async () => {
+  it("runs `toggle_sidebar` — the chord's own command — and nothing else", async () => {
     const bar = mount(false);
     await answered();
     act(() => {
       button().click();
     });
-    expect(bar.onDispatch.mock.calls).toEqual([[{ type: "toggle_sidebar" }]]);
+    expect(bar.runCommandLine.mock.calls).toEqual([["toggle_sidebar"]]);
   });
 
   it("reports which way the Sidebar is", async () => {
@@ -211,26 +208,26 @@ describe("the title bar DevHub draws", () => {
     expect(forward()).toBeDisabled();
   });
 
-  it("reaches `navigate_history` in the direction pressed", async () => {
+  it("runs `navigate_back` or `navigate_forward`, as pressed", async () => {
     const bar = mount(false, { back: true, forward: true });
     await answered();
     act(() => {
       back().click();
       forward().click();
     });
-    expect(bar.onDispatch.mock.calls).toEqual([
-      [{ type: "navigate_history", direction: "back" }],
-      [{ type: "navigate_history", direction: "forward" }],
+    expect(bar.runCommandLine.mock.calls).toEqual([
+      ["navigate_back"],
+      ["navigate_forward"],
     ]);
   });
 
-  it("dispatches nothing from a disabled arrow", async () => {
+  it("runs nothing from a disabled arrow", async () => {
     const bar = mount(false);
     await answered();
     act(() => {
       back().click();
     });
-    expect(bar.onDispatch).not.toHaveBeenCalled();
+    expect(bar.runCommandLine).not.toHaveBeenCalled();
   });
 
   it("reports Keep awake and flips it from either state", async () => {
@@ -242,7 +239,6 @@ describe("the title bar DevHub draws", () => {
     });
     // The command, which reads the state it flips.
     expect(off.runCommandLine.mock.calls).toEqual([["toggle_keep_awake"]]);
-    expect(off.onDispatch).not.toHaveBeenCalled();
     cleanup();
 
     const on = mount(false, undefined, true);
@@ -263,8 +259,8 @@ describe("the title bar DevHub draws", () => {
     act(() => {
       bell().click();
     });
-    expect(quiet.onDispatch.mock.calls).toEqual([
-      [{ type: "open_notification_history" }],
+    expect(quiet.runCommandLine.mock.calls).toEqual([
+      ["open_notification_history"],
     ]);
     cleanup();
 

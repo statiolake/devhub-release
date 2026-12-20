@@ -36,8 +36,8 @@ OPENSSH_SINCE_TOOLS = 4
 def bundled_tools_release(product: dict) -> str:
 	"""The tools release a build of `product` bundles: `toolsDownloadVersion`,
 	or `toolsVersion` (the one this tree builds) when it states none. They
-	differ only between a tools change landing and its release being tagged
-	and pinned (`fetch-binaries.mjs`, `src/main/runtime/bundledSsh.ts`)."""
+	differ only when `product.json` names an earlier release to bundle
+	(`fetch-binaries.mjs`, `src/main/runtime/bundledSsh.ts`)."""
 	return str(product.get("toolsDownloadVersion", product.get("toolsVersion", "")))
 
 

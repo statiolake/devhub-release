@@ -11,20 +11,28 @@
  * again, as it ran: a line DevHub ran is DevHub's again (`runEx`,
  * `DevHubLines`). The history holds the lines typed, as Vim's (`:help
  * cmdline-history`: "Only commands that are typed are remembered"): the
- * command line keeps it (`page/CommandLine.tsx`).
+ * command line keeps it (`page/CommandLine.tsx`). A line naming an action
+ * (`action:<id>`) runs it in the mode the line was opened in, so from
+ * visual mode the selection stays for it (`ex/parse.ts` `actionLine`).
  */
 
 import { isVisual } from "../cursors";
+import { actionLine } from "../ex/parse";
 import { defineAction } from "../registry";
 
 export const exCommandLine = defineAction({
   id: "exCommandLine",
+  title: "コマンドラインを開く",
+  english: "Open Command Line",
   keys: [":"],
   modes: ["normal", "visual"],
   line: ":",
   run(ctx) {
     const line = ctx.line ?? "";
-    if (isVisual(ctx.mode)) ctx.enterMode("normal");
+    // A line naming an action runs it as its key would here: from visual
+    // mode, in visual mode, on the selection.
+    if (isVisual(ctx.mode) && actionLine(line) === undefined)
+      ctx.enterMode("normal");
     ctx.runEx(line);
     if (line.trim() !== "") ctx.registers.setReadOnly(":", line);
   },

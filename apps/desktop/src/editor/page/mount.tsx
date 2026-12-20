@@ -364,6 +364,7 @@ export async function mountEditor(
   // Whoever has the keys draws the filled caret (`controller.syncActive`);
   // the tree's search is counted on its window's status bar.
   controller.treeSearch = () => tree.searchCount();
+  controller.treeCommand = (id) => tree.lineCommand(id);
   tree.subscribe(() => {
     controller.syncActive();
     controller.statusChanged();

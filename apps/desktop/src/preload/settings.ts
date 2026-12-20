@@ -6,14 +6,15 @@
  * (`ipc/settings.ts`): read the config, save it against the revision it was
  * drafted from, reload, re-resolve the runtimes, reach the two diagnostics
  * affordances. `window.devhub` carries only what every DevHub page has — the
- * palette this window wears, and a crash of the page told to main
- * (`PageBoundary`). It reaches nothing else: this window has no
- * snapshot, no workspaces and no modal layer, and nothing about it can spell
- * them.
+ * palette this window wears, a crash of the page told to main
+ * (`PageBoundary`), and a press's command (`runCommandLine`: Theme:
+ * Preview… is `preview_color_theme`). It reaches nothing else: this window
+ * has no snapshot, no workspaces and no modal layer, and nothing about it
+ * can spell them.
  */
 
 import { contextBridge, ipcRenderer } from "electron";
-import type { PageBridge } from "../ipc/contract.js";
+import type { CommandRunBridge, PageBridge } from "../ipc/contract.js";
 import {
 	SETTINGS_CHANNELS,
 	type SettingsApi,
@@ -24,7 +25,7 @@ import {
 	type SettingsSocketPreflightWire,
 	type SettingsThemesWire,
 } from "../ipc/settings.js";
-import { on, pageBridge } from "./bridge.js";
+import { commandRunBridge, on, pageBridge } from "./bridge.js";
 import { voiceSetupApi } from "./voice.js";
 import type { RuntimeId } from "../model/domain.js";
 import {
@@ -46,7 +47,10 @@ import {
 	type WebStatusWire,
 } from "../ipc/web.js";
 
-const devhub: PageBridge = pageBridge();
+const devhub: PageBridge & CommandRunBridge = {
+	...pageBridge(),
+	...commandRunBridge(),
+};
 
 const devhubSettings: SettingsApi = {
 	getSnapshot: () =>
@@ -88,8 +92,6 @@ const devhubSettings: SettingsApi = {
 		on<SettingsSectionWire>(SETTINGS_CHANNELS.showSection, listener),
 	themes: () =>
 		ipcRenderer.invoke(SETTINGS_CHANNELS.themes) as Promise<SettingsThemesWire>,
-	previewThemes: () =>
-		ipcRenderer.invoke(SETTINGS_CHANNELS.previewThemes) as Promise<void>,
 	voice: voiceSetupApi,
 	trust: {
 		list: () =>

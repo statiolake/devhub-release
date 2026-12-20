@@ -297,9 +297,33 @@ export interface StepResult {
   readonly cancelled?: boolean;
 }
 
-/** Whether anything is pending. */
+/** Whether anything is pending (an action run by name may wait for its characters with no key typed). */
 export function isPending(state: ParserState): boolean {
-  return state.typed.length > 0;
+  return (
+    state.typed.length > 0 ||
+    state.unfinished !== undefined ||
+    state.awaitingRegister === true
+  );
+}
+
+/**
+ * An action run by its name (`:action:<id>`, `docs/editor.md` "Actions on
+ * the command line"), as if its key were typed now with nothing before it:
+ * complete, or waiting for its characters or its line as its key's does.
+ */
+export function pressAction(
+  state: ParserState,
+  binding: Extract<Binding, { kind: "action" }>,
+): StepResult {
+  const command: Command = {
+    kind: "action",
+    id: binding.id,
+    chars: [],
+    keys: state.typed,
+    register: state.register,
+    count: state.count,
+  };
+  return needs(state, command, binding.chars, binding.line, "command");
 }
 
 /** The command line the parser waits for, if any (`:`, `/`, `?`, `d/`). */

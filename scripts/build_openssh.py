@@ -51,7 +51,8 @@ it is not a host tool and never goes to an SSH host.
 
 Not claimed: a bit-for-bit reproducible build (macOS linkers embed a UUID).
 `SOURCE_DATE_EPOCH` is set anyway. What DevHub guarantees is that the bytes it
-ships are the bytes the release published (`toolsDownloadSha256`).
+ships are the bytes the release published, which is immutable
+(`.github/workflows/tools.yml`).
 
 There is no cross-build, as for tmux: `verify` runs the binary it made.
 

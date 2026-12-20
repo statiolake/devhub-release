@@ -14,6 +14,16 @@
 - 逆に「テストしない」は「型チェックもしない」ではない。型チェックは毎回必ず。
 - サブエージェントに任せるときも、この手順をそのまま渡す (`scripts/test-local.sh --changed` は vitest を含むので、push 前には使わせない)。
 
+## 公開: このツリーは毎日そのまま公開される
+
+main のツリーは毎日 0:00 (JST) に公開ミラーへ加工なしでコミットされる (`docs/release-mirror.md`)。コミットするものはすべて公開されるものとして書く。
+
+- 個人を特定できるものを書かない: 実在のユーザー名・氏名・メールアドレス、ホームディレクトリのパス (`/Users/<名前>`、`/home/<名前>`)、マシン名・ホスト名、所属先や職場・顧客・同僚を示す語。テストやドキュメントの例はプレースホルダ (`/home/user`、`/Users/user`、`example.com`、`alice` など) にする。
+- 持ち主の作業手順や開発体制 (エージェントへの割り振り、使うモデル、社内の進め方) を製品のドキュメントやコード、テストに書かない。それらはこのファイルにだけ置く。
+- 貼り付けられたログ・トレース・スクリーンショットには持ち主のパスやマシン名が含まれる。テスト、コミット、ドキュメントへ写さない。再現が必要なら値をプレースホルダに置き換える。
+- キーやトークンは書かない (テスト用の偽値は `.gitleaks.toml` の許可リストに正確な値で載せる)。
+- 公開ミラーへの同期は、機密情報のスキャンと識別子の拒否リスト (公開ツリーには置かない) で止まる。止まったら main 側を直す。ミラー側だけを直すことはしない。
+
 - Run the full suite locally: `pnpm test:local` (`scripts/test-local.sh`). It
   reproduces CI on this machine — Linux included — fmt, lint, every typecheck
   (the desktop's main process included), vitest, `test:pty` under DevHub's own

@@ -7,7 +7,7 @@
 # scripts/package-nightly.py; this satisfies what it needs first.
 #
 #   dist/DevHub.app
-#   dist/DevHub-darwin-arm64-<date>-<sha>.zip
+#   dist/DevHub-darwin-arm64.zip
 #
 # It assembles the bundle and stops there: it does not start what it made. A
 # DevHub that starts takes over the machine's tmux socket and the Agents on it,
@@ -45,12 +45,6 @@ xcode-select -p >/dev/null 2>&1 || die "the Xcode command line tools are missing
 command -v python3 >/dev/null 2>&1 || die "python3 is missing. Install it (Xcode command line tools ship one, as does Homebrew's python)."
 command -v pnpm >/dev/null 2>&1 || die "pnpm is missing. Enable it with: corepack enable (it reads the version from package.json)"
 
-# The name the nightly release uses, so a local build and a downloaded one are
-# told apart by their contents rather than by where they came from.
-DATE="$(date -u +%Y%m%d)"
-SHA="$(git -C "$REPO_ROOT" rev-parse --short HEAD)"
-ZIP_NAME="DevHub-darwin-arm64-${DATE}-${SHA}.zip"
-
 printf '\n==> workspace dependencies\n'
 pnpm install --frozen-lockfile
 apps/desktop/scripts/electron-path.sh >/dev/null
@@ -61,7 +55,9 @@ pnpm run build:packages
 # `--no-zip` is ours, not package-nightly.py's: stop at dist/DevHub.app. The
 # per-push CI build uses it — its bundle is tested and thrown away, so the zip
 # would be minutes spent on an archive nobody downloads.
-ZIP_ARGS=(--zip --zip-name "$ZIP_NAME")
+# The zip's name is package-nightly.py's, the one the nightly release
+# publishes under.
+ZIP_ARGS=(--zip)
 PASS=()
 for arg in "$@"; do
 	if [ "$arg" = "--no-zip" ]; then

@@ -1612,10 +1612,6 @@ export class BrowserHost {
 
 	/** Something the person did in a page host's page. */
 	async act(workspaceId: string, action: PageHostAction): Promise<void> {
-		if (action.kind === "browser-file-sending") {
-			this.setFileSending(workspaceId, action.sending);
-			return;
-		}
 		switch (action.kind) {
 			case "comment-edit":
 				if (typeof action.id === "string" && typeof action.text === "string")

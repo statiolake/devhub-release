@@ -236,6 +236,8 @@ function enter(ctx: ChangeContext, key: "visual" | "visualLine"): void {
 
 export const visualChar = defineAction({
   id: "visualChar",
+  title: "文字単位のビジュアルモード",
+  english: "Visual Mode",
   keys: ["v"],
   modes: ["normal", "visual"],
   run(ctx) {
@@ -245,6 +247,8 @@ export const visualChar = defineAction({
 
 export const visualLine = defineAction({
   id: "visualLine",
+  title: "行単位のビジュアルモード",
+  english: "Visual Line Mode",
   keys: ["V"],
   modes: ["normal", "visual"],
   run(ctx) {
@@ -256,6 +260,8 @@ export const visualLine = defineAction({
 
 export const visualOtherEnd = defineAction({
   id: "visualOtherEnd",
+  title: "選択範囲のもう一方の端へ",
+  english: "Go to Other End of Selection",
   keys: ["o"],
   modes: ["visual"],
   run(ctx) {
@@ -268,6 +274,8 @@ export const visualOtherEnd = defineAction({
 
 export const reselectVisual = defineAction({
   id: "reselectVisual",
+  title: "前回の選択範囲を選び直す",
+  english: "Reselect Last Selection",
   keys: ["gv"],
   modes: ["normal", "visual"],
   run(ctx) {
@@ -305,9 +313,13 @@ function linewise(
   key: string,
   operator: string,
   block: "same" | "eol" | "lines",
+  title: string,
+  english: string,
 ) {
   return defineAction({
     id,
+    title,
+    english,
     keys: [key],
     modes: ["visual"],
     run(ctx) {
@@ -343,13 +355,38 @@ export const visualDeleteLines = linewise(
   "X",
   "d",
   "same",
+  "選択した行を削除",
+  "Delete Selected Lines",
 );
-export const visualDeleteToEnd = linewise("visualDeleteToEnd", "D", "d", "eol");
-export const visualChangeToEnd = linewise("visualChangeToEnd", "C", "c", "eol");
+export const visualDeleteToEnd = linewise(
+  "visualDeleteToEnd",
+  "D",
+  "d",
+  "eol",
+  "選択した行を削除（矩形では行末まで）",
+  "Delete Selected Lines (Block: to Line End)",
+);
+export const visualChangeToEnd = linewise(
+  "visualChangeToEnd",
+  "C",
+  "c",
+  "eol",
+  "選択した行を消して挿入（矩形では行末まで）",
+  "Change Selected Lines (Block: to Line End)",
+);
 export const visualReplaceLines = linewise(
   "visualReplaceLines",
   "R",
   "c",
   "lines",
+  "選択した行を消して挿入",
+  "Change Selected Lines",
 );
-export const visualYankLines = linewise("visualYankLines", "Y", "y", "same");
+export const visualYankLines = linewise(
+  "visualYankLines",
+  "Y",
+  "y",
+  "same",
+  "選択した行をヤンク",
+  "Yank Selected Lines",
+);

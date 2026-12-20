@@ -76,7 +76,6 @@ export function createSettingsClient(
     subscribeSection: (listener) => api.onShowSection(listener),
     themes: {
       themes: () => api.themes(),
-      preview: () => api.previewThemes(),
     },
     voice: api.voice,
     web: api.web,

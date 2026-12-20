@@ -52,7 +52,6 @@ createRoot(document.getElementById("root")!).render(
         canGoForward={true}
         keepAwake={awake}
         unreadNotifications={3}
-        onDispatch={() => undefined}
       />
     </ShellPageProvider>
   </div>,

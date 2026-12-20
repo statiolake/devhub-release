@@ -149,6 +149,8 @@ function inClosedFold(ctx: ChangeContext): boolean {
 
 export const foldOpen = defineAction({
   id: "foldOpen",
+  title: "折り畳みを開く",
+  english: "Open Fold",
   keys: ["zo"],
   modes: ["normal", "visual"],
   run: (ctx, count) => {
@@ -158,6 +160,8 @@ export const foldOpen = defineAction({
 
 export const foldOpenAll = defineAction({
   id: "foldOpenAll",
+  title: "カーソル位置の折り畳みをすべて開く",
+  english: "Open Folds at Cursor Recursively",
   keys: ["zO"],
   modes: ["normal", "visual"],
   run: (ctx) => {
@@ -167,6 +171,8 @@ export const foldOpenAll = defineAction({
 
 export const foldClose = defineAction({
   id: "foldClose",
+  title: "折り畳みを閉じる",
+  english: "Close Fold",
   keys: ["zc"],
   modes: ["normal", "visual"],
   run: (ctx, count) => {
@@ -176,6 +182,8 @@ export const foldClose = defineAction({
 
 export const foldCloseAll = defineAction({
   id: "foldCloseAll",
+  title: "カーソル位置の折り畳みをすべて閉じる",
+  english: "Close Folds at Cursor Recursively",
   keys: ["zC"],
   modes: ["normal", "visual"],
   run: (ctx) => {
@@ -185,6 +193,8 @@ export const foldCloseAll = defineAction({
 
 export const foldToggle = defineAction({
   id: "foldToggle",
+  title: "折り畳みを切り替える",
+  english: "Toggle Fold",
   keys: ["za"],
   modes: ["normal", "visual"],
   run: (ctx, count) => {
@@ -195,6 +205,8 @@ export const foldToggle = defineAction({
 
 export const foldToggleAll = defineAction({
   id: "foldToggleAll",
+  title: "カーソル位置の折り畳みをすべて切り替える",
+  english: "Toggle Folds at Cursor Recursively",
   keys: ["zA"],
   modes: ["normal", "visual"],
   run: (ctx) => {
@@ -205,6 +217,8 @@ export const foldToggleAll = defineAction({
 
 export const foldView = defineAction({
   id: "foldView",
+  title: "カーソル行が見えるまで折り畳みを開く",
+  english: "Open Folds to Reveal Cursor",
   keys: ["zv"],
   modes: ["normal", "visual"],
   run: (ctx) => {
@@ -214,6 +228,8 @@ export const foldView = defineAction({
 
 export const foldOpenEverything = defineAction({
   id: "foldOpenEverything",
+  title: "ファイルの折り畳みをすべて開く",
+  english: "Open All Folds",
   keys: ["zR"],
   modes: ["normal", "visual"],
   run(ctx) {
@@ -225,6 +241,8 @@ export const foldOpenEverything = defineAction({
 
 export const foldCloseEverything = defineAction({
   id: "foldCloseEverything",
+  title: "ファイルの折り畳みをすべて閉じる",
+  english: "Close All Folds",
   keys: ["zM"],
   modes: ["normal", "visual"],
   run(ctx) {

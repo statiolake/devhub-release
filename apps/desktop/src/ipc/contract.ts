@@ -2573,6 +2573,7 @@ export interface ShellPageBridge
 /** The Sidebar — `sidebar.html`. Its header states the whole of this. */
 export interface SidebarBridge
 	extends PageBridge,
+		CommandRunBridge,
 		ProjectionBridge,
 		AppearanceBridge,
 		RepositoryStatusBridge,
@@ -2772,6 +2773,7 @@ export interface ItemKindsBridge {
 /** Every Agent, in one view — `agents.html`. */
 export interface AgentsBridge
 	extends PageBridge,
+		CommandRunBridge,
 		DevhubLinksBridge,
 		ProjectionBridge,
 		AppearanceBridge,
@@ -3627,7 +3629,6 @@ export type PageHostAction =
 	| { readonly kind: "navigate"; readonly url: string }
 	| { readonly kind: "select-tab"; readonly id: number }
 	| { readonly kind: "close-tab"; readonly id: number }
-	| { readonly kind: "browser-file-sending"; readonly sending: "ask" | "agent" }
 	| { readonly kind: "move-tab"; readonly id: number; readonly index: number }
 	| { readonly kind: "take-over" }
 	| { readonly kind: "hand-back" }
@@ -4880,6 +4881,15 @@ export interface CommandLineBridge {
 	/** `<D-q>:`: open the command line in what has the keys. */
 	onOpenCommandLine(listener: () => void): () => void;
 }
+
+/**
+ * A press's command (`shell/window/runCommandLine.ts`): the pages the
+ * phone shares (the Sidebar, the Agents page) run their buttons' commands
+ * through it, in the window as `CommandLineBridge.runCommandLine` and on
+ * the phone as its call (`main/web/webCalls.ts`), which runs only the
+ * phone's commands (`model/phoneCommands.ts`).
+ */
+export type CommandRunBridge = Pick<CommandLineBridge, "runCommandLine">;
 
 /** What the command line names now (`CommandLineBridge.commandLineNow`). */
 export interface CommandLineNowWire {

@@ -14,6 +14,7 @@ import {
   addEntry,
   addWindow,
   emptySession,
+  paneOf,
   type Session,
   type WindowId,
 } from "../../session/model";
@@ -49,6 +50,8 @@ function page(file: string | undefined, restored?: EditorFileTreeViewWire) {
   });
   session = { ...editorWindow.session, current: editorWindow.window };
   const listeners = new Set<() => void>();
+  /** What each step applied asked main for (a pane closed, focused). */
+  const effects: unknown[] = [];
   const listed: string[] = [];
   const ops: EditorTreeOpWire[] = [];
   const clipboard: string[] = [];
@@ -119,7 +122,11 @@ function page(file: string | undefined, restored?: EditorFileTreeViewWire) {
     get session() {
       return session;
     },
-    apply: (step: { readonly session: Session }) => {
+    apply: (step: {
+      readonly session: Session;
+      readonly effects?: unknown;
+    }) => {
+      effects.push(step.effects);
       set(step.session);
     },
     focus: () => undefined,
@@ -147,6 +154,7 @@ function page(file: string | undefined, restored?: EditorFileTreeViewWire) {
     get session() {
       return session;
     },
+    effects,
     /** Another window on the tree, current: its id. */
     show(): WindowId {
       const files = withFilesBuffer(session);
@@ -268,13 +276,16 @@ describe("the tree shown", () => {
 describe("two windows on the one tree", () => {
   it("the keys and q are the current window's; the other stays, showing the tree", async () => {
     const p = page(undefined);
-    const first = p.show();
+    p.show(); // the other window on the tree, which stays
     const second = p.show();
     await settle();
     expect(p.tree.focused).toBe(true);
+    p.effects.length = 0;
+    // The close is main's: its pane is asked closed, the other's is not.
     p.tree.close();
-    expect(p.session.windows.has(second)).toBe(false);
-    expect(p.session.windows.has(first)).toBe(true);
+    expect(p.effects).toEqual([
+      [{ type: "pane", words: ["close", paneOf(second), "--top"] }],
+    ]);
     expect(p.tree.open).toBe(true);
   });
 });

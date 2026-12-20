@@ -298,9 +298,14 @@ try {
     env: { DISPLAY: process.env.DISPLAY, PATH: process.env.PATH },
     stdio: "ignore",
   });
+  // Once it is mapped: X refuses the focus of a window not yet viewable
+  // (BadMatch), and `search` finds it as soon as it is made.
   const xterm = await until(
     "the other window",
-    async () => xdotool("search", "--pid", String(other.pid)).split("\n")[0],
+    async () =>
+      xdotool("search", "--onlyvisible", "--pid", String(other.pid)).split(
+        "\n",
+      )[0],
   );
   xdotool("windowfocus", "--sync", xterm);
   xdotool("windowraise", xterm);

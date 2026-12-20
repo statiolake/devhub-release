@@ -809,7 +809,7 @@ From a fresh clone that is the whole procedure: it installs the workspace
 
 ```text
 dist/DevHub.app
-dist/DevHub-darwin-arm64-<date>-<sha>.zip
+dist/DevHub-darwin-arm64.zip
 ```
 
 signed ad hoc — enough for macOS to run a modified bundle, not enough to skip

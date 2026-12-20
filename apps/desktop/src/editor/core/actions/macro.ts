@@ -103,6 +103,8 @@ function resolve(ctx: ChangeContext, char: string): string | undefined {
 
 export const record = defineAction({
   id: "macroRecord",
+  title: "マクロの記録を始める / やめる",
+  english: "Record Macro / Stop Recording",
   keys: ["q"],
   modes: ["normal"],
   chars: ({ recording }) => (recording ? 0 : 1),
@@ -129,6 +131,8 @@ export const record = defineAction({
 
 export const execute = defineAction({
   id: "macroExecute",
+  title: "レジスタのマクロを実行",
+  english: "Run Macro",
   keys: ["@"],
   modes: ["normal"],
   chars: 1,
@@ -142,6 +146,8 @@ export const execute = defineAction({
 
 export const executeLastRecorded = defineAction({
   id: "macroExecuteLastRecorded",
+  title: "最後に記録したマクロを実行",
+  english: "Run Last Recorded Macro",
   keys: ["Q"],
   modes: ["normal"],
   run(ctx, count) {
@@ -157,6 +163,8 @@ export const executeLastRecorded = defineAction({
 
 export const executeVisual = defineAction({
   id: "macroExecuteVisual",
+  title: "選択した各行でマクロを実行",
+  english: "Run Macro on Selected Lines",
   keys: ["@"],
   modes: ["visual"],
   chars: 1,

@@ -51,10 +51,6 @@ export interface MenuHost {
 	 */
 	runCommand(id: CommandId): void;
 	/**
-	 * Open Settings; `"Extensions"` opens it at Settings ▸ Extensions.
-	 */
-	openSettings(section?: "Extensions"): void;
-	/**
 	 * How many configured extensions wait on a press in Settings ▸
 	 * Extensions (Install or Allow): the one quiet hint, on Settings….
 	 */
@@ -147,8 +143,10 @@ function template(menuHost: MenuHost): Electron.MenuItemConstructorOptions[] {
 				{ type: "separator" },
 				{
 					label: settingsLabel(awaiting),
+					// `open_settings`, which opens at Settings ▸ Extensions while
+					// one waits there, as this label says.
 					click: () => {
-						menuHost.openSettings(awaiting === 0 ? undefined : "Extensions");
+						menuHost.runCommand("open_settings");
 					},
 				},
 				{

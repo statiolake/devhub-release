@@ -2,18 +2,9 @@
 	"nameShort": "DevHub",
 	"nameLong": "DevHub",
 	"applicationName": "devhub",
+	"homepage": "https://github.com/statiolake/devhub-release",
 	"serverDataFolderName": ".devhub-server",
 	"toolsVersion": "5",
-	"toolsDownloadUrls": {
-		"darwin-arm64": "https://github.com/statiolake/devhub/releases/download/tools-5/devhub-tools-5-darwin-arm64.tar.gz",
-		"linux-arm64": "https://github.com/statiolake/devhub/releases/download/tools-5/devhub-tools-5-linux-arm64.tar.gz",
-		"linux-x64": "https://github.com/statiolake/devhub/releases/download/tools-5/devhub-tools-5-linux-x64.tar.gz"
-	},
-	"toolsDownloadSha256": {
-		"darwin-arm64": "d2ee7bbe4add888c54621898cdfead39df1205e1325032e391f3d7f4f4ae0272",
-		"linux-arm64": "dbdad7e28f317e05cb9d50c083c827ac5d25085b800d9f76301301dbb952c822",
-		"linux-x64": "4e6e98b1c371a0d17b767229d7ab74e73d12fabcf3d646e92929fa20234fa764"
-	},
 	"tmuxVersion": "3.7c+devhub.1",
 	"bashVersion": "5.3.20",
 	"opensshVersion": "10.6p2",

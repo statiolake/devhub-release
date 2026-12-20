@@ -2921,6 +2921,27 @@ describe("the person's messages, held", () => {
 		await conversation.stop();
 	});
 
+	it("goes on with the next once the person takes back one whose write failed, the Agent idle", async () => {
+		const { host, conversation, cli } = await turns(["first"]);
+		cli.hold = true;
+		await conversation.submit("second", []);
+		await settle();
+		await conversation.submit("third", []);
+		await conversation.submit("fourth", []);
+		host.refuseWrite = true;
+		endTurn(host);
+		await settle();
+		const [third] = conversation.reading().transcript.pending;
+		expect(third).toMatchObject({ text: "third", failure: expect.any(String) });
+		// Nothing runs, and no turn will end to write it: taking the failed
+		// one back is what lets the next go.
+		await conversation.removePending(third!.id);
+		await settle();
+		expect(pending(conversation)).toEqual([]);
+		expect(said(conversation)).toEqual(["first", "second", "fourth"]);
+		await conversation.stop();
+	});
+
 	it("is not written while the person edits it, and is written as saved once they do", async () => {
 		const { host, conversation, cli } = await turns(["first"]);
 		cli.hold = true;

@@ -45,6 +45,8 @@ import type {
   FileRange,
 } from "../ipc/conversation";
 import type { VoiceApi } from "../ipc/voice";
+import type { LineAnswer } from "../model/commandLine";
+import { phoneCommandOf } from "../model/phoneCommands";
 import { wireParse, wireStringify } from "../ipc/webWire";
 import { parentOf, routePath, type Route, type Router } from "./router";
 
@@ -625,6 +627,14 @@ export function createWebBridge(options: {
         "コンテナはデスクトップの DevHub で選びます。",
         call("attachContainer", workspaceId),
       ),
+    // A press's command: only the phone's run (`model/phoneCommands.ts`);
+    // one drawn on the desktop says so.
+    runCommandLine: async (line) => {
+      const answer = await call<LineAnswer | null>("runCommandLine", line);
+      if (answer === null && phoneCommandOf(line)?.onDesktop === true)
+        ui.onDesktop("デスクトップの DevHub で開きました。");
+      return answer;
+    },
     restartOrchestrator: (clean) => call("restartOrchestrator", clean),
     resumeAgent: (agentId) => call("resumeAgent", agentId),
     startOrchestrator: () => call("startOrchestrator"),

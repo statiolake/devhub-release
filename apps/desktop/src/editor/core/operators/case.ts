@@ -114,6 +114,8 @@ export const tildeOperator = caseOperator("tildeOperator", ["~"], toggleCase, {
 /** `~` with `editor.tilde_operator` off: switch the case of `count` characters and move past them. */
 export const tildeAction = defineAction({
   id: "tilde",
+  title: "文字の大文字と小文字を入れ替える",
+  english: "Switch Case of Character",
   keys: ["~"],
   when: { option: tildeop, is: false },
   repeatable: true,
@@ -157,6 +159,8 @@ export const tildeAction = defineAction({
 /** `~` in visual mode: `g~` on the selection, whatever `editor.tilde_operator` says. */
 export const tildeVisual = defineAlias({
   id: "tildeVisual",
+  title: "選択範囲の大文字と小文字を入れ替える",
+  english: "Switch Case of Selection",
   keys: ["~"],
   modes: ["visual"],
   to: "g~",

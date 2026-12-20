@@ -434,12 +434,7 @@ export async function bootstrapShell(
 		changeSocket: (name) => controller.changeTerminalSocket(name),
 		trust: controller.trustSettings(),
 		extensions: extensionService,
-		themes: themeSettings({
-			theme: shellTheme,
-			preview: () => {
-				controller.openThemePreview();
-			},
-		}),
+		themes: themeSettings({ theme: shellTheme }),
 	});
 
 	installTaskManagerWindow({

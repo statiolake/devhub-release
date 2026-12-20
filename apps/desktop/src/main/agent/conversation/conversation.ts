@@ -85,9 +85,12 @@
  * Otherwise — a turn running, a request open, the CLI still connecting or
  * being started again — DevHub holds them (`Transcript.pending`), and the
  * person can change them, take them back, or have one written at once
- * (`sendPendingNow`), which a running turn takes in as it goes. Each time the
- * Agent becomes idle, the oldest held message is written and starts the next
- * turn. A held message is DevHub's alone, not in the journal, so DevHub keeps
+ * (`sendPendingNow`), which a running turn takes in as it goes. Whenever the
+ * Agent is idle, the oldest held message is written and starts the next
+ * turn: judged again after every change to what decides it, in one place
+ * (`#flushHeld`), not only as the Agent becomes idle, so nothing held waits
+ * behind a change no event followed (one taken back, a rewind given up).
+ * A held message is DevHub's alone, not in the journal, so DevHub keeps
  * it on disk itself (`heldMessages.ts`): every change to the held messages is
  * kept before it is shown, and a conversation opened again — after a restart
  * of DevHub or of its engine — holds what was kept. None is written before
@@ -566,8 +569,10 @@ export class AgentConversation {
 	/** The kinds of event already said not to fold (`#take`), each said once. */
 	readonly #oddities = new Set<string>();
 	#rewind: PendingRewind | undefined;
-	/** Whether the Agent was idle after the last event: becoming idle writes a held message. */
+	/** Whether the Agent was idle after the last event: becoming idle ends DevHub's compaction. */
 	#idle = false;
+	/** A `#flushHeld` is queued in the turnstile: another is not. */
+	#flushQueued = false;
 	/** Where the held messages are kept across a restart of DevHub (`heldMessages.ts`). */
 	readonly #heldKeeping: HeldKeeping;
 	/** What was last kept of them, as written: a change that keeps the same is not written. */
@@ -933,7 +938,7 @@ export class AgentConversation {
 						: each,
 				),
 			);
-		}).then(() => this.#writeNextHeld());
+		});
 	}
 
 	/**
@@ -944,7 +949,7 @@ export class AgentConversation {
 	stopEditingPending(id: PendingId): Promise<void> {
 		return this.#serial(async () => {
 			await this.#setEditing((each) => each.id === id, false);
-		}).then(() => this.#writeNextHeld());
+		});
 	}
 
 	/**
@@ -954,9 +959,7 @@ export class AgentConversation {
 	stopEditingAll(): void {
 		void this.#serial(async () => {
 			await this.#setEditing(() => true, false);
-		})
-			.then(() => this.#writeNextHeld())
-			.catch((error: unknown) => this.#crash(error));
+		}).catch((error: unknown) => this.#crash(error));
 	}
 
 	async #setEditing(
@@ -1416,20 +1419,6 @@ export class AgentConversation {
 			this.#apply({ type: "restoring", restoring });
 	}
 
-	/**
-	 * Inside the turnstile only, at the moment the conversation is restored
-	 * (`#restored`): what is held goes on — the sleeping CLI is woken for
-	 * it, or the oldest is written if the Agent is idle.
-	 */
-	async #heldGoOn(): Promise<void> {
-		if (this.#transcript.pending.length === 0) return;
-		if (this.#sleep === "asleep") {
-			await this.#wakeNow();
-			return;
-		}
-		this.#writeNextHeld();
-	}
-
 	/** Nothing running, waiting or being taken back: a message written now starts a turn. */
 	#idleNow(): boolean {
 		const { state, requests } = this.#transcript;
@@ -1443,23 +1432,62 @@ export class AgentConversation {
 	}
 
 	/**
-	 * The Agent became idle, or the oldest held message may be written now:
-	 * it is written, in the turnstile after whatever made it so. A held
-	 * message whose last write failed, or that the person has open to change,
-	 * waits for the person, and so does everything behind it.
+	 * Whether the oldest held message goes on now: it is not waiting for the
+	 * person (a failed write, open to change), the journal is read up to now
+	 * (`#restored`), none is being written, and the Agent is idle — or asleep,
+	 * and not already being woken, which it is woken for.
 	 */
-	#writeNextHeld(): void {
-		const writable = () => {
-			const next = this.#transcript.pending[0];
-			return next !== undefined && next.failure === undefined && !next.editing
-				? next
-				: undefined;
-		};
-		if (writable() === undefined) return;
+	#heldMayGo(): boolean {
+		const next = this.#transcript.pending[0];
+		if (next === undefined || next.failure !== undefined || next.editing)
+			return false;
+		if (
+			!this.#looping ||
+			this.#crashed !== undefined ||
+			this.#writingHeld !== undefined ||
+			!this.#restored()
+		)
+			return false;
+		if (this.#sleep === "asleep") return this.#waking === undefined;
+		return this.#idleNow();
+	}
+
+	/**
+	 * The one place a held message goes on. Judged again after everything
+	 * that decides it (`#heldMayGo`) may have changed — every event folded,
+	 * the journal restored, a rewind or sleep given up — never only on the
+	 * Agent becoming idle: a change outside the events (a held message taken
+	 * back, a rewind's plan that failed) would leave an idle Agent with a
+	 * message held behind nothing. At most one is queued; it judges again in
+	 * the turnstile, after whatever made it so, and writes the oldest, or
+	 * wakes the sleeping CLI for it. A wake that fails is said on the message.
+	 */
+	#flushHeld(): void {
+		if (this.#flushQueued || !this.#heldMayGo()) return;
+		this.#flushQueued = true;
 		void this.#serial(async () => {
-			const next = writable();
-			if (next === undefined || !this.#idleNow() || !this.#restored()) return;
-			await this.#writeHeld(next.id);
+			this.#flushQueued = false;
+			if (!this.#heldMayGo()) return;
+			const next = this.#transcript.pending[0]!;
+			if (this.#sleep !== "asleep") {
+				await this.#writeHeld(next.id);
+				return;
+			}
+			try {
+				await this.#wakeNow();
+			} catch (error: unknown) {
+				if (!(error instanceof HostLinkFailure)) throw error;
+				await this.#hold(
+					this.#transcript.pending.map((each) =>
+						each.id === next.id
+							? {
+									...each,
+									failure: `眠っていた CLI を起こせなかったため送れませんでした: ${error.message}`,
+								}
+							: each,
+					),
+				);
+			}
 		}).catch((error: unknown) => this.#crash(error));
 	}
 
@@ -1624,6 +1652,8 @@ export class AgentConversation {
 				return { over: settled };
 			}
 			this.#rewind = undefined;
+			// Nothing is being taken back after all: what is held may go on.
+			this.#flushHeld();
 			throw error;
 		}
 		return { over: settled };
@@ -1771,7 +1801,7 @@ export class AgentConversation {
 					this.#feedSentUpTo(this.#offset);
 					this.#attached = true;
 					this.#sayRestoring();
-					if (this.#restored()) await this.#heldGoOn();
+					this.#flushHeld();
 				});
 				this.#recovered();
 			}
@@ -1806,15 +1836,13 @@ export class AgentConversation {
 						this.#fell?.resolve();
 						this.#idleSince = undefined;
 						this.#idleTimerDisarm();
+						// A message held while it fell asleep is woken for
+						// (`#flushHeld`), once restored.
 						this.#readingChanged();
-						// A message held while it fell asleep; one the replay
-						// passes is woken for once restored, below.
-						if (wasRestored && this.#transcript.pending.length > 0)
-							await this.#wakeNow();
 					}
 					if (!wasRestored && this.#restored()) {
 						this.#sayRestoring();
-						await this.#heldGoOn();
+						this.#flushHeld();
 					}
 					// A line an earlier DevHub read had its replies written then;
 					// they are in `in.log`, and fed back above as sent.
@@ -1920,11 +1948,10 @@ export class AgentConversation {
 		this.#publish(this.#revision, event);
 		this.#watchRewind();
 		const idle = this.#idleNow();
-		if (idle && !this.#idle) {
-			this.#writeNextHeld();
-			if (this.#compacted === "written") this.#compacted = "ended";
-		}
+		if (idle && !this.#idle && this.#compacted === "written")
+			this.#compacted = "ended";
 		this.#idle = idle;
+		this.#flushHeld();
 		// What DevHub will do about a usage limit follows from the rest of
 		// the conversation, never the other way round.
 		if (event.type !== "limit-resume")

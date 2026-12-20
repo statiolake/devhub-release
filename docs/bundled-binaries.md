@@ -60,13 +60,30 @@ the speech model, below.
   `scripts/build_tools.py` builds one architecture's of each, and
   `.github/workflows/tools.yml` builds darwin-arm64, linux-x64 and
   linux-arm64 on native runners and publishes them as one release,
-  `tools-<toolsVersion>`. Each asset is `devhub-tools-<toolsVersion>-<os>-<arch>.tar.gz`,
-  and `SHA256SUMS` sits beside them. The release is versioned on its own
-  (`toolsVersion`, in `apps/desktop/product.json`). The repository can be
-  private, so the build downloads these assets with `gh release download`,
-  not from the URL: it needs the `gh` CLI, logged in (`gh auth login`) or
-  with `GH_TOKEN` set, and ends with the reason when it is not. It never
-  falls back to an anonymous download.
+  `tools-<toolsVersion>`, from the CI of the repository that builds the app:
+  CI and the nightly call it first and publish the release when it is
+  missing (`docs/ci.md`). Each asset is
+  `devhub-tools-<toolsVersion>-<os>-<arch>.tar.gz`. The release is versioned
+  on its own (`toolsVersion`, in `apps/desktop/product.json`). Its bytes are
+  pinned nowhere in the tree: tools builds are not reproducible, so a pin
+  would hold for one repository's release only. Instead the release is
+  **immutable** (GitHub's "immutable releases" repository setting, which the
+  repository that publishes it must have on): once published, neither its
+  assets nor its tag can change, and `tools.yml` fails, saying so, when
+  GitHub does not report a release it publishes or finds as `immutable`.
+  The download is HTTPS, and a damaged tarball fails to unpack or fails the
+  sha256 its own `tools.json` states for each tool. The build looks for
+  the release on the checkout's own repository, read from `git remote
+get-url origin`, and then on its public mirror
+  (`apps/desktop/scripts/repository.mjs`, `docs/release-mirror.md`): no
+  repository is written in the tree. Each is asked anonymously, then with
+  `gh release download` when `gh` is logged in (`gh auth login`, or
+  `GH_TOKEN`), which a private repository needs. A download is cached per
+  repository and tag. When no repository can be told or none
+  has the asset, the build says why for each and builds this machine's
+  tools from source (`scripts/build_tools.py`), recorded as not a published
+  release, which packaging refuses; another architecture's it cannot
+  build, and it ends saying what to do.
 - **OpenSSH, built by DevHub, for this machine only.** Since tools-4 the
   tools release also holds the OpenSSH client (`scripts/build_openssh.py`),
   and every ssh `SshRuntime` starts is that one, by its path
@@ -86,14 +103,13 @@ the speech model, below.
   is for development and CI on Linux, DevHub's own platform being macOS.
   What changes for the person, and why, is in `docs/remote-ssh.md`
   ("DevHub's own ssh").
-- **Between a tools change and its release.** `toolsVersion` is the release
-  this tree builds (and the tag `tools.yml` accepts), and normally the one
-  `toolsDownloadUrls` and `toolsDownloadSha256` pin: tools-5 now, OpenSSH
-  included. When a tools change lands before its release is tagged,
-  `product.json` states `toolsDownloadVersion`, the release before it, and
-  the build bundles that one until the new one is tagged; the pin commit then
-  drops `toolsDownloadVersion` and points `toolsDownloadUrls` and
-  `toolsDownloadSha256` at the new release (from its `SHA256SUMS`). Were
+- **A tools change.** `toolsVersion` is the release this tree builds and
+  bundles: tools-5 now, OpenSSH included. A tools change bumps it, and the
+  first CI run on the mirror that sees the bump builds and publishes the new
+  release before any job that fetches it (`tools.yml`). Until then a
+  development checkout finds no release for it and builds this machine's
+  tools from source, saying so. `product.json` may state
+  `toolsDownloadVersion`, an earlier release, to bundle that one instead. Were
   that ever a release without OpenSSH (before tools-4), it is declared so,
   not inferred: `fetch-binaries.mjs` leaves `out/openssh` out and says so,
   packaging and the smoke test expect none, `realSshd.test.ts` checks the
@@ -249,15 +265,17 @@ choice, as a configured server's always was ("the person's programs").
 `bundledBinaries.test.ts` names the exception: `main/languageServers/fetch.ts`
 is the only place that names a release download.
 
-`product.json` pins every asset the app build downloads (DevHub's Python
+`product.json` pins every upstream asset the app build downloads (DevHub's Python
 for a pypi package, downloaded at run time, is pinned in
 `main/languageServers/fetch.ts` instead): `<tool>Version`, and per
 `<os>-<arch>` its URL (`<tool>DownloadUrls`) and sha256
-(`<tool>DownloadSha256`) for `tools`, `rg` and `node` (Linux only), plus the
-`tmuxVersion`, `bashVersion` and `opensshVersion` the tools release must hold
+(`<tool>DownloadSha256`) for `rg` and `node` (Linux only). DevHub's own tools
+release is named by `toolsVersion` alone (immutable, above), and
+`product.json` states the `tmuxVersion`, `bashVersion` and `opensshVersion`
+it must hold
 (`opensshVersion` is also what the app expects `ssh -V` to say). One step,
 `build:binaries` (`apps/desktop/scripts/fetch-binaries.mjs`), downloads all
-of them into `~/.cache/devhub/downloads`, checks each against its pin, and
+of them into `~/.cache/devhub/downloads`, checks each upstream one against its pin, and
 lays out:
 
 ```

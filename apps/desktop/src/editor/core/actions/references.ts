@@ -17,6 +17,8 @@ import { defineAction } from "../registry";
 
 export const references = defineAction({
   id: "references",
+  title: "参照を一覧で表示",
+  english: "List References",
   keys: ["gr"],
   run(ctx) {
     if (!ctx.features.provides("references")) {
@@ -48,6 +50,8 @@ export const references = defineAction({
 
 export const documentSymbols = defineAction({
   id: "documentSymbols",
+  title: "ファイルのシンボルを一覧で表示",
+  english: "List Document Symbols",
   keys: ["gO"],
   run(ctx) {
     if (!ctx.features.provides("documentSymbol")) {

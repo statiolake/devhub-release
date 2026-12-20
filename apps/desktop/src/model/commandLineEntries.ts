@@ -39,44 +39,22 @@ import {
 } from "./keybindings.js";
 
 /**
- * Commands the line never names.
+ * Commands the line never names, each because it cannot run from a line.
  *
  * `forward_prefix` is a *key* — the real Command-Q passed to the surface —
  * and from a line there is no keystroke to forward. The line itself is left
- * out because naming it would only open what is already open.
+ * out because naming it would only open what is already open: DevHub's
+ * (`open_command_line`) and the Editor's `:` (`action:exCommandLine`).
  */
-const NOT_ON_THE_LINE: ReadonlySet<CommandId> = new Set<CommandId>([
+const NOT_ON_THE_LINE: ReadonlySet<string> = new Set<string>([
   "forward_prefix",
   "open_command_line",
+  "action:exCommandLine",
 ]);
 
-/*
- * What the person can do that is deliberately not a line's entry, and why
- * (every other act of a button, a menu or `devhub --tell` the person runs
- * is one of the entries above):
- *
- * - The menu bar's window roles (About, Services, Hide, Minimize, Zoom,
- *   Enter Full Screen, Bring All to Front, Close Window) and the Edit
- *   menu: the Mac's own, the same in every app, answered by the window
- *   and by each surface's editing keys (`editingCommands.ts`).
- * - A row menu's acts (`rowMenu.ts`) act on the row clicked, not on the
- *   selection; each is the entry of the same name on the selection
- *   (rename, unread, restart, continue, manage, copy link, stop, close).
- * - An extension page's own actions (a row's menu, a toolbar's button, a
- *   key in its view) belong to the page that draws them, as an Editor's
- *   keys belong to it; the extension's commands are its `palette` entries.
- * - A conversation's composer and its cards (send, interrupt, a
- *   permission's answer) answer what is in front of them.
- * - A browser pane's acts on what was pressed (`PageHostAction`): a tab of
- *   its strip shown, closed by its cross or moved, an address typed, a
- *   site's question answered, a comment's words, and its answers to the
- *   Agent's driving (引き継ぐ / 返す by key is `browser_take_over`). Its
- *   acts on its page are its commands (`browser_*`).
- * - `devhub --tell secrets set|list|delete`: a secret is read from stdin
- *   only, never from a line that is kept or shown.
- * - `devhub --tell debug keys`, `perf`, `debug cpu-profile`: diagnostics
- *   whose answer is a report for a terminal or a bug report.
- */
+// What the person can do that is not a command at all, and why, is one
+// list of its own (`actsOutsideCommands.ts`), which a test holds every
+// button and menu item to: every other act is one of the entries above.
 
 /**
  * The line's entries, in the order its completion lists them when nothing
@@ -278,25 +256,42 @@ export function commandLineTable(
         ...(entry.disabled === true ? { disabled: true } : {}),
       }),
     ),
-    ...editor.commands.map((command): CommandDeclaration => {
-      const pane = PANE_EX[command.name];
-      return {
-        name: command.name,
-        category: "エディタ",
-        title: command.title,
-        english: command.english,
-        // Where there is no Editor it would do nothing (`whoRuns` refuses
-        // it, saying so); a command that is every pane's does it there too.
-        ...(editor.here || pane !== undefined ? {} : { disabled: true }),
-        needs: "editor",
-        ...(pane === undefined ? {} : { pane }),
-        ownLine: true,
-        ...(command.abbreviation === undefined
-          ? {}
-          : { abbreviation: command.abbreviation }),
-        ...(command.range ? { range: true } : {}),
-      };
-    }),
+    ...editor.commands
+      .filter((command) => !NOT_ON_THE_LINE.has(command.name))
+      .map((command): CommandDeclaration => {
+        if (command.action === true)
+          // An action (`action:<id>`) takes nothing and runs as its key
+          // would in the mode the line was opened in.
+          return {
+            name: command.name,
+            category: "エディタ",
+            title: command.title,
+            english: command.english,
+            keys: command.keys ?? [],
+            needs: "editor",
+            ...(editor.here && command.refused === undefined
+              ? {}
+              : { disabled: true }),
+            ...(command.refused === undefined ? {} : { why: command.refused }),
+          };
+        const pane = PANE_EX[command.name];
+        return {
+          name: command.name,
+          category: "エディタ",
+          title: command.title,
+          english: command.english,
+          // Where there is no Editor it would do nothing (`whoRuns` refuses
+          // it, saying so); a command that is every pane's does it there too.
+          ...(editor.here || pane !== undefined ? {} : { disabled: true }),
+          needs: "editor",
+          ...(pane === undefined ? {} : { pane }),
+          ownLine: true,
+          ...(command.abbreviation === undefined
+            ? {}
+            : { abbreviation: command.abbreviation }),
+          ...(command.range ? { range: true } : {}),
+        };
+      }),
   ];
   return { all: () => declarations };
 }
@@ -325,6 +320,15 @@ export interface EditorCommandName {
   readonly abbreviation?: string;
   /** It may be preceded by a range of lines. */
   readonly range: boolean;
+  /**
+   * One of the Editor's actions (`action:<id>`): it takes nothing, and runs
+   * as its key would in the mode the line was opened in.
+   */
+  readonly action?: true;
+  /** The keys its entry is bound to (an action's), in Vim notation. */
+  readonly keys?: readonly string[];
+  /** Why it cannot run in the mode the line was opened in (an action of another mode's). */
+  readonly refused?: string;
 }
 
 /** The words an `ownLine` entry is given: the line after its name, split at blanks. */

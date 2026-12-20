@@ -64,6 +64,7 @@ import {
 } from "../components/StatusMark";
 import { useAgentsPart } from "./AgentsContext";
 import { shellBridge } from "../window/bridge";
+import { commandLineRun, runCommandLine } from "../window/runCommandLine";
 import { focusIsOurs, useNavStack } from "./navStack";
 import {
   isMenuKey,
@@ -225,7 +226,7 @@ export function OrchestratorBoard({
       tooltip:
         "作業を再開するとき: エージェントが上げたエスカレーションをすべて取り下げて上げた者に状況を確かめ直させ、計画を見直させる。まだ必要なものは上げ直される。",
       press: () => {
-        shellBridge().recheckOrchestrator().catch(reportFailure);
+        runCommandLine("orchestrator_recheck");
       },
     },
   ]);
@@ -3452,8 +3453,8 @@ export function OrchestratorStart({
           disabled={problem !== undefined || starting}
           onClick={() => {
             setStarting(true);
-            void shellBridge()
-              .startOrchestrator()
+            // Its command, waited for: it settles once it has started.
+            commandLineRun("orchestrator_start")
               .catch(reportFailure)
               .finally(() => {
                 setStarting(false);

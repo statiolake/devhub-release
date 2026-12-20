@@ -82,7 +82,11 @@ import {
 import { commandLineTable } from "../../model/commandLineEntries";
 import { pageCommandId } from "../../model/commands";
 import type { CommandLineEntryWire } from "../../ipc/contract";
-import { editorCommandNames } from "./lineCompletion";
+import {
+  editorCommandNames,
+  fileTreeLine,
+  NOT_OVER_THE_TREE,
+} from "./lineCompletion";
 import { commandHistory, commandTyped } from "./commandHistory";
 import type { LineContext, OpenLine } from "./CommandLine";
 import { searchHistory } from "../core/search";
@@ -100,7 +104,7 @@ import {
   relativeTo,
 } from "../core/fileNames";
 import { cursorsThrough, reload } from "../core/reload";
-import { clampPos, mapPos } from "../core/cursors";
+import { clampPos, isVisual, mapPos } from "../core/cursors";
 import type { Engine } from "../core/engine";
 import {
   cmdlineEnv,
@@ -292,7 +296,8 @@ import {
   type HostDocument,
 } from "./hosts";
 import { EditApplier, type EditTarget } from "./workspaceEdit";
-import { filesBuffer, withFilesBuffer } from "../session/fileTree";
+import { filesBuffer, filesWindow, withFilesBuffer } from "../session/fileTree";
+import type { FileTreeCommandId } from "../../model/fileTreeCommands";
 import { editorWindowOf, fileBufferAt } from "../session/open";
 import { movedBuffers } from "./fileTree/model";
 import {
@@ -1253,7 +1258,13 @@ export class EditorController {
       target: this,
       entries: () =>
         kind === ":" ? this.refreshEntries() : Promise.resolve([]),
-      editorCommands: editorCommandNames(this.registry),
+      editorCommands: editorCommandNames(
+        this.registry,
+        isVisual(this.currentMounted()?.engine.mode ?? "normal")
+          ? "visual"
+          : "normal",
+        this.overTree(),
+      ),
       history: this.cmdlineEnv().history(kind),
       cancel: () => undefined,
       commands: this.boundCommands,
@@ -1283,6 +1294,7 @@ export class EditorController {
    */
   private readonly devhubLines: DevHubLines = {
     owns: (line) =>
+      fileTreeLine(line) !== undefined ||
       whoRuns(
         commandLineTable(this.entries, {
           commands: editorCommandNames(this.registry),
@@ -1292,9 +1304,38 @@ export class EditorController {
         true,
       ).kind === "devhub",
     run: (line) => {
-      this.runDevHubLine(line);
+      const tree = fileTreeLine(line);
+      if (tree === undefined) this.runDevHubLine(line);
+      else this.runTreeLine(line, tree);
     },
   };
+
+  /**
+   * A line naming the file tree's command (`files:<id>`): the tree runs it
+   * on its cursor row, as its key would (`mount.tsx` sets `treeCommand`).
+   * A refusal opens the line again with why, as DevHub's do.
+   */
+  private runTreeLine(
+    line: string,
+    { id, rest }: NonNullable<ReturnType<typeof fileTreeLine>>,
+  ): void {
+    const why =
+      rest === ""
+        ? this.overTree()
+          ? this.treeCommand(id)
+          : NOT_OVER_THE_TREE
+        : `files:${id} は引数を取りません`;
+    if (why === undefined) return;
+    void Promise.resolve().then(() => {
+      this.reopenLine(":", { text: line, why });
+    });
+  }
+
+  /** The current window is the file tree's: a line opened there is over the tree. */
+  private overTree(): boolean {
+    const s = this.store.state;
+    return s.current === filesWindow(s);
+  }
 
   /**
    * A line naming DevHub's command: main runs it through the path its key
@@ -3057,6 +3098,12 @@ export class EditorController {
   keysElsewhere: () => boolean = () => false;
   /** The file tree's search, for its window's status bar (`mount.tsx` sets it to the tree's `searchCount`). */
   treeSearch: () => SearchCount | undefined = () => undefined;
+  /**
+   * The file tree's command run from a line (`files:<id>`; `mount.tsx`
+   * sets it to the tree's `lineCommand`): why it did not run, or nothing.
+   */
+  treeCommand: (id: FileTreeCommandId) => string | undefined = () =>
+    "ファイルツリーがありません";
 
   /** Something the status bar says changed outside the windows (the file tree's search): drawn again. */
   statusChanged(): void {

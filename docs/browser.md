@@ -641,7 +641,11 @@ the phone's status sheet and the Agents' refusal say them from it; the
 terminals have the same switch, `docs/terminal-permission.md`) — and
 the command line's **Toggle Agent Browser Control** (Off, or `[browser]
 mode`, or Secret Only if that is Off too), both acting on the current
-Workspace. `browser status` tells an Agent the mode and what it reaches.
+Workspace. Each of the three choices is a command of its own,
+`browser_access_full` / `_secret` / `_off`, which the status bar's
+choice runs as the line does; the phone's sheet sets its page's
+Workspace's mode directly, since a command names no Workspace and the
+phone's page need not show the desktop's selection. `browser status` tells an Agent the mode and what it reaches.
 
 | Mode            | Agents may                                                                                        |
 | --------------- | ------------------------------------------------------------------------------------------------- |
@@ -752,7 +756,9 @@ Which file goes is the person's, on an axis apart from the mode:
 **ファイル送信**, per Workspace, the status bar's popup (ファイル送信:
 「送る前に確かめる」 or 「確かめずに送る」, the shared select, `mac-popup`)
 beside the mode while a browser pane has the keys (also the
-command line's **Toggle Agent File Sending**, and `devhub --tell
+command line's **Toggle Agent File Sending**, each choice its own
+command, `browser_file_sending_ask` / `_agent`, which the popup runs,
+and `devhub --tell
 file-sending [ask|agent] [--workspace W]`, the person's only). It is
 「送る前に確かめる」 at every start and for every new Workspace, kept nowhere.
 

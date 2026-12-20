@@ -5,8 +5,17 @@ be installed: the application bundle carries its own editor.
 
 ## From a nightly release
 
-Every night, `.github/workflows/nightly.yml` packages `main` and replaces the
-prerelease tagged `nightly` with a fresh `DevHub-darwin-arm64-<date>-<sha>.zip`.
+Every night that `main` has moved, `.github/workflows/nightly.yml` packages
+it and publishes a release of its own, tagged `nightly-<date>`, holding
+`DevHub-darwin-arm64.zip`. The newest nightly is always the repository's
+latest release, so the download link never changes:
+
+```text
+<homepage>/releases/latest/download/DevHub-darwin-arm64.zip
+```
+
+where `<homepage>` is `homepage` in `apps/desktop/product.json`, DevHub's
+public repository. An older build stays downloadable from its own release.
 
 The build is signed ad-hoc, not by a registered developer, and it is not
 notarised, so the browser's quarantine flag has to come off before macOS will
@@ -15,7 +24,7 @@ open it. Take it off the *archive*, before unpacking:
 1. Download the zip, and clear the flag on the zip file:
 
    ```sh
-   xattr -d com.apple.quarantine ~/Downloads/DevHub-darwin-arm64-*.zip
+   xattr -d com.apple.quarantine ~/Downloads/DevHub-darwin-arm64.zip
    ```
 
    `No such xattr` means the download was never quarantined; carry on.

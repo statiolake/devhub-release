@@ -41,7 +41,7 @@ in), `out/rg/` (the ripgrep the Editor's search runs), `out/tmux/` (the tmux
 DevHub runs), `out/openssh/` (the ssh every SSH Workspace runs) and
 `out/host-tools/` (every Linux host's tools, as tarballs) travel inside
 `out/`. `build:binaries` (`apps/desktop/scripts/fetch-binaries.mjs`) puts
-the bash, ripgrep, tmux, OpenSSH and host tools there, from the pinned tools
+the bash, ripgrep, tmux, OpenSSH and host tools there, from the published tools
 release and ripgrep's own.
 
 Usage:
@@ -562,12 +562,15 @@ def main() -> int:
 	step("inputs")
 	check_inputs()
 	# A bundle people download carries the published tools release, never a
-	# local build of it (`DEVHUB_TOOLS_DIR`, for testing a tools change).
+	# local build of it (`DEVHUB_TOOLS_DIR`, for testing a tools change, or
+	# the build from source `fetch-binaries.mjs` falls back to when no
+	# release gave the tools).
 	manifest = json.loads((DESKTOP_DIR / "out" / "host-tools" / "manifest.json").read_text())
 	if "localTools" in manifest:
 		fail(
-			f"out/host-tools holds a local tools build ({manifest['localTools']}), not the pinned release\n"
-			"       rebuild without DEVHUB_TOOLS_DIR: pnpm run build:packages"
+			f"out/host-tools holds a local tools build ({manifest['localTools']}), not a published release\n"
+			"       publish the tools release (tools.yml, docs/release-mirror.md), and rebuild without\n"
+			"       DEVHUB_TOOLS_DIR: pnpm run build:packages"
 		)
 	version = devhub_version()
 	print(f"    DevHub {version}")
@@ -615,7 +618,10 @@ def main() -> int:
 	# does, and CI runs it against this bundle.
 
 	if args.zip:
-		name = args.zip_name or f"{APP_NAME}-darwin-arm64-{date.today():%Y%m%d}.zip"
+		# The same name every build: the nightly release's asset, which
+		# `releases/latest/download/<name>` serves. Which build it is, the
+		# bundle says (its version and commit).
+		name = args.zip_name or f"{APP_NAME}-darwin-arm64.zip"
 		archive = out_dir / name
 		archive.unlink(missing_ok=True)
 		step(f"zip -> {archive}")

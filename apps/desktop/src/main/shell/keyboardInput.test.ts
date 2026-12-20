@@ -148,6 +148,8 @@ function host(zoomActs = true) {
 		showPage: record("showPage"),
 		browserTakeOver: record("browserTakeOver"),
 		toggleBrowserAgents: record("toggleBrowserAgents"),
+		setBrowserMode: record("setBrowserMode"),
+		setBrowserFileSending: record("setBrowserFileSending"),
 		toggleTerminalAgents: record("toggleTerminalAgents"),
 		setTerminalAccess: record("setTerminalAccess"),
 		toggleBrowserFileSending: record("toggleBrowserFileSending"),
@@ -207,6 +209,12 @@ function host(zoomActs = true) {
 		openHelp: record("openHelp"),
 		quit: record("quit"),
 		recheckOrchestrator: record("recheckOrchestrator"),
+		startOrchestrator: () => {
+			record("startOrchestrator")();
+			return Promise.resolve();
+		},
+		reportFailure: record("reportFailure"),
+		clearNotificationHistory: record("clearNotificationHistory"),
 		deleteTask: record("deleteTask"),
 		openCommandLine: record("openCommandLine"),
 		copyLink: record("copyLink"),

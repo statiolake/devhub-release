@@ -35,6 +35,8 @@ const cells = (text: string, size: number) => vcolOf(text, text.length, size);
 
 export const visualBlock = defineAction({
   id: "visualBlock",
+  title: "矩形のビジュアルモード",
+  english: "Visual Block Mode",
   keys: ["<C-v>"],
   modes: ["normal", "visual"],
   run(ctx) {
@@ -44,6 +46,8 @@ export const visualBlock = defineAction({
 
 export const visualBlockOtherCorner = defineAction({
   id: "visualBlockOtherCorner",
+  title: "矩形選択の同じ行のもう一方の角へ",
+  english: "Go to Other Corner of Block",
   keys: ["O"],
   modes: ["visual"],
   run(ctx) {

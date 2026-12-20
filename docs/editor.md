@@ -550,9 +550,11 @@ export const paren = defineTextObject({ id: "paren", keys: ["(", ")", "b"],
 export const del = defineOperator({ id: "delete", keys: ["d"], repeatable?: true,
   charsAfterTarget?: 1,                 // ys{motion}{char}; a number or ({ recording, chars }) => n
   run(ctx: ChangeContext, targets: readonly OperatorTarget[]): void });  // one per cursor
-export const put = defineAction({ id: "put", keys: ["p"], modes: ["normal", "visual"],
+export const put = defineAction({ id: "put", title: "カーソルの後に貼り付ける",
+  english: "Put After Cursor", keys: ["p"], modes: ["normal", "visual"],
   repeatable: true, run(ctx: ChangeContext, count: number) });
-export const x = defineAlias({ id: "deleteChar", keys: ["x"], to: "dl" });
+export const x = defineAlias({ id: "deleteChar", title: "カーソル位置の文字を削除",
+  english: "Delete Character", keys: ["x"], to: "dl" });
 export const cw = defineInsertAction({ id: "deleteWordBefore", keys: ["<C-w>"], run(ctx: InsertContext) });
 export const s = defineEx({ name: "substitute", abbrev: "s", range: true, bang: false, bar: true,
   args: "raw", complete?: "file" | "option" | "buffer", run(ctx: ExContext, cmd: ExCommand) });
@@ -602,6 +604,43 @@ has its own characters (`ysf,)` gives `ys` `)`, its motion `,`). The
 doubled operator's target says so (`OperatorTarget.doubled`), apart from a
 linewise motion's or text object's of the same shape (`yss` is
 characterwise from `^` to `g_`, `ysip` linewise).
+
+### Actions on the command line
+
+Every action and alias is also a command of the one command line
+(`docs/keybindings.md` "The command line"), named as a binding names it:
+`action:<id>` (`action:foldOpen`, `action:hover`) and `alias:<id>`
+(`alias:deleteChar`). Its title and English name are its entry's own
+(`defineAction` and `defineAlias` take `title` and `english`, as
+`defineEx` does), so the line, its completion and `--help` say what the
+entry says, and an entry with none does not typecheck. The line lists
+them with the keys their entries are bound to now.
+
+- **It runs as its key would, in the mode the line was opened in**
+  (`ex/parse.ts` `actionLine`, `ChangeContext.runEx`): through the
+  parser (`parser.ts` `pressAction`), so one that takes characters (`q`,
+  `@`, `m`, `r`, `ds`) waits for them as after its key, one that takes a
+  line opens it, `.` repeats what it changed, and an alias types its keys
+  as DevHub's own. From visual mode `:` keeps the selection for it (the
+  line starts with `'<,'>`, and visual mode is not left), so
+  `'<,'>action:visualOtherEnd` acts there; a count before `:` (`3:`, the
+  line `.,.+2`) is its count. No other range, and no argument, is taken
+  (E481, E488).
+- **One of another mode's is disabled**: an action bound in visual mode
+  only (`action:visualOtherEnd`) is a disabled item on a line opened in
+  normal mode, and one of normal mode's on a line from visual mode, its
+  details saying why; run all the same, it is refused saying so
+  (`registry.ts` `actionRefusal`). Where there is no Editor every one is
+  disabled, as the ex commands are.
+- **Not on the line**: `action:exCommandLine` (`:` itself: from the line
+  it would only open the line again; `NOT_ON_THE_LINE`,
+  `model/commandLineEntries.ts`); the motions, text objects and operators,
+  which are the key grammar's parts (a target, or what waits for one),
+  not acts of their own (the shifted and CTRL cursor keys too, which are
+  more keys of the motions they stand for); insert mode's actions (`defineInsertAction`),
+  which act on what is being typed, where no line is open (`<C-o>:` runs
+  the line in normal mode); and a code view's (`view/mode.ts`), whose
+  registry has no `:`.
 
 ## Multiple cursors
 
@@ -1126,6 +1165,11 @@ items, so a key and an item are one command (`model/fileTreeCommands.ts`,
 `page/fileTree/tree.ts`). Each acts on the cursor's row (a right-click
 puts the cursor there first; below the rows, on the root). The tree has
 one cursor and no selection of several rows, so each acts on one row.
+They are commands of the one command line too: `:` in the tree's window
+opens the Editor's line over it, which names each (`files:copy`) with its
+keys and runs it on the cursor's row as its key would; on a line opened
+anywhere else each is a disabled item saying why, and refused so
+(`page/lineCompletion.ts`, `fileTreeLine`).
 
 | Command                  | Keys (defaults)                                     | Does                                                                   |
 | ------------------------ | --------------------------------------------------- | ---------------------------------------------------------------------- |
@@ -1570,7 +1614,9 @@ says, `[` `]`), `<Up>` `<Down>` (keeping the column the cursor wants),
 `b` / `w`), `<C-Left>` `<C-Right>` (a WORD, `B` / `W`), `<PageUp>`
 `<PageDown>` and `<S-Up>` `<S-Down>` (a page, the cursor kept in the
 window) (`core/insert/move.ts`). Normal and visual mode have the shifted
-and CTRL ones too (`core/actions/cursorKeys.ts`). A Mac's Option+arrow is
+and CTRL ones too, as Vim's are, as more keys of the motions and the
+scroll they stand for (`w` `b` `W` `B` `gg` `G`, `<PageUp>` `<PageDown>`),
+so an operator takes them as it takes those. A Mac's Option+arrow is
 `<M-Left>` whatever `mac_option_is_meta` says, since an arrow types no
 character (`monaco/keys.ts`), and is `<C-Left>`'s WORD move, as MacVim's;
 `Cmd+Option+Down` is decision 7's `<D-M-Down>`. There is no select mode

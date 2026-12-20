@@ -13,7 +13,7 @@ import type {
 import { clockTime } from "./OrchestratorGitHub";
 import { MODES } from "../../model/orchestratorModes";
 import type { StatusItem } from "../statusBar/registry";
-import { shellBridge } from "../window/bridge";
+import { runCommandLine } from "../window/runCommandLine";
 import { usageWindowWords } from "../components/sidebar/usageRow";
 
 /** Why saving is on, when the usage readout turned it on: one quiet line. */
@@ -88,8 +88,8 @@ export function useModeStatus(board: OrchestratorBoardWire): StatusItem {
       chosen: current,
       choose: (id) => {
         const chosen = MODES.find((one) => one.mode === id);
-        if (chosen !== undefined)
-          void shellBridge().setOrchestratorMode(chosen.mode);
+        // Its command (`orchestrator_full` …), as the line runs it.
+        if (chosen !== undefined) runCommandLine(`orchestrator_${chosen.mode}`);
       },
     },
   };

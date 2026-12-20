@@ -63,7 +63,8 @@ import {
   type JumpLocation,
   type Pending,
 } from "./pending";
-import { parseExLine, resolveCommand } from "./ex/dispatch";
+import { actionLine, parseExLine, resolveCommand } from "./ex/dispatch";
+import type { ActionLine } from "./ex/parse";
 import { lastSearch, searchHistory } from "./search";
 import type { CmdlineEnv } from "./cmdline";
 import { OptionStore } from "./optionStore";
@@ -97,7 +98,9 @@ import type {
   ObjectKind,
   Target,
 } from "./parser";
-import type { MotionEntry, Registry } from "./registry";
+import { parseKeys } from "./keys";
+import { keymapMode } from "./modes";
+import { actionRefusal, type MotionEntry, type Registry } from "./registry";
 import {
   afterGrapheme,
   blockBetween,
@@ -628,6 +631,8 @@ class Run
     }
     // What this command did so far goes first, so the ex command sees it.
     finish(this, this.core);
+    const action = actionLine(line);
+    if (action !== undefined) return this.pressAction(action);
     const depth = (exDepth.get(this.core) ?? 0) + 1;
     exDepth.set(this.core, depth);
     let ok: boolean;
@@ -638,6 +643,60 @@ class Run
     }
     if (!ok) this.failed = true;
     return ok;
+  }
+  /**
+   * A line naming an action (`action:<id>`): the action, as its key would
+   * run in this mode (`docs/editor.md` "Actions on the command line"); one
+   * that is not, or not of this mode, fails saying why.
+   */
+  private pressAction(action: ActionLine): boolean {
+    const fail = (why: string) => {
+      this.error(why);
+      return false;
+    };
+    if ("error" in action) return fail(action.error);
+    const name = `${action.kind}:${action.id}`;
+    const { registry } = this.services;
+    const entry =
+      action.kind === "action"
+        ? registry.findAction(action.id)
+        : registry.findAlias(action.id);
+    if (entry === undefined)
+      return fail(`E492: そのコマンドはありません: ${name}`);
+    const mode = keymapMode(this.core.mode);
+    const refused =
+      mode === "normal" || mode === "visual"
+        ? actionRefusal(entry, mode)
+        : "ノーマルモードで使う操作です";
+    if (refused !== undefined) return fail(`${name}: ${refused}`);
+    if (entry.kind === "alias") {
+      // Its keys, typed as DevHub's own after the count, as its key's are.
+      const typed = this.feedKeys(
+        [
+          ...(action.count === undefined ? [] : [...String(action.count)]),
+          ...parseKeys(entry.to),
+        ],
+        { noremap: true },
+      );
+      if (!typed) this.failed = true;
+      return typed;
+    }
+    const chars = entry.chars;
+    const recording = this.core.recording !== undefined;
+    const outcome = this.core.pressAction(
+      {
+        kind: "action",
+        id: entry.id,
+        chars:
+          typeof chars === "function"
+            ? (got) => chars({ recording, chars: got })
+            : (chars ?? 0),
+        ...(entry.line === undefined ? {} : { line: entry.line }),
+      },
+      action.count,
+    );
+    if (outcome.failed) this.failed = true;
+    return !outcome.failed;
   }
   private runLine(line: string, depth: number): boolean {
     const commands = parseExLine(line, this.services.registry);

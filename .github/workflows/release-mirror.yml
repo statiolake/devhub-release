@@ -1,0 +1,227 @@
+name: Release mirror
+
+# Publishes this repository's `main` to its public mirror, `<repository>-release`,
+# as a snapshot: the mirror's `main` gets one new commit whose tree is exactly
+# this `main`'s tree, nothing added, removed or rewritten, on top of the
+# mirror's own history. This repository's history is not copied. See
+# docs/release-mirror.md.
+#
+#   Check the secrets ──> Scan for secrets ──> Scan for denied identifiers ──> Commit and push
+#
+# On every push to `main`, and at 00:00 JST every day (15:00 UTC), or by hand.
+# A run whose tree is already the mirror's commits nothing.
+#
+# The mirror holds this same file. There, `github.repository` ends in
+# `-release` and the job does nothing: the mirror is never mirrored. That is
+# the one place a workflow asks which repository it is in, and the mirror's
+# name is derived from this one's, never written here.
+#
+# Two secrets, both required; a run without either fails, saying so:
+#
+# - DEVHUB_RELEASE_DEPLOY_KEY, the private half of an SSH deploy key with
+#   write access on the mirror alone. The push goes over SSH with it, to a
+#   pinned github.com host key. A push with a deploy key, unlike one with
+#   GITHUB_TOKEN, starts the mirror's own workflows: CI runs there on each
+#   snapshot (docs/ci.md).
+# - DEVHUB_RELEASE_DENYLIST, identifiers that must never be published, one
+#   per line. It is not in the tree, which would publish what it protects.
+#   A tree that holds any of them, in a file or a path, ignoring case, is not
+#   pushed, and the log names only where.
+on:
+  push:
+    branches: [main]
+  schedule:
+    # 15:00 UTC = 00:00 JST.
+    - cron: "0 15 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # One snapshot at a time: two would race for the mirror's `main`, and the
+  # later one's push would be refused.
+  group: release-mirror
+  cancel-in-progress: false
+
+env:
+  # gitleaks' own release, pinned by version and by the sha256 its
+  # checksums file states for the Linux x64 tarball.
+  GITLEAKS_VERSION: "8.24.3"
+  GITLEAKS_SHA256: "9991e0b2903da4c8f6122b5c3186448b927a5da4deef1fe45271c3793f4ee29c"
+
+jobs:
+  snapshot:
+    name: "Publish: snapshot to the public mirror"
+    if: ${{ !endsWith(github.repository, '-release') }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      MIRROR: ${{ github.repository }}-release
+      OWNER: ${{ github.repository_owner }}
+      OWNER_ID: ${{ github.repository_owner_id }}
+    steps:
+      - name: Check the secrets
+        env:
+          DEPLOY_KEY: ${{ secrets.DEVHUB_RELEASE_DEPLOY_KEY }}
+          DENYLIST: ${{ secrets.DEVHUB_RELEASE_DENYLIST }}
+        run: |
+          missing=0
+          if [ -z "$DEPLOY_KEY" ]; then
+            echo "::error::The secret DEVHUB_RELEASE_DEPLOY_KEY is not set, so nothing can be pushed to $MIRROR. Create it as docs/release-mirror.md says." >&2
+            missing=1
+          fi
+          if [ -z "$DENYLIST" ]; then
+            echo "::error::The secret DEVHUB_RELEASE_DENYLIST is not set, so the tree cannot be checked for identifiers that must not be published, and nothing is pushed to $MIRROR. Create it as docs/release-mirror.md says." >&2
+            missing=1
+          fi
+          exit "$missing"
+
+      - name: Check out source
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+          persist-credentials: false
+
+      # Every file of the snapshot, as it will be published, against gitleaks'
+      # rules (.gitleaks.toml allows only exact test values). Anything found
+      # stops the run before the mirror is touched.
+      - name: Scan the snapshot for secrets
+        run: |
+          set -euo pipefail
+          bin="$RUNNER_TEMP/gitleaks"
+          mkdir -p "$bin"
+          curl -fsSL -o "$bin/gitleaks.tar.gz" \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+          echo "$GITLEAKS_SHA256  $bin/gitleaks.tar.gz" | sha256sum --check --strict
+          tar -xzf "$bin/gitleaks.tar.gz" -C "$bin" gitleaks
+          tree="$RUNNER_TEMP/snapshot"
+          mkdir -p "$tree"
+          git archive --format=tar HEAD | tar -x -C "$tree"
+          # `git archive` honours export-ignore; the snapshot is the commit's
+          # whole tree, so the two must list the same files.
+          diff <(git -c core.quotePath=false ls-tree -r --name-only HEAD | sort) <(cd "$tree" && find . -type f -o -type l | sed 's|^\./||' | sort)
+          if ! "$bin/gitleaks" dir "$tree" --config .gitleaks.toml --redact --no-banner --exit-code 1; then
+            echo "::error::gitleaks found something that looks like a secret in this tree (above, redacted). Nothing was pushed to $MIRROR. Remove it from main, or, if it is test data, add its exact value to .gitleaks.toml." >&2
+            exit 1
+          fi
+
+      # The tree, file contents and paths, against identifiers that must never
+      # be published (usernames, machine names, ...). The list is a secret and
+      # never printed: each entry is masked, and a hit is reported by file and
+      # line number only, never by what matched (a mask is exact, and a hit in
+      # another case would not be hidden by it).
+      - name: Scan the snapshot for denied identifiers
+        env:
+          DENYLIST: ${{ secrets.DEVHUB_RELEASE_DENYLIST }}
+        run: |
+          set -euo pipefail
+          list="$RUNNER_TEMP/denylist"
+          # One fixed string per line, trimmed. A blank line would match every
+          # line of every file, so none is kept.
+          printf '%s\n' "$DENYLIST" | tr -d '\r' \
+            | sed -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e '/^$/d' > "$list"
+          while IFS= read -r entry; do
+            echo "::add-mask::$entry"
+          done < "$list"
+          if [ ! -s "$list" ]; then
+            echo "::error::The secret DEVHUB_RELEASE_DENYLIST holds no entry, so the tree cannot be checked, and nothing is pushed to $MIRROR." >&2
+            exit 1
+          fi
+          tree="$RUNNER_TEMP/snapshot"
+          found=0
+          # Where a hit is, by its path relative to the tree, unless the path
+          # itself is on the denylist: that one is reported by its line below.
+          where() {
+            if printf '%s\n' "$1" | grep -qiF -f "$list"; then
+              echo "(a path that is itself on the denylist; see the paths below)"
+            else
+              echo "$1"
+            fi
+          }
+          # Contents: the files that hold any entry (grep: 0 found, 1 none,
+          # anything else an error), then each one's line numbers (`cut`
+          # drops the line itself).
+          grep -rliFZ -f "$list" -- "$tree" > "$RUNNER_TEMP/denied-files" || [ $? -eq 1 ]
+          while IFS= read -r -d '' file; do
+            lines="$(grep -naiF -f "$list" -- "$file" | cut -d: -f1 | paste -sd, -)"
+            echo "::error::$(where "${file#"$tree"/}"), line(s) $lines: holds an identifier on the denylist." >&2
+            found=1
+          done < "$RUNNER_TEMP/denied-files"
+          # Symbolic links: their targets are published as they are.
+          while IFS= read -r -d '' link; do
+            if readlink -- "$link" | grep -qiF -f "$list"; then
+              echo "::error::$(where "${link#"$tree"/}"): the symbolic link's target holds an identifier on the denylist." >&2
+              found=1
+            fi
+          done < <(find "$tree" -type l -print0)
+          # Paths: by their line in the sorted listing, since the path itself
+          # holds what matched.
+          git -c core.quotePath=false ls-tree -r --name-only HEAD | sort > "$RUNNER_TEMP/paths"
+          grep -niF -f "$list" "$RUNNER_TEMP/paths" | cut -d: -f1 > "$RUNNER_TEMP/denied-paths" || [ $? -eq 1 ]
+          if [ -s "$RUNNER_TEMP/denied-paths" ]; then
+            echo "::error::The path(s) on line(s) $(paste -sd, - < "$RUNNER_TEMP/denied-paths") of \`git ls-tree -r --name-only HEAD | sort\` hold an identifier on the denylist." >&2
+            found=1
+          fi
+          if [ "$found" -ne 0 ]; then
+            echo "::error::Nothing was pushed to $MIRROR. Remove the identifiers above from main (CLAUDE.md, \"公開\")." >&2
+            exit 1
+          fi
+          echo "No identifier on the denylist ($(wc -l < "$list") entries) is in the tree."
+
+      # The deploy key, from a file only the runner's user can read, removed
+      # by the last step whatever happens. github.com is known by its
+      # published host keys alone: no other known_hosts is read, and an
+      # unknown or changed key is refused.
+      - name: Set up the deploy key
+        env:
+          DEPLOY_KEY: ${{ secrets.DEVHUB_RELEASE_DEPLOY_KEY }}
+        run: |
+          set -euo pipefail
+          ssh_dir="$RUNNER_TEMP/mirror-ssh"
+          (umask 077 && mkdir -p "$ssh_dir" && printf '%s\n' "$DEPLOY_KEY" | tr -d '\r' > "$ssh_dir/key")
+          chmod 600 "$ssh_dir/key"
+          # https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/githubs-ssh-key-fingerprints
+          # SHA256:+DiY3wvvV6TuJJhbpZisF/zLDA0zPMSvHdkr4UvCOqU (Ed25519)
+          # SHA256:p2QAMXNIC1TJYWeIOttrVc98/R1BUFWu3/LiyKgUfQM (ECDSA)
+          # SHA256:uNiVztksCsDhcc0u9e8BujQXVUpKZIDTMczCvj3tD2s (RSA)
+          cat > "$ssh_dir/known_hosts" <<'HOSTS'
+          github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl
+          github.com ecdsa-sha2-nistp256 AAAAE2VjZHNhLXNoYTItbmlzdHAyNTYAAAAIbmlzdHAyNTYAAABBBEmKSENjQEezOmxkZMy7opKgwFB9nkt5YRrYMjNuG5N87uRgg6CLrbo5wAdT/y6v0mKV0U2w0WZ2YB/++Tpockg=
+          github.com ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABgQCj7ndNxQowgcQnjshcLrqPEiiphnt+VTTvDP6mHBL9j1aNUkY4Ue1gvwnGLVlOhGeYrnZaMgRK6+PKCUXaDbC7qtbW8gIkhL7aGCsOr/C56SJMy/BCZfxd1nWzAOxSDPgVsmerOBYfNqltV9/hWCqBywINIR+5dIg6JTJ72pcEpEjcYgXkE2YEFXV1JHnsKgbLWNlhScqb2UmyRkQyytRLtL+38TGxkxCflmO+5Z8CSSNY7GidjMIZ7Q4zMjA2n1nGrlTDkzwDCsw+wqFPGQA179cnfGWOWRVruj16z6XyvxvjJwbz0wQZ75XK5tKSb7FNyeIEs4TT4jk+S4dhPeAUC5y+bDYirYgM4GC7uEnztnZyaVWQ7B381AK4Qdrwt51ZqExKbQpTUNn+EjqoTwvqNj4kqx5QUCI0ThS/YkOxJCXmPUWZbhjpCg56i+2aB6CmK2JGhn57K5mj0MNdBXA4/WnwH6XoPWJzK5Nyu2zB3nAZp+S5hpQs+p1vN1/wsjk=
+          HOSTS
+          echo "GIT_SSH_COMMAND=ssh -F /dev/null -i $ssh_dir/key -o IdentitiesOnly=yes -o UserKnownHostsFile=$ssh_dir/known_hosts -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o BatchMode=yes" >> "$GITHUB_ENV"
+          echo "MIRROR_SSH_DIR=$ssh_dir" >> "$GITHUB_ENV"
+
+      - name: Commit and push the snapshot
+        run: |
+          set -euo pipefail
+          url="git@github.com:$MIRROR.git"
+          if ! git fetch --no-tags --depth=1 "$url" refs/heads/main:refs/remotes/mirror/main; then
+            echo "::error::$MIRROR has no main branch, or the deploy key cannot read it (is it added to $MIRROR, with write access?). A snapshot is added on top of the mirror's history, so main must exist there first (docs/release-mirror.md)." >&2
+            exit 1
+          fi
+          tree="$(git rev-parse 'HEAD^{tree}')"
+          parent="$(git rev-parse refs/remotes/mirror/main)"
+          if [ "$(git rev-parse "$parent^{tree}")" = "$tree" ]; then
+            echo "$MIRROR's main already has this tree ($tree); nothing to publish." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # The snapshot is the repository owner's, under their GitHub noreply
+          # address: no personal address is published, and it counts as theirs.
+          export GIT_AUTHOR_NAME="$OWNER"
+          export GIT_AUTHOR_EMAIL="$OWNER_ID+$OWNER@users.noreply.github.com"
+          export GIT_COMMITTER_NAME="$GIT_AUTHOR_NAME"
+          export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
+          message="Snapshot of $(TZ=Asia/Tokyo date +%F)"
+          commit="$(git commit-tree "$tree" -p "$parent" -m "$message")"
+          # Never forced: a mirror whose main moved since the fetch refuses
+          # the push, and the run fails instead of dropping that commit.
+          git push "$url" "$commit:refs/heads/main"
+          echo "Published $commit (\"$message\", tree $tree) to $MIRROR's main." | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove the deploy key and the denylist
+        if: always()
+        run: |
+          rm -rf "$RUNNER_TEMP/mirror-ssh"
+          rm -f "$RUNNER_TEMP/denylist" "$RUNNER_TEMP/denied-files" "$RUNNER_TEMP/denied-paths" "$RUNNER_TEMP/paths"

@@ -10,10 +10,10 @@
 
 import { implementation } from "../actions/definition";
 import { diagnosticFloat, diagnosticsList } from "../actions/diagnostic";
-import { nextLine, previousLine } from "../actions/gui";
 import { insertColumnOne } from "../actions/insertEntry";
 import { changeOlder } from "../actions/jumps";
 import { putAfterCursorEnd } from "../actions/put";
+import { down, up } from "../motions/char";
 import { nextDiagnostic, previousDiagnostic } from "../motions/diagnostic";
 import { localDeclaration } from "../motions/searchWord";
 import { formatKeepOperator, formatOperator } from "../operators/format";
@@ -28,8 +28,8 @@ export const VIM_DISPLACED_ENTRIES: readonly Entry[] = [
   { ...diagnosticsList, keys: [] },
   { ...insertColumnOne, keys: ["gI"] },
   { ...implementation, keys: [] },
-  { ...nextLine, keys: ["<C-n>"] },
-  { ...previousLine, keys: ["<C-p>"] },
+  { ...down, keys: [...down.keys, "<C-n>"] },
+  { ...up, keys: [...up.keys, "<C-p>"] },
   { ...nextDiagnostic, keys: ["]d"] },
   { ...previousDiagnostic, keys: ["[d"] },
   { ...formatOperator, keys: ["gq"] },

@@ -34,7 +34,7 @@ import { findMatch, lastSearch, patternMatchCase, regexError } from "../search";
 import { lastSubstitute } from "./commands/substitute";
 import type { Address, ParsedCommand, ParsedRange } from "./parse";
 
-export { lineStart, parseExCommand, parseExLine } from "./parse";
+export { actionLine, lineStart, parseExCommand, parseExLine } from "./parse";
 export type { ParsedCommand } from "./parse";
 
 export interface Span {

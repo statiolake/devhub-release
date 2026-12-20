@@ -12,6 +12,8 @@ import { defineAction } from "../registry";
 
 export const hover = defineAction({
   id: "hover",
+  title: "カーソル位置の情報を表示",
+  english: "Show Hover",
   keys: ["K", "gh"],
   run(ctx) {
     if (ctx.floats.focus()) return;

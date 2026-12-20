@@ -56,6 +56,8 @@ import {
 } from "../../model/paneCommands.js";
 import { electron } from "../electron.js";
 import { type TerminalAccess } from "../../model/terminalModes.js";
+import { type BrowserMode } from "../../model/browserModes.js";
+import { type BrowserFileSending } from "../../model/browserFiles.js";
 import { isModifierEvent, readKey } from "../../model/vimKeys.js";
 import {
 	extensionCommandOf,
@@ -146,6 +148,10 @@ export interface ChordHost {
 	browserTakeOver(workspaceId: string): void;
 	/** Agents' access to the browser, on or off. */
 	toggleBrowserAgents(workspaceId: string): void;
+	/** What the Workspace's Agents may do with its browser, as chosen. */
+	setBrowserMode(workspaceId: string, mode: BrowserMode): void;
+	/** How Agents' files go to the Workspace's browser pages, as chosen. */
+	setBrowserFileSending(workspaceId: string, sending: BrowserFileSending): void;
 	/** Whether Agents' files go to pages as the person approves each time, or as the Agent says. */
 	toggleBrowserFileSending(workspaceId: string): void;
 	/** Agents' access to the Workspace's terminals, Off or on again. */
@@ -205,6 +211,8 @@ export interface ChordHost {
 	dismissAlert(): void;
 	/** Put up the notification history, every one marked seen. */
 	openNotificationHistory(): void;
+	/** Every notification gone from the history, as its すべて消す does. */
+	clearNotificationHistory(): void;
 	/**
 	 * Zoom every Agent pane's text one step, or forget the zoom.
 	 *
@@ -223,6 +231,8 @@ export interface ChordHost {
 	runExtensionCommand(command: ExtensionCommand, args: readonly string[]): void;
 	/** Something a key could not do, said where the person sees it. */
 	reportKeyFailure(text: string): void;
+	/** A key's command that settled later and failed: said where the person sees it. */
+	reportFailure(error: unknown): void;
 	/**
 	 * Back or Forward through the places the window has shown — `Cmd+Q ,`
 	 * and `Cmd+Q .` (`navigate_back` / `navigate_forward`).
@@ -291,6 +301,12 @@ export interface ChordHost {
 	quit(): void;
 	/** The Orchestrator's recheck of every escalation and its plan. */
 	recheckOrchestrator(): void;
+	/**
+	 * The Orchestrator started, as the board's button starts it: settles
+	 * once it has, rejected with why it did not (a line, a button waits for
+	 * it; a key's failure is said by `reportFailure`).
+	 */
+	startOrchestrator(): Promise<void>;
 	/** タスクを削除… / タスクとワークツリーを削除… (`taskDeletion.ts`): asked first. */
 	deleteTask(taskId: number, worktree: boolean): void;
 	/** The Orchestrator screen, its request composer open. */
@@ -394,27 +410,44 @@ function isModifierCode(code: string): boolean {
 /** What running a command came to: it acted, had nothing to act on, or its owner declined the key. */
 export type CommandOutcome = "done" | "nothing" | "declined";
 
+/**
+ * What running a command came to, and, for one whose act settles later
+ * (`startOrchestrator`), that act: resolved once done, rejected with why
+ * it failed.
+ */
+export interface CommandRan {
+	readonly outcome: CommandOutcome;
+	readonly settled?: Promise<void>;
+}
+
 function perform(
 	host: ChordHost,
 	effect: ChordEffect,
 	reason?: "explicit",
-): CommandOutcome {
+): CommandRan {
 	if (effect.kind === "terminal-zoom")
 		// Main declines a zoom while a question is up: the key travels on.
-		return host.terminalZoom(effect.direction) ? "done" : "declined";
+		return {
+			outcome: host.terminalZoom(effect.direction) ? "done" : "declined",
+		};
 	if (effect.kind === "browser")
-		return host.browserCommand(effect.workspaceId, effect.command)
-			? "done"
-			: "declined";
-	performEffect(host, effect, reason);
-	return "done";
+		return {
+			outcome: host.browserCommand(effect.workspaceId, effect.command)
+				? "done"
+				: "declined",
+		};
+	const settled = performEffect(host, effect, reason);
+	return settled === undefined
+		? { outcome: "done" }
+		: { outcome: "done", settled };
 }
 
+/** Do `effect`; what settles later is returned (`CommandRan.settled`). */
 function performEffect(
 	host: ChordHost,
 	effect: Exclude<ChordEffect, { kind: "terminal-zoom" | "browser" }>,
 	reason?: "explicit",
-): void {
+): Promise<void> | undefined {
 	switch (effect.kind) {
 		case "select-context": {
 			const why = effect.reason ?? reason;
@@ -430,6 +463,12 @@ function performEffect(
 			return;
 		case "toggle-browser-agents":
 			host.toggleBrowserAgents(effect.workspaceId);
+			return;
+		case "set-browser-mode":
+			host.setBrowserMode(effect.workspaceId, effect.mode);
+			return;
+		case "set-browser-file-sending":
+			host.setBrowserFileSending(effect.workspaceId, effect.sending);
 			return;
 		case "toggle-browser-file-sending":
 			host.toggleBrowserFileSending(effect.workspaceId);
@@ -487,6 +526,9 @@ function performEffect(
 			return;
 		case "open-notification-history":
 			host.openNotificationHistory();
+			return;
+		case "clear-notification-history":
+			host.clearNotificationHistory();
 			return;
 		case "close-agent":
 			host.closeAgent(effect.agentId);
@@ -584,6 +626,8 @@ function performEffect(
 		case "orchestrator-recheck":
 			host.recheckOrchestrator();
 			return;
+		case "orchestrator-start":
+			return host.startOrchestrator();
 		case "delete-task":
 			host.deleteTask(effect.taskId, effect.worktree);
 			return;
@@ -638,52 +682,75 @@ export function runCommand(
 	args: readonly string[] = [],
 	reason?: "explicit",
 ): boolean {
-	return commandOutcome(host, commandId, args, reason) === "done";
+	return said(host, commandRan(host, commandId, args, reason)) === "done";
 }
 
-function commandOutcome(
+/**
+ * `runCommand` for a caller that waits for the act (the command line, a
+ * button): what it came to, with the act to wait for, whose failure is
+ * the caller's to say.
+ */
+export function runCommandSettled(
+	host: ChordHost,
+	commandId: string,
+	args: readonly string[] = [],
+	reason?: "explicit",
+): CommandRan {
+	return commandRan(host, commandId, args, reason);
+}
+
+/** A failure of what settles later, said: nobody waits for a key's. */
+function said(host: ChordHost, ran: CommandRan): CommandOutcome {
+	ran.settled?.catch((error: unknown) => {
+		host.reportFailure(error);
+	});
+	return ran.outcome;
+}
+
+function commandRan(
 	host: ChordHost,
 	commandId: string,
 	args: readonly string[],
 	reason?: "explicit",
-): CommandOutcome {
+): CommandRan {
 	const extension = extensionCommandOf(commandId);
 	if (extension !== undefined) {
 		host.runExtensionCommand(extension, args);
-		return "done";
+		return { outcome: "done" };
 	}
 	if (isPaneCommandName(commandId)) {
 		// `pane` / `term`: the words are the command's (`model/paneCommands.ts`).
 		host.runPaneCommand(commandId, args);
-		return "done";
+		return { outcome: "done" };
 	}
 	if (!isBoundCommandId(commandId)) {
 		// The Editor's commands are bound in its modes and run there; any
 		// other name is none DevHub has. Said, never dropped.
 		host.reportKeyFailure(`${commandId} は DevHub のコマンドではありません`);
-		return "nothing";
+		return { outcome: "nothing" };
 	}
 	// Before the first projection there is no model to resolve against, and a
 	// command that arrives then has nothing to act on.
 	const snapshot = host.snapshot();
-	if (!snapshot) return "nothing";
+	if (!snapshot) return { outcome: "nothing" };
 	if (isPageCommandId(commandId)) {
 		// The Workspace in view's, where the Editor's chord would go.
 		const effect = resolveChord("show_editor", snapshot);
-		if (effect?.kind !== "show-workspace-page") return "nothing";
+		if (effect?.kind !== "show-workspace-page") return { outcome: "nothing" };
 		host.showPage(effect.workspaceId, pageCommandRepository(commandId));
-		return "done";
+		return { outcome: "done" };
 	}
 	const effect = resolveChord(commandId, snapshot);
 	// A browser command's keys are the page's too (Esc, Alt+arrows): when the
 	// browser has nothing to do with one, it travels on to the page.
-	if (!effect) return isBrowserCommand(commandId) ? "declined" : "nothing";
+	if (!effect)
+		return { outcome: isBrowserCommand(commandId) ? "declined" : "nothing" };
 	return perform(host, effect, reason);
 }
 
 /** Run what a binding names, with its arguments. */
 export function runBinding(host: ChordHost, binding: Binding): CommandOutcome {
-	return commandOutcome(host, binding.command, binding.args);
+	return said(host, commandRan(host, binding.command, binding.args));
 }
 
 /**

@@ -56,6 +56,8 @@ import { isVisual } from "../cursors";
 
 export const guiPaste = defineAlias({
   id: "guiPaste",
+  title: "貼り付け",
+  english: "Paste",
   keys: [onMac("<D-v>"), ACT_KEYS.paste],
   modes: ["normal", "visual"],
   to: '"+P',
@@ -92,6 +94,8 @@ export const guiPasteInsert = defineInsertAction({
 
 export const guiSelectAll = defineAction({
   id: "guiSelectAll",
+  title: "すべて選択",
+  english: "Select All",
   keys: [onMac("<D-a>"), ACT_KEYS.selectAll],
   modes: ["normal", "visual"],
   run(ctx) {
@@ -110,6 +114,8 @@ export const guiSelectAll = defineAction({
 
 export const guiWrite = defineAction({
   id: "guiWrite",
+  title: "ファイルを保存",
+  english: "Save File",
   // The Mac's `<D-s>` in normal mode is the last picker again
   // (`pickers.ts`); insert mode's runs this by `<Save>`.
   keys: [
@@ -125,25 +131,13 @@ export const guiWrite = defineAction({
 
 export const guiSearch = defineAlias({
   id: "guiSearch",
+  title: "検索",
+  english: "Search",
   // The Mac's `<D-f>` in normal mode is live grep (`pickers.ts`); insert
   // mode's runs this by `<Find>`.
   keys: [{ keys: "<D-f>", in: ["visual"], on: ["mac"] }, ACT_KEYS.find],
   modes: ["normal", "visual"],
   to: "/",
-});
-
-export const nextLine = defineAlias({
-  id: "nextLine",
-  keys: [],
-  modes: ["normal", "visual"],
-  to: "j",
-});
-
-export const previousLine = defineAlias({
-  id: "previousLine",
-  keys: [],
-  modes: ["normal", "visual"],
-  to: "k",
 });
 
 // ---- copy, cut -------------------------------------------------------------------
@@ -178,6 +172,8 @@ function copied(ctx: ChangeContext): RegisterValue {
 
 export const guiCopy = defineAction({
   id: "guiCopy",
+  title: "コピー",
+  english: "Copy",
   keys: [onMac("<D-c>"), ACT_KEYS.copy],
   modes: ["normal", "visual"],
   run(ctx) {
@@ -187,6 +183,8 @@ export const guiCopy = defineAction({
 
 export const guiCut = defineAction({
   id: "guiCut",
+  title: "切り取り",
+  english: "Cut",
   keys: [onMac("<D-x>"), ACT_KEYS.cut],
   modes: ["normal", "visual"],
   run(ctx) {

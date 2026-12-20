@@ -1,0 +1,19 @@
+# The secret scan every snapshot of this tree passes before it is published
+# (`.github/workflows/release-mirror.yml`, docs/release-mirror.md): gitleaks'
+# own rules, and nothing else.
+#
+# What is allowed below is test data that only looks like a secret, each
+# value written out whole. Nothing is allowed by file or by path: a real
+# secret added beside a fixture is still found. A new false positive is
+# added here as its exact value, after checking it is one.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Test fixtures that only look like secrets"
+regexes = [
+  '''^0123456789abcdef0123$''',
+  '''^sk-live-0123456789abcdef0123456789$''',
+  '''^s3cret-api-key$''',
+  '''^ghp_abcdefghijklmnopqrstuvwxyz0123456789$''',
+]

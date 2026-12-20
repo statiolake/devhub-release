@@ -61,7 +61,6 @@ import {
 	type EndedConversationWire,
 } from "../ipc/contract.js";
 import type { FileTreeCommandsWire } from "../ipc/extensionManifest.js";
-import type { LineAnswer } from "../model/commandLine.js";
 import type { AppOutcome } from "../ipc/appShell.js";
 import type { EmbedFileWire } from "../ipc/conversation.js";
 import type { TrustAnswerWire } from "../ipc/trust.js";
@@ -78,6 +77,7 @@ import {
 	appearanceBridge,
 	attachContainer,
 	closeWorkspace,
+	commandRunBridge,
 	continueAgent,
 	focusSurface,
 	on,
@@ -154,12 +154,7 @@ function onEditorTheme(listener: (theme: EditorThemeWire) => void) {
 const commandLine: CommandLineBridge = {
 	commandLineNow: () =>
 		ipcRenderer.invoke(CHANNELS.commandLineNow) as Promise<CommandLineNowWire>,
-	runCommandLine: (line, said) =>
-		ipcRenderer.invoke(
-			CHANNELS.runCommandLine,
-			line,
-			said === true,
-		) as Promise<LineAnswer | null>,
+	...commandRunBridge(),
 	onCommandLineHistory: (listener) =>
 		onCurrent<readonly string[]>(
 			CHANNELS.getCommandLineHistory,

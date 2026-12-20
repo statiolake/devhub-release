@@ -18,24 +18,34 @@ export async function download(
   url,
   wait = (ms) => new Promise((r) => setTimeout(r, ms)),
 ) {
+  const got = await tryDownload(label, url, wait);
+  if ("bytes" in got) return got.bytes;
+  console.error(`${label}: ${url} ${got.said}`);
+  process.exit(1);
+}
+
+/**
+ * The body of `url` as `{ bytes }`, or `{ said }`: why there is none, for a
+ * caller that has somewhere else to go and says so.
+ */
+export async function tryDownload(
+  label,
+  url,
+  wait = (ms) => new Promise((r) => setTimeout(r, ms)),
+) {
   for (let attempt = 1; ; attempt += 1) {
     let said;
     try {
       const response = await fetch(url);
-      if (response.ok) return Buffer.from(await response.arrayBuffer());
+      if (response.ok)
+        return { bytes: Buffer.from(await response.arrayBuffer()) };
       said = `answered ${response.status} ${response.statusText}`;
-      if (response.status < 500) return fail(label, url, said);
+      if (response.status < 500) return { said };
     } catch (error) {
       said = `could not be reached (${error.cause?.code ?? error.message})`;
     }
-    if (attempt === ATTEMPTS)
-      return fail(label, url, `${said}, ${ATTEMPTS} times`);
+    if (attempt === ATTEMPTS) return { said: `${said}, ${ATTEMPTS} times` };
     console.error(`${label}: ${url} ${said}; asking again`);
     await wait(2_000 * 2 ** (attempt - 1));
   }
-}
-
-function fail(label, url, said) {
-  console.error(`${label}: ${url} ${said}`);
-  process.exit(1);
 }

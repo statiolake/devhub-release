@@ -30,6 +30,8 @@ function languageProbe(): {
 } {
   const seen: Language[] = [];
   const entry = defineAction({
+    title: "テスト",
+    english: "Test",
     id: "languageProbe",
     keys: ["<F2>"],
     run: (ctx) => {
@@ -356,6 +358,8 @@ describe("ctx.edits (LS6's seam)", () => {
   /** `<F2>` waits for a WorkspaceEdit and gives it to the applier, as `gR` will. */
   function editProbe(pending: FakePending<WorkspaceEdit>) {
     return defineAction({
+      title: "テスト",
+      english: "Test",
       id: "editProbe",
       keys: ["<F2>"],
       run: (ctx) => {

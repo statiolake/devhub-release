@@ -13,8 +13,7 @@
  * to start: main shows it and exits (`ProjectionBridge.failedToStart`).
  */
 
-import { useCallback } from "react";
-import { ShellPageProvider, useShellPage } from "./ShellPageContext";
+import { ShellPageProvider } from "./ShellPageContext";
 import { TitleBar } from "./components/shell/TitleBar";
 import { SurfaceViewport } from "./components/shell/SurfaceViewport";
 import { Waiting } from "./components/shell/SurfaceState";
@@ -29,7 +28,6 @@ export function AppShell() {
 }
 
 function Workbench() {
-  const { dispatch } = useShellPage();
   // What the workbench draws, and nothing else of the Model: a snapshot in
   // which none of it moved draws nothing here.
   const view = useModel(
@@ -47,12 +45,6 @@ function Workbench() {
             sidebarDensity: appearance?.sidebarDensity ?? "compact",
             titleBar: appearance?.titleBar ?? "shown",
           },
-  );
-  const onDispatch = useCallback(
-    (intent: Parameters<typeof dispatch>[0]) => {
-      void dispatch(intent);
-    },
-    [dispatch],
   );
 
   if (view === undefined) {
@@ -90,7 +82,6 @@ function Workbench() {
         canGoForward={view.canGoForward}
         keepAwake={view.keepAwake}
         unreadNotifications={view.unreadNotifications}
-        onDispatch={onDispatch}
       />
       {/* And the same band in the other chrome, where there is no bar to be
           it. The Sidebar's region starts below it, so nothing covers it.

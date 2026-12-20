@@ -194,6 +194,32 @@ describe("sending", () => {
     await waitFor(() => expect(composer()).toHaveValue(""));
   });
 
+  it("sends once when ⌘Return is pressed again before the cleared field is drawn", async () => {
+    let answer: () => void = () => undefined;
+    const actions = fakeActions({
+      send: vi.fn(
+        () =>
+          new Promise<void>((resolve) => {
+            answer = resolve;
+          }),
+      ),
+    });
+    draw(withSession(), actions);
+    type("only once");
+    press("Enter", SEND);
+    // Main has answered and the send is no longer in flight, but the field
+    // cleared is not drawn yet (a slow frame): the press reads it as it was.
+    answer();
+    for (let tick = 0; tick < 5; tick += 1) await Promise.resolve();
+    press("Enter", SEND);
+    expect(actions.send).toHaveBeenCalledOnce();
+    await waitFor(() => expect(composer()).toHaveValue(""));
+    // Words typed again, even the same, are a new message.
+    type("only once");
+    press("Enter", SEND);
+    expect(actions.send).toHaveBeenCalledTimes(2);
+  });
+
   it("leaves Return and Shift+Return to the field, as a new line, and sends nothing", () => {
     const { actions } = draw(withSession());
     type("first line");

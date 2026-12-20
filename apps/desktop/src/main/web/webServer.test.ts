@@ -14,6 +14,10 @@ import { wireParse } from "../../ipc/webWire.js";
 import type { WebConfig } from "../../model/config.js";
 import type { ConversationEvent } from "../../model/conversation.js";
 import { WEB_CALLS } from "./webCalls.js";
+import {
+	NOT_A_PHONE_COMMAND,
+	PHONE_COMMANDS,
+} from "../../model/phoneCommands.js";
 import { WebConversations } from "./webConversations.js";
 import { hostAllowed, startWebServer, type WebServer } from "./webServer.js";
 import {
@@ -61,6 +65,7 @@ beforeEach(() => {
 	asked.length = 0;
 	worked.length = 0;
 	drafts.length = 0;
+	ran.length = 0;
 });
 
 afterEach(async () => {
@@ -81,6 +86,8 @@ async function signIn(base: string): Promise<Response> {
 
 const snapshot = { revision: 3, workspaces: [] };
 const drafts: [string, number[]][] = [];
+/** The commands a phone's line ran. */
+const ran: string[] = [];
 
 async function start(): Promise<string> {
 	const conversations = new WebConversations({
@@ -133,6 +140,10 @@ async function start(): Promise<string> {
 			},
 			devhubLinkText: (link, markdown) =>
 				markdown ? `[the place](${link})` : link,
+			runCommand: (id) => {
+				ran.push(id);
+				return Promise.resolve(null);
+			},
 		},
 		conversations: () => conversations,
 		onPush: (listener) => {
@@ -485,6 +496,37 @@ describe("what is the phone's own, by its stream", () => {
 			).json()) as { value: string };
 		expect((await read(true)).value).toBe("[the place](devhub:agent/A1)");
 		expect((await read(false)).value).toBe("devhub:agent/A1");
+	});
+});
+
+describe("a command from a phone", () => {
+	it("runs only the commands whose act the phone has, named alone", async () => {
+		const base = await start();
+		const run = async (line: string) =>
+			(await (await call(base, "runCommandLine", [line])).json()) as {
+				value: unknown;
+			};
+		expect((await run("orchestrator_start")).value).toBeNull();
+		expect((await run(" add_workspace ")).value).toBeNull();
+		for (const line of [
+			"quit",
+			"terminal_access_full",
+			"orchestrator_start --help",
+			"orchestrator_start; quit",
+			"pane split",
+			"toString",
+		])
+			expect((await run(line)).value).toEqual({
+				kind: "refused",
+				why: NOT_A_PHONE_COMMAND,
+			});
+		expect(ran).toEqual(["orchestrator_start", "add_workspace"]);
+		expect(asked).toEqual([]);
+	});
+
+	it("names each by a call the phone has already", () => {
+		for (const command of Object.values(PHONE_COMMANDS))
+			expect(WEB_CALLS).toContain(command.call);
 	});
 });
 

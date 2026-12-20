@@ -65,6 +65,8 @@ function askName(ctx: ChangeContext, pos: Pos, placeholder: string): void {
 
 export const rename = defineAction({
   id: "rename",
+  title: "シンボルの名前を変更",
+  english: "Rename Symbol",
   keys: ["gR"],
   run(ctx) {
     if (!ctx.features.provides("rename")) {

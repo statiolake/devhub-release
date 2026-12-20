@@ -23,9 +23,12 @@ const IN_LAYER = ":where(#floats) ";
  *   in is never a still for one (`toasts/besidePages.ts`); where no room is
  *   left, the stack itself is moved into the layer (`ToastStack.tsx`);
  * - the floating Sidebar is a region, never moved: the pages are stills
- *   while it is lifted (`ShellDocument.tsx`, `lifted`).
+ *   while it is lifted (`ShellDocument.tsx`, `lifted`);
+ * - a window of its own's notices (`pageNotices/PageNoticesHere.tsx`) are
+ *   drawn only in Settings, the Task Manager and the Token Manager, which
+ *   have no float layer and no live page to hide behind.
  */
-const BESIDE = [".toast-stack", ".region[data-lifted]"];
+const BESIDE = [".toast-stack", ".region[data-lifted]", ".page-notices-here"];
 
 /**
  * The surfaces drawn inside one frame: a float of theirs (`position:
