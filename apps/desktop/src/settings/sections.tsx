@@ -57,7 +57,14 @@ import {
 } from "../model/keybindings";
 import { printKeys, readKey, type Key } from "../model/vimKeys";
 import { FONT_FAMILY_RULE, isValidFontFamily } from "../model/fontFamily";
+import { sshAgentProblem } from "../model/sshKeys";
 import { scratchDailyProblem } from "../model/scratchDay";
+import { SAVE_CLIPBOARD_AS_SECRET } from "../model/secretRef";
+import {
+  AGENT_GRANT_LIST,
+  isBrowserGrant,
+  withGrant,
+} from "../model/browserAccess";
 import {
   DEFAULT_EVENT_PROMPT,
   DEFAULT_GITHUB_INTERVAL,
@@ -215,7 +222,7 @@ export function GeneralSection({
       <Group heading="環境" note={runtime.loginEnvironment}>
         <SwitchRow
           label="ログインシェル"
-          help="ターミナルとエージェントの環境。次回の起動時に反映。"
+          help="DevHub が起動するすべてのプログラム (ターミナル、エージェント、gh や git、言語サーバー) の環境。次回の起動時に反映。"
           checked={config.general.importLoginEnvironment}
           onChange={(importLoginEnvironment) => {
             update({
@@ -411,7 +418,7 @@ export function GeneralSection({
         </Row>
         <Row
           label="待機中の CLI を停止するまでの時間"
-          help="会話は残り、次のメッセージで再開する。0 なら停止しない。"
+          help="会話は残り、次のメッセージで再開する。Claude はプロンプトキャッシュが切れた時点で、これより早く停止する。0 なら停止しない。"
         >
           <NumberField
             label="待機中の CLI を停止するまでの時間"
@@ -462,13 +469,59 @@ export function GeneralSection({
         </Row>
       </Group>
 
+      <Group
+        heading="エージェントの許可の既定"
+        note="どのエージェントもこの値で始まり、そのエージェントのステータスバーの許可の項目で、エージェントごとに変えられる（DevHub を終了するまで）。変えていないエージェントには、ここでの変更がすぐ届く。"
+      >
+        {AGENT_GRANT_LIST.map((one) => {
+          const grant = one.grant;
+          if (isBrowserGrant(grant))
+            return (
+              <SwitchRow
+                key={grant}
+                label={`${one.label}（ブラウザ）`}
+                help={one.hint}
+                checked={config.browser.agentAccess.includes(grant)}
+                onChange={(on) => {
+                  update({
+                    ...config,
+                    browser: {
+                      agentAccess: [
+                        ...withGrant(config.browser.agentAccess, grant, on),
+                      ],
+                    },
+                  });
+                }}
+              />
+            );
+          return (
+            <SwitchRow
+              key={grant}
+              label={one.label}
+              help={one.hint}
+              checked={config.secrets.agentAccess.includes(grant)}
+              onChange={(on) => {
+                update({
+                  ...config,
+                  secrets: {
+                    ...config.secrets,
+                    agentAccess: [
+                      ...withGrant(config.secrets.agentAccess, grant, on),
+                    ],
+                  },
+                });
+              }}
+            />
+          );
+        })}
+      </Group>
+
       <Group heading="Claude の課金: サブスクリプション、次に API キー">
         <SwitchRow
           label="サブスクリプションが上限のとき API キーを使う"
           help={
-            config.claude.api_key_secret === undefined &&
-            config.claude.api_key_env === undefined
-              ? "下でキーを指定しないと切り替わらない。"
+            config.claude.api_keys.length === 0
+              ? "下の API キーを設定ファイルに書かないと切り替わらない。"
               : "SSH ホスト上のエージェントは切り替えない。"
           }
           checked={config.claude.api_switch}
@@ -528,37 +581,16 @@ export function GeneralSection({
             });
           }}
         />
-        {(
-          [
-            [
-              "api_key_secret",
-              "API キー: シークレット名",
-              'キーではなく名前: printf %s "$KEY" | devhub --tell secrets set <name>',
-            ],
-            ["api_key_env", "API キー: 変数", "ANTHROPIC_API_KEY 自体は不可。"],
-          ] as const
-        ).map(([key, label, help]) => (
-          <Row
-            key={key}
-            label={label}
-            help={`${help}${apiKeyStatus(runtime.claudeApiKey, config.claude[key] !== undefined)}`}
-          >
-            <TextField
-              label={label}
-              value={config.claude[key] ?? ""}
-              onCommit={(next) => {
-                const value = next.trim();
-                update({
-                  ...config,
-                  claude: {
-                    ...config.claude,
-                    [key]: value === "" ? undefined : value,
-                  },
-                });
-              }}
-            />
-          </Row>
-        ))}
+        <Row
+          label="API キー"
+          help={`設定ファイルの [claude] api_keys にシークレットの参照で、使う順に書く (例: api_keys = ["devhub://local/anthropic-api-key"])。値はキーをコピーして、コマンドラインの「${SAVE_CLIPBOARD_AS_SECRET}」で保存する。${apiKeyStatus(runtime.claudeApiKey, config.claude.api_keys.length > 0)}`}
+        >
+          <span className="mac-caption">
+            {config.claude.api_keys.length === 0
+              ? "なし"
+              : config.claude.api_keys.join(", ")}
+          </span>
+        </Row>
         <Row
           label="月間の API 上限"
           help={
@@ -604,6 +636,29 @@ export function GeneralSection({
             }
             onCommit={(daily) => {
               update({ ...config, scratch: { daily } });
+            }}
+          />
+        </Row>
+      </Group>
+
+      <Group heading="SSH">
+        <Row
+          label="ssh-agent"
+          help="DevHub 自身の SSH ワークスペースの接続が、[[ssh.keys]] にない鍵を頼むエージェントのソケット (1Password の SSH エージェントなど)。エージェントの ssh には渡さない。空: DevHub を起動したときの SSH_AUTH_SOCK。"
+        >
+          <TextField
+            label="DevHub の ssh が使う ssh-agent"
+            value={config.ssh.agent ?? ""}
+            placeholder="SSH_AUTH_SOCK"
+            mono
+            validate={(next) =>
+              next === "" ? undefined : sshAgentProblem(next)
+            }
+            onCommit={(next) => {
+              update({
+                ...config,
+                ssh: { ...config.ssh, agent: next === "" ? undefined : next },
+              });
             }}
           />
         </Row>
@@ -1606,7 +1661,7 @@ export function AgentsSection({
               command: "codex",
               args: [],
               env: {},
-              secrets: {},
+              secretEnv: {},
               hidden: false,
               description: "",
               advisor: "",
@@ -2093,6 +2148,7 @@ export function AdvancedSection({
   const fields = [
     ["shell", "シェル"],
     ["git", "Git"],
+    ["op", "1Password CLI"],
   ] as const;
 
   return (
@@ -2758,7 +2814,7 @@ function apiKeyStatus(
   if (!named || status === undefined) return "";
   return status === "registered"
     ? " 登録済み: はい。"
-    : " 登録済み: いいえ — キーを追加する（pbpaste | devhub --tell secrets set <name>）までサブスクリプションのまま。";
+    : ` 登録済み: いいえ — キーを追加する（コピーして、コマンドラインの「${SAVE_CLIPBOARD_AS_SECRET}」）までサブスクリプションのまま。`;
 }
 
 /**

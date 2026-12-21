@@ -13,7 +13,7 @@
  *   where it waits, never a second one left asking after the first's yes.
  *   A tab's page has one question at a time: while one of its links waits,
  *   every other it tries by itself (a launcher page retrying on a timer,
- *   each time with a new link; a Slack tab opened again at start) is that
+ *   each time with a new link; a kept Slack tab as it loads) is that
  *   question too, not one more after it.
  * - **Answered**: the person said yes or no, and has done nothing in a page
  *   since. A page asking again by itself (a launcher page retrying on a

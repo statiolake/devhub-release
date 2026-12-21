@@ -19,7 +19,14 @@
  * button (the phone's page: a phone pastes and drops none), as in the
  * conversation's composer (`readImages`, `Attachments`): thumbnails over the
  * field, each with its own Remove, and a picture opens large from its
- * thumbnail. They go as their bytes (`PictureUpload`), kept once in main.
+ * thumbnail. Each is also placed in the words by its file name
+ * (`![name](name)`, a name no other picture of the message has), where the
+ * person moves it and says what it shows; Remove takes the reference out
+ * too. They go as their bytes (`PictureUpload`), kept once in main, which
+ * points each reference at the copy and refuses a picture the words no
+ * longer place. Files dropped on the Orchestrator's page are asked about as
+ * on an Agent's (`pageDrops/agentDrop.ts`): their paths as they are, copied
+ * into the task's Workspace, or attached as pictures.
  */
 
 import { BusyGlyph } from "../components/BusyGlyph";
@@ -38,6 +45,11 @@ import type {
 } from "../../ipc/contract";
 import type { ImageRef } from "../../model/conversation";
 import { escalationAnswers, YES_REPLY } from "../../model/escalations";
+import {
+  uniquePictureName,
+  withoutPictureReference,
+  withPictureReferences,
+} from "../../model/escalationVisuals";
 import type { VoiceApi } from "../../ipc/voice";
 import { readImages } from "../conversation/Composer";
 import { MessageBox } from "../conversation/MessageBox";
@@ -87,20 +99,34 @@ function usePictures(key: string) {
     },
     [key],
   );
+  /**
+   * Pictures read and attached, each under a name no other of this
+   * message's has (pasted ones are all `image.png`), and `placed` told the
+   * names: the words place each by it (`withPictureReferences`).
+   */
   const attach = useCallback(
-    (files: readonly File[]) => {
+    (files: readonly File[], placed: (names: readonly string[]) => void) => {
       if (files.length === 0) return;
       setProblem(undefined);
       void readImages(files).then(
         (read) => {
-          setImages((current) => [...current, ...read]);
+          const taken = new Set(
+            (memory.pictures.get(key) ?? []).map((one) => one.label),
+          );
+          const named = read.map((image) => {
+            const label = uniquePictureName(image.label, taken);
+            taken.add(label);
+            return label === image.label ? image : { ...image, label };
+          });
+          setImages((current) => [...current, ...named]);
+          placed(named.map((image) => image.label));
         },
         (error: unknown) => {
           setProblem(message(error));
         },
       );
     },
-    [setImages],
+    [key, setImages],
   );
   const remove = useCallback(
     (image: ImageRef) => {
@@ -183,7 +209,14 @@ function optionRefusesPictures(
  * whoever draws it keys it by which it is.
  */
 export function TaskComposer(
-  props:
+  props: {
+    /**
+     * The task's Workspace on this Mac (`taskLinkTarget`): where files
+     * dropped on the box are copied when the person chooses so. None:
+     * that choice says why it cannot be made.
+     */
+    readonly workspaceId?: string;
+  } & (
     | {
         readonly question: EscalationWire;
         /** The task's extensions' entries (`taskEntryButtons`), in the row of its quick replies. */
@@ -207,7 +240,8 @@ export function TaskComposer(
         readonly actions?: readonly SpecialAction[];
         /** The task's extensions' entries (`taskEntryButtons`), in the row of its quick replies. */
         readonly entries?: readonly ReactElement[];
-      },
+      }
+  ),
 ) {
   const question = props.question;
   const task = props.question === undefined ? props.task : undefined;
@@ -532,9 +566,18 @@ export function TaskComposer(
             setText(value);
           }}
           images={pictures.images}
-          attach={pictures.attach}
+          attach={(files) => {
+            // Each picture placed in the words, where the person can move
+            // it and say what it shows: main sends none the words do not
+            // place (`checkPlacedPictures`).
+            pictures.attach(files, (names) => {
+              setSent(false);
+              setText((current) => withPictureReferences(current, names));
+            });
+          }}
           remove={(image) => {
             pictures.remove(image);
+            setText((current) => withoutPictureReference(current, image.label));
             // The Remove pressed is gone: the keys go back to the field.
             input.current?.focus();
           }}
@@ -556,6 +599,9 @@ export function TaskComposer(
           }}
           voice={voice}
           reportFailure={reportFailure}
+          {...(props.workspaceId === undefined
+            ? {}
+            : { workspaceId: props.workspaceId })}
         />
       </ThreadActions>
     </div>
@@ -575,8 +621,11 @@ export function PopoverFoot({
   entries,
   onAnswered,
   onSettled,
+  workspaceId,
 }: {
   readonly task: TaskWire;
+  /** The task's Workspace on this Mac: where dropped files are copied (`TaskComposer`). */
+  readonly workspaceId?: string;
   readonly question: EscalationWire | undefined;
   /** Why `question` cannot take the answer now (`answerSubject`). */
   readonly gone?: AnswerGone;
@@ -604,6 +653,7 @@ export function PopoverFoot({
         <TaskComposer
           key={`answer ${String(question.id)}`}
           question={question}
+          {...(workspaceId === undefined ? {} : { workspaceId })}
           {...(entries === undefined ? {} : { entries })}
           {...(gone === undefined ? {} : { gone })}
           onAnswered={onAnswered}
@@ -613,6 +663,7 @@ export function PopoverFoot({
         <TaskComposer
           key="instruct"
           task={task}
+          {...(workspaceId === undefined ? {} : { workspaceId })}
           {...(actions === undefined ? {} : { actions })}
           {...(entries === undefined ? {} : { entries })}
         />

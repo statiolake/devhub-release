@@ -27,8 +27,14 @@ const FOLD_MS = 2_000;
 export interface AuditEntry {
 	readonly at: number;
 	readonly agentId: string;
-	/** `cli`, `cdp` or `script` (a `browser run`'s own actions): which road it came by. */
-	readonly road: "cli" | "cdp" | "script";
+	/**
+	 * `cli`, `cdp` or `script` (a `browser run`'s own actions): which road it
+	 * came by; `page`, what the page the Agent had did by itself (a download
+	 * saved, a dialog it opened) and how that was answered. `ssh`: a
+	 * password, passphrase or signature DevHub gave an ssh
+	 * (`main/secrets/ssh/`), in `credentials-audit.jsonl`.
+	 */
+	readonly road: "cli" | "cdp" | "script" | "page" | "ssh";
 	readonly tab?: number;
 	readonly url?: string;
 	/** The verb (`click`), or the CDP method. */
@@ -131,6 +137,31 @@ export class AuditLog {
 	lines(agentId: string, last = 50): readonly AuditEntry[] {
 		this.flush();
 		return this.recent.filter((one) => one.agentId === agentId).slice(-last);
+	}
+
+	/**
+	 * The latest lines of every Agent, oldest first: the file's when there is
+	 * one (earlier runs' too), else this run's.
+	 */
+	history(last = 50): readonly AuditEntry[] {
+		this.flush();
+		if (this.path === undefined || !existsSync(this.path))
+			return this.recent.slice(-last);
+		try {
+			return readFileSync(this.path, "utf8")
+				.split("\n")
+				.filter((line) => line.length > 0)
+				.slice(-last)
+				.flatMap((line) => {
+					try {
+						return [JSON.parse(line) as AuditEntry];
+					} catch {
+						return [];
+					}
+				});
+		} catch {
+			return this.recent.slice(-last);
+		}
 	}
 
 	private write(entry: AuditEntry): void {

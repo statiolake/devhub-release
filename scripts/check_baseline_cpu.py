@@ -31,7 +31,7 @@ beside its `bin/` as its `LD_LIBRARY_PATH`, as a host runs it
 check says so and fails: a binary that was never started is not one that
 starts.
 
-    scripts/check_baseline_cpu.py dist/devhub-tools-3-linux-x64.tar.gz --disasm
+    scripts/check_baseline_cpu.py dist/devhub-tools-linux-x64-<key>.tar.gz --disasm
     scripts/check_baseline_cpu.py apps/desktop/out/host-tools/linux-x64 --musl-root alpine-root
 
 It needs `qemu-x86_64` or `qemu-aarch64` (`apt-get install qemu-user`) and,

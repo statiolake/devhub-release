@@ -86,7 +86,8 @@ export function tellFromWords(
 			cwd,
 			...(tty === undefined ? {} : { tty }),
 		};
-	if (command.verb === "browser") command = { ...command, cwd };
+	if (command.verb === "browser" || command.verb === "secrets-exec")
+		command = { ...command, cwd };
 	const wanted = attachedPaths(command);
 	if (wanted.length > 0) {
 		const missing = wanted.filter((path) => files?.[path] === undefined);
@@ -104,6 +105,8 @@ export function tellFromWords(
 function attachmentsOf(command: TellCommand): readonly TellAttachment[] {
 	switch (command.verb) {
 		case "escalation-new":
+		case "escalation-edit":
+		case "task-done":
 			return command.attachments ?? [];
 		default:
 			return [];
@@ -156,7 +159,11 @@ function withAttachedFiles(
 		);
 	switch (command.verb) {
 		case "escalation-new":
-			return { ...command, attachments: filled(command.attachments)! };
+		case "escalation-edit":
+		case "task-done":
+			return command.attachments === undefined
+				? command
+				: { ...command, attachments: filled(command.attachments)! };
 		case "browser": {
 			const script = browserScriptPath(command);
 			return script === undefined
@@ -215,6 +222,8 @@ function expandTellPaths(
 				? { ...command, target: expandPath(command.target, cwd, home) }
 				: command;
 		case "escalation-new":
+		case "escalation-edit":
+		case "task-done":
 			return command.attachments === undefined
 				? command
 				: {
@@ -310,6 +319,7 @@ export const STDIN_TEXT_FIELDS: {
 	"agent-read": [],
 	"agent-send": ["text"],
 	"agent-interrupt": [],
+	"agent-goal": ["text"],
 	"group-ask": [],
 	"group-show": [],
 	"agent-requests": [],
@@ -329,9 +339,19 @@ export const STDIN_TEXT_FIELDS: {
 	usage: [],
 	"secrets-set": "own",
 	"secrets-list": [],
-	"file-sending": [],
+	"agent-access": [],
 	"terminal-access": [],
 	"secrets-delete": [],
+	"secrets-refs": [],
+	"secrets-migrate": [],
+	"secrets-logins-add": "own",
+	"secrets-logins-edit": "own",
+	"secrets-logins-remove": [],
+	"secrets-logins-list": [],
+	"secrets-approve": [],
+	"secrets-log": [],
+	"secrets-exec": [],
+	"secrets-askpass": "own",
 	"extensions-list": [],
 	"extensions-update": [],
 	"extensions-forget": [],
@@ -458,6 +478,14 @@ export function withStdinText(
 		case "secrets-set":
 			// A key has no whitespace of its own: a pasted line's ends are not it.
 			return { ...command, value: stdin.trim() };
+		case "secrets-logins-add":
+			// A password may have spaces of its own: only the pipe's newline goes.
+			return { ...command, value: text };
+		case "secrets-logins-edit":
+			return command.password ? { ...command, value: text } : command;
+		case "secrets-askpass":
+			// DevHub's own ssh's token: nothing but the token is piped.
+			return command.own ? { ...command, token: stdin.trim() } : command;
 		default: {
 			const fields = stdinFieldsOf(command);
 			if (fields.length === 0) return command;
@@ -474,7 +502,12 @@ function readsStdin(command: TellCommand): boolean {
 		case "browser":
 			return browserReadsStdin(command.words);
 		case "secrets-set":
+		case "secrets-logins-add":
 			return true;
+		case "secrets-logins-edit":
+			return command.password;
+		case "secrets-askpass":
+			return command.own;
 		case "pane":
 		case "pane-read":
 		case "term":

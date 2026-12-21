@@ -25,7 +25,8 @@ import {
 } from "../../ipc/extensionManifest.js";
 import { localChannels } from "../host.js";
 import { Broker } from "./broker.js";
-import { CallLog, Redactions, summarizeArguments } from "./callLog.js";
+import { Redactions } from "../../model/redactions.js";
+import { CallLog, summarizeArguments } from "./callLog.js";
 
 /**
  * Messages posted on a `pair` and not yet delivered, across every pair: what
@@ -608,7 +609,7 @@ describe("the call log", () => {
     const log = new CallLog(redactions, 64);
     log.add("token tok-1 here");
     redactions.add("tok-1");
-    expect(log.lines()).toEqual(["token ‹redacted› here"]);
+    expect(log.lines()).toEqual(["token ●●●● (5 文字) here"]);
     for (let index = 0; index < 10; index++) log.add(`line ${String(index)}`);
     expect(log.lines().at(-1)).toBe("line 9");
     expect(log.lines().join("").length * 2).toBeLessThanOrEqual(64);
@@ -1234,11 +1235,16 @@ describe("secrets and storage (XT11)", () => {
     return { ...world, forwarded, call };
   }
 
-  it("gives the mapped store name to main, and redacts the value from every line", async () => {
-    const { call, forwarded, broker } = await started({ token: "hub-token" });
+  it("gives the mapped reference to main, and redacts the value from every line", async () => {
+    const { call, forwarded, broker } = await started({
+      token: "devhub://local/hub-token",
+    });
     await expect(call("secrets.get", "token")).resolves.toBe("hunter2-value");
     expect(forwarded).toEqual([
-      expect.objectContaining({ member: "secrets.get", args: ["hub-token"] }),
+      expect.objectContaining({
+        member: "secrets.get",
+        args: ["devhub://local/hub-token"],
+      }),
     ]);
     await call("secrets.set", "token", "brand-new-secret");
     const lines = broker.logLines("me/sample").join("\n");
@@ -1249,7 +1255,7 @@ describe("secrets and storage (XT11)", () => {
   it("refuses an unmapped or undeclared slot, saying what to write", async () => {
     const unmapped = await started({});
     await expect(unmapped.call("secrets.get", "token")).rejects.toThrow(
-      /not mapped: add secrets = \{ token = "<name>" \}/u,
+      /not mapped: add secrets = \{ token = "devhub:\/\/<namespace>\/<name>" \}/u,
     );
     await expect(unmapped.call("secrets.get", "other")).rejects.toThrow(
       /declares no secret slot "other"/u,

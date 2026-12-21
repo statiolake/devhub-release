@@ -229,7 +229,7 @@ describe("a resume that cannot start", () => {
 			command: "claude",
 			args: [],
 			env: new Map([["CLAUDE_CONFIG_DIR", config]]),
-			secrets: new Map(),
+			secretEnv: new Map(),
 		},
 	});
 	const keep = (cwd: string, session: string) => {

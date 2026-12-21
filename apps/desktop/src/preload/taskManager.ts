@@ -32,7 +32,7 @@ const devhubTaskManager: TaskManagerApi = {
 	reveal: (target: TaskRevealWire) =>
 		ipcRenderer.invoke(TASK_MANAGER_CHANNELS.reveal, target) as Promise<void>,
 	kill: (pid: number) =>
-		ipcRenderer.invoke(TASK_MANAGER_CHANNELS.kill, pid) as Promise<boolean>,
+		ipcRenderer.invoke(TASK_MANAGER_CHANNELS.kill, pid) as Promise<void>,
 	copy: () => ipcRenderer.invoke(TASK_MANAGER_CHANNELS.copy) as Promise<void>,
 	close: () => ipcRenderer.invoke(TASK_MANAGER_CHANNELS.close) as Promise<void>,
 };

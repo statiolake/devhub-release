@@ -26,6 +26,7 @@
 
 import {
   describePeer,
+  HOST_CONFIGURATION_TIMEOUT_MS,
   RpcPeer,
   type HostIdentity,
   type HostLogLevel,
@@ -41,9 +42,6 @@ import { NEVER_CONGESTED, type Outbound } from "./lsp/server.js";
 
 /** How long `host/status` waits for each peer's `host/ping`. */
 export const STATUS_PING_TIMEOUT_MS = 5_000;
-
-/** How long `host/configuration` may take: a delivery of a part's extension included. */
-const CONFIGURATION_TIMEOUT_MS = 10 * 60_000;
 
 /**
  * How long main may take to judge a server's program (`host/program`): it
@@ -207,7 +205,7 @@ export class ExtensionHost {
       const configuration = rpc.request(
         "host/configuration",
         null,
-        CONFIGURATION_TIMEOUT_MS,
+        HOST_CONFIGURATION_TIMEOUT_MS,
       );
       this.#configure(configuration);
       this.#configure = () => undefined;

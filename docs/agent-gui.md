@@ -91,9 +91,10 @@ profile's own arguments first and its own flags after them, so a
   the same adapter (`acp/adapter.ts`, kind `cursor`) reads it. The
   profile's arguments come before `acp`, since they are the root command's
   (`-e`). A key is not one of them: an argument is on the command line, for
-  `ps` to show. Keep it in DevHub's secret store and name it in the profile,
-  `secrets = { CURSOR_API_KEY = "cursor-api-key" }`, and the launch reads it
-  into `CURSOR_API_KEY` just before the CLI starts. After `initialize` DevHub
+  `ps` to show. Keep it in DevHub's secret store and name it in the profile
+  by reference, `secret_env = { CURSOR_API_KEY = "devhub://local/cursor-api-key" }`
+  (`docs/secrets.md`), and the launch reads it into `CURSOR_API_KEY` just
+  before the CLI starts. After `initialize` DevHub
   sends `authenticate` with `methodId: "cursor_login"`, then `session/new`. Permissions are
   `session/request_permission` (`allow-once`, `allow-always`, `reject-once`).
   Cursor's blocking extensions are answered in the conversation:
@@ -102,7 +103,7 @@ profile's own arguments first and its own flags after them, so a
   accept, reject (with a reason) or cancel. Its notification extensions
   (`cursor/update_todos`, `cursor/task`, `cursor/generate_image`) are read
   past, not drawn yet. Sign in with `cursor-agent login` (or `CURSOR_API_KEY`
-  from the profile's `secrets`, as above).
+  from the profile's `secret_env`, as above).
   The model comes from Cursor's `model` config
   option (`session/set_config_option`); Agent, Plan and Ask are the modes.
   Checked against `cursor-agent` for initialize, permission, cancel and
@@ -189,7 +190,7 @@ With `--setting-sources ""` a Claude effort set only in the person's
 
 Every launch of a bare profile leaves out **DevHub's own additions**: the
 `/devhub` skill (`--add-dir`, Codex's developer instructions), the
-orchestrator's charter, the link instructions (`GUI_AGENT_INSTRUCTIONS`),
+orchestrator's charter, the link instructions (`guiAgentInstructions`),
 and the folder-trust check (nothing of the project is loaded, so there is
 nothing to trust). Then each CLI, through its public surface only:
 
@@ -347,6 +348,23 @@ write one session. Where the recorded pid now belongs to another process,
 nothing is signalled and only the stale records are dropped. What was found
 and done is in the log. You see a notice only when no host could be started
 in its place: close the Agent and resume its session in a new one.
+
+A CLI started again in place has the host's environment, which is the one
+the host was started in, so a start whose environment is another one is
+made in a host started in its place the same way (`hostStart.ts`): after a
+switch of profile or of Claude account, and the first start (a restart, a
+`/resume`, a rewind, a wake) of a host this DevHub did not start. Such a
+host is an earlier DevHub's, and its environment (PATH and the rest of the
+login environment) is that DevHub's: a PATH fixed by starting DevHub again
+reaches the Agent's CLI at its next start. The tmux server outlives DevHub
+too, and every pane made on it is given the server's global environment
+under its session's own variables, so DevHub tells a server an earlier
+DevHub started its own environment, and takes the PTY session's own
+variables off, before it makes a pane there
+(`TmuxTerminalRuntime.stateServerEnvironment`). The session keeps nothing
+of its own after that either: what `new-session -e` gave its first pane is
+taken off again as it is made. A terminal already open keeps the environment
+it started with.
 
 Every argv that picks a session is composed by one function, `withSession`
 (`resume.ts`): Continue in GUI or in terminal, `/resume` and a rewind take
@@ -580,6 +598,8 @@ The GUI draws the transcript and lets you:
 - rewind the conversation to before any of your messages (below);
 - message a Codex subagent directly, where app-server allows it (below);
 - change the model, effort and permission mode;
+- set the Agent's goal, which it then works toward across turns by itself
+  (below);
 - use slash commands.
 
 It covers what a turn does, not everything a CLI's own terminal UI has.
@@ -596,9 +616,11 @@ place of once it is done (Claude's `system/status` `compacting` until its
 tool calls with their input and output, subagents nested under the
 call that started them, images, notices, a turn that was interrupted or failed (with
 the CLI's reason), how full the context is under the composer, and pending
-requests as cards with the CLI's own choices. A turn that completed draws no
-divider, and no durations, token counts or cost are drawn anywhere: the rate
-limits are the Sidebar's (below).
+requests as cards with the CLI's own choices, and the Agent's goal over the
+composer while it has one (_A goal_, below). A turn that completed draws no
+divider, and no durations, token counts or cost are drawn for a turn: the
+rate limits are the Sidebar's (below). The one exception is a goal's own
+spending, since it says how far the Agent has gone on by itself.
 
 **Type follows the terminal.** The transcript's text is a step larger than
 `[appearance] terminal_font_size` (15 px at the default 13) and zooms with the
@@ -1864,7 +1886,10 @@ starts as before.
 
 **Agents are told.** With the file-link instruction, every GUI Agent is told
 about rich output (`RICH_OUTPUT_INSTRUCTIONS` in
-`main/agent/conversation/linkInstructions.ts`), on the same one line:
+`main/agent/conversation/linkInstructions.ts`), on the same one line, and
+then about the browser (`BROWSER_INSTRUCTIONS`, `docs/browser.md`: DevHub's
+browser through `/devhub-browser`, screenshots of a finished deliverable in
+its report, never a Playwright of its own):
 
 > Rich output: DevHub draws closed ` ```svg `, ` ```mermaid `,
 > ` ```markdown `, ` ```marp ` (Marp slides, `marp: true` front matter),
@@ -2064,6 +2089,83 @@ CLI's own hosts do. A resumed session's file keeps only the call's launch;
 replays it as that `task_notification`. An agent's own transcript
 (`<session>/subagents/workflows/<runId>/agent-<id>.jsonl`) is not opened
 from its row yet.
+
+## A goal
+
+A goal is an objective the CLI keeps working toward by itself, across turns,
+until it is met, paused, cleared or out of budget. Both CLIs have one, each
+its own, and DevHub draws and sets both the same way: `/goal <目標>` in the
+composer sets it, `/goal clear` clears it, and for Codex `/goal pause` and
+`/goal resume` pause and resume it and `/goal --budget <tokens> <目標>` gives
+it a token budget. `devhub --tell agent goal <a> --text <t>|- [--budget <n>]`
+and `agent goal <a> pause|resume|clear` ask the same of a GUI Agent (never
+the asking Agent's own goal: an Agent's goal is set for it, and Codex records
+it as the person's instruction); the orchestrator may run it unasked, as it
+may `agent send`. A
+`/goal` line is never sent as words: it is read by one function
+(`model/goal.ts`, `goalRequestOf`) into a goal request, which is written to
+the CLI at once, whatever the turn is doing (a goal is changed most when the
+Agent is busy with it), and never held like a message. What the CLI's goal
+does not take is refused before anything is written, with the reason (pause
+for Claude, a budget for Claude).
+
+The goal is the CLI's. DevHub keeps nothing of it beyond the CLI's last
+report (`Transcript.goal`), drawn over the composer: the objective, its status
+(取り組み中, 一時停止中, 行き詰まり, 利用上限で停止中, トークンの上限に到達,
+達成), what it has spent (tokens against the budget, and time, for Codex; how
+many checks found Claude's condition unmet, and the last check's reason), and
+buttons for what it takes now (一時停止 or 再開, and 外す), each the same
+request `/goal pause` and the others make. The bar is the conversation's only
+readout of tokens and time, because it says how far the Agent has gone on by
+itself, which decides whether the person steps in.
+
+**Codex** (app-server's thread goal, `codex-rs/ext/goal` and
+`codex-rs/app-server/src/request_processors/thread_goal_processor.rs` at
+`rust-v0.165.0`): `/goal` is DevHub's command for it (app-server lists no
+slash commands; Codex's own `/goal` is its terminal UI's). The objective is
+`thread/goal/set` with `status: "active"` and `tokenBudget` (or `null`, the
+configured `[goals] max_goal_token_budget`); a new objective over a goal
+there is replaces it whole, cleared first as Codex's terminal UI does (a set
+over it would keep its spending and a status its budget ended:
+`update_thread_goal` in `codex-rs/state`); pause and resume are `thread/goal/set` with
+`paused` or `active`; clear is `thread/goal/clear`. Each is sent with
+`origin: "user"`, so Codex records it as the person's instruction. The goal
+drawn is the main thread's last `thread/goal/updated` (or none after
+`thread/goal/cleared`); a thread opened has none until Codex says, and a
+resumed one's arrives right after `thread/resume`'s answer. None of this is
+experimental: `thread/goal/*` carry no `#[experimental]` marker at
+`rust-v0.165.0` (upstream tests that they do not), and the `goals` feature is
+stable and on by default, so DevHub's handshake stays `experimentalApi:
+false`. While an active goal's thread is idle, Codex starts the next turn
+itself, with a continuation prompt given to the model as context
+(`steering.rs`), not as a user message; DevHub reads such a turn as it reads
+any turn Codex starts. Not checked against a real run: what app-server shows
+of that prompt as items, and how a goal's own turns meet DevHub's waiting
+messages (one written at a turn's end may meet the turn Codex starts next and
+be refused, which says so), asleep when idle, the prompt-cache keeper and
+`agent wait --until idle`, which all see the Agent idle between two of them.
+A refusal
+(the feature turned off in `config.toml`, an ephemeral thread, a status with
+no goal) is a notice with Codex's words.
+
+**Claude Code** (its own `/goal [<condition> | clear]`, "Set a goal Claude
+checks before stopping"): a condition a check reads each time Claude would
+stop, sending it back to work while it is not met. DevHub offers it where the
+CLI lists it in `system/init`'s `slash_commands` (as the 2.1.281 capture,
+`fixtures/claude-session.capture.ndjson`, does)
+and writes it as the CLI's own `/goal …` line, the same line the person would
+type; a line written during a turn runs at the turn's end, as every command
+does. Claude reports the goal as `active_goal` (the Agent SDK's
+`SDKActiveGoalMessage`: the condition, `iterations`, `last_reason`; `null`
+once cleared or met), which the SDK passes on to its stream. Claude has no
+pause of the person's (it pauses by itself when blocked and goes on with the
+next message) and no budget. `/goal` alone, which the CLI answers with the
+goal it has, is refused in DevHub with the usage: the bar already shows it. Not checked against a real run: whether the CLI
+reports `active_goal` as soon as the goal is set, or only after the first
+check (the SDK's type says it is "emitted when the user's /goal Stop hook
+reports met … or not-yet-met"); until it reports, nothing is drawn.
+
+An ACP Agent has no goal: it lists no `/goal` and is offered none.
 
 ## Messaging a subagent
 
@@ -2711,12 +2813,33 @@ Whatever needs the CLI next (a message, a command, Restart Session) starts it
 again on the session as Restart Session does, and a message waits until it is
 ready. It happens at the first of:
 
+- **The cache going cold.** A Claude GUI Agent falls asleep when its prompt
+  cache expires (the last response's time plus the TTL of its last cache
+  write), whatever the size of its context: from then on the next message
+  writes the whole prefix again whether the CLI was kept up or not, so
+  keeping it up buys nothing. One whose cache was already cold when it
+  became idle (it was waiting on the person, or at work in the background,
+  when it expired; a DevHub that was not running) falls asleep as soon as it
+  is idle. Not twice for the same cache: one started again for something
+  that took no turn waits out the limit below. A response that read or wrote
+  no cache (an error) leaves no expiry, and the limit decides.
+- **DevHub's compaction before the cache expires**, the step before that for
+  a large context. A Claude GUI Agent left idle is compacted by DevHub just
+  before its prompt cache goes cold (`[agents] auto_compact_before_cache_expiry`,
+  on by default: `auto_compact_lead_seconds` before the expiry, for a context
+  of at least `auto_compact_min_tokens`, default 100,000). When that
+  `/compact` turn ends and nothing is going on, it falls asleep at once. The
+  compacted conversation was never cached, and is small to cache again. One
+  that was busy when the compaction was due, or whose cache was already cold,
+  is not compacted, and falls asleep by the rule above.
 - **The limit.** `[agents] sleep_idle_after_seconds` (default 3600, an hour;
-  0 never) after the Agent last became idle, whatever the CLI (Claude, Codex,
-  OpenCode), however small the context, whatever the cache, whether its last
-  turn succeeded or failed, managed or not, focused or never, on this Mac or
-  another machine. Every GUI Agent DevHub finds running is followed by the
-  round whether or not it was ever shown, so its hour runs from the start.
+  0 never: no sleep at all, by the cache or the compaction either) after the Agent last became idle,
+  whatever the CLI (Claude, Codex, OpenCode), however small the context,
+  whether its last turn succeeded or failed, managed or not, focused or
+  never, on this Mac or another machine. It is the only rule for a CLI that
+  reports no cache expiry (Codex, OpenCode). Every GUI Agent DevHub finds
+  running is followed by the round whether or not it was ever shown, so its
+  hour runs from the start.
   When it becomes idle, DevHub records on the host, by the host's own clock,
   the journal offset it became idle at and when (`idle` in the state
   directory, `HostLink.markIdle`). A DevHub attaching again (after a restart
@@ -2730,20 +2853,6 @@ ready. It happens at the first of:
   Mac that slept through the hour (whose timers do not count it) puts it to
   sleep within a minute of waking. An Agent started again for something that
   took no turn falls asleep again an hour later.
-- **DevHub's compaction before the cache expires.** A Claude GUI Agent left
-  idle is compacted by DevHub just before its prompt cache goes cold
-  (`[agents] auto_compact_before_cache_expiry`, on by default:
-  `auto_compact_lead_seconds` before the last response's time plus the TTL of
-  its last cache write, for a context of at least `auto_compact_min_tokens`,
-  default 100,000). When that `/compact` turn ends and nothing is going on, it
-  falls asleep at once. Little cache is lost: the compacted conversation was
-  never cached, and a new CLI rebuilds its system prompt (today's date, the
-  git status snapshot) anyway. A compaction is only ever this: a
-  conversation under `auto_compact_min_tokens`, one that was busy when the
-  cache went cold, one whose cache was already cold (a DevHub that was not
-  running, a Mac that slept through it), one whose last turn read or wrote no
-  cache (an error), and every Codex conversation (Codex reports no cache
-  expiry) is never compacted — the limit above is what puts those to sleep.
 
 An Agent waiting on the person (a question, a permission prompt) or running
 something in the background is not idle: stopping it would lose the prompt or
@@ -3239,7 +3348,8 @@ entry starts it as `antigravity acp --process-per-session` from its archive;
 `--process-per-session` is that entry's, and not needed here, since DevHub
 starts one agent process per Agent. A key, if Antigravity is to read one from
 the environment, is never in `args` or `env`: keep it in DevHub's secret
-store and name it in `secrets` (`secrets = { NAME = "secret-name" }`). What
+store and name it in `secret_env` (`secret_env = { NAME = "devhub://local/<name>" }`,
+`docs/secrets.md`). What
 variable Antigravity reads a key from is not something DevHub has checked.
 
 **Not checked against the real Antigravity.** What DevHub knows of it is
@@ -3337,12 +3447,12 @@ since_).
 
 The numbers come from two places, merged per window in main. **DevHub asks
 the accounts itself**, in the background (`main/shell/usageReaders.ts`): one
-process per CLI, kept between readings and asked again at each — started on
-this Mac with the _first_ profile of that kind in Settings' order (its command
-and environment, not its arguments, which are for a conversation), and let go
-when the next reading is more than two minutes off, when an attempt fails,
-and at quit (a start of `claude -p` is about 0.5–0.7 s of CPU; a `get_usage`
-on a running one next to nothing). With several profiles of a kind, only the first is read. Claude's is
+process per reading, started for it and stopped once it has answered,
+failed or timed out (nothing is kept between readings: a start of
+`claude -p` is about 0.5–0.7 s of CPU, an idle one about 180 MB resident) —
+started on this Mac with the _first_ profile of that kind in Settings' order
+(its command and environment, not its arguments, which are for a
+conversation). With several profiles of a kind, only the first is read. Claude's is
 `claude -p` in stream-json with `--no-session-persistence` and hooks off
 (`disableAllHooks`), sent the control requests `initialize` and then
 `get_usage` (the SDK's `SDKControlGetUsageRequest`, which it marks
@@ -3361,7 +3471,7 @@ then on Codex's TUI rule, by the most used window of the last reading: every
 60 s, 30 s from 75%, 15 s from 90%, 5 s from 99%; Claude's experimental
 endpoint stays at 60 s until a window reaches 90% (then 15 s, and 5 s from
 99%). While no DevHub window is shown, or the machine is idle or locked, the
-wait is at least ten minutes and the process is let go; a window shown or
+wait is at least ten minutes; a window shown or
 focused, or the machine back, ends that wait. **And the running GUI Agents
 report** the same limits — Claude's `rate_limit_event`, Codex's
 `account/rateLimits/updated` — and they come first: a reading that falls due
@@ -3680,6 +3790,21 @@ The Agent Client Protocol and Antigravity, read on 2026-12-13:
   <https://antigravity.google/docs/cli/acp/>, and its command reference —
   <https://antigravity.google/docs/cli/reference/> (read through search
   results only: the site could not be fetched from where this was written)
+
+A goal (_A goal_) rests on these, read on 2026-12-21:
+
+- openai/codex at `rust-v0.165.0`: `codex-rs/app-server-protocol/src/protocol/common.rs`
+  (`thread/goal/set`, `get`, `clear`, `updated`, `cleared`, and the tests
+  `thread_goal_methods_are_not_marked_experimental` and
+  `thread_goal_notifications_are_not_marked_experimental`),
+  `codex-rs/app-server-protocol/src/protocol/v2/thread.rs`,
+  `codex-rs/features/src/lib.rs` (`goals`: stable, on by default),
+  `codex-rs/ext/goal/` (`api.rs`, `runtime.rs`, `steering.rs`,
+  `templates/goals/continuation.md`) and `codex-rs/tui/src/goal_display.rs`
+  and `chatwidget/slash_dispatch.rs` (its `/goal [<objective>|clear|edit|pause|resume]`)
+- `@anthropic-ai/claude-agent-sdk` 0.3.326, `sdk.d.ts` (`SDKActiveGoalMessage`)
+  and `sdk.mjs` (which passes `active_goal` on to the stream), and Claude Code
+  2.1.353's own command list (`/goal [<condition> | clear]`)
 
 What this page says about the other transports and the terms rests on these,
 read on 2026-09-25:

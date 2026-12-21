@@ -115,6 +115,7 @@ const SESSION: SessionFacts = {
   mode: { current: "ask", choices: [] },
   commands: COMMANDS,
   canRewind: false,
+  goals: undefined,
 };
 
 const RUNNING: ConversationEvent = {

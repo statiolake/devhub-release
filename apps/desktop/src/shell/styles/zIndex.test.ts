@@ -16,15 +16,21 @@ import { describe, expect, it } from "vitest";
 const SRC = fileURLToPath(new URL("../../", import.meta.url));
 const TOKENS = join(SRC, "shell/styles/tokens.css");
 
-/** The tiers, lowest first, as `tokens.css` must declare them. */
+/**
+ * The tiers, lowest first, as `tokens.css` must declare them: a
+ * component's own, then the layers — the panes, the status bar, the
+ * Sidebar — each with the popups it opens, then the window's.
+ */
 const TIERS = [
   "behind",
   "raised",
   "sticky",
   "chrome",
+  "pane-popover",
+  "pane-menu",
+  "status-bar",
+  "status-bar-popover",
   "sidebar",
-  "popover",
-  "menu",
   "sheet",
   "toast",
   "tooltip",

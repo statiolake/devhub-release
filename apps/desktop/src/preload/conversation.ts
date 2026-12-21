@@ -233,6 +233,7 @@ export const conversationApi: ConversationApi = {
 	setSetting: (agentId, which, id) =>
 		command(agentId, { kind: "set-setting", which, id }),
 	mcp: (agentId, request) => command(agentId, { kind: "mcp", request }),
+	goal: (agentId, request) => command(agentId, { kind: "goal", request }),
 	signIn: (agentId, server) =>
 		ipcRenderer.invoke(
 			CONVERSATION_CHANNELS.mcpSignIn,

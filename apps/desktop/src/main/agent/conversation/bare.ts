@@ -9,7 +9,7 @@
  * surface only:
  *
  * - DevHub's own additions: the `/devhub` skill, the orchestrator's charter,
- *   the link instructions (`GUI_AGENT_INSTRUCTIONS`), the folder's trust
+ *   the link instructions (`guiAgentInstructions`), the folder's trust
  *   (nothing of the project is loaded, so there is nothing to trust);
  * - Claude (`CLAUDE_BARE_FLAGS`, the CLI's documented flags, which the Agent
  *   SDK backend reads as its documented options, `sdkOptions.ts`): no

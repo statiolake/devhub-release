@@ -87,6 +87,7 @@ import {
 import { useAgentsPart } from "./AgentsContext";
 import { useSnapGlide } from "./snapGlide";
 import { withinLightbox } from "../conversation/Lightbox";
+import { CheckMenuIntro, CheckRows } from "../components/CheckMenu";
 import "./smartButtons.css";
 
 /**
@@ -672,40 +673,23 @@ function AutomaticMenu({
                 }
           }
         >
-          <div className="smart-buttons-menu-intro" role="none">
+          <CheckMenuIntro>
             ボタンが出るのと同時に {agent.displayName} に自動で送信
-          </div>
-          {choices.map((choice) => {
-            const on = ticked.includes(choice.id);
-            const when = FIRES_WHEN[choice.trigger];
-            return (
-              <button
-                key={choice.id}
-                type="button"
-                role="menuitemcheckbox"
-                aria-checked={on}
-                aria-label={choice.displayName}
-                {...(when === undefined ? {} : { title: when })}
-                className="mac-list-row"
-                data-lines={when === undefined ? undefined : "2"}
-                onClick={() => {
-                  void set(choice.id, !on);
-                }}
-              >
-                {/* A menu's checked row: the check in its glyph box. */}
-                <span
-                  className="mac-list-glyph mac-menu-check"
-                  aria-hidden="true"
-                />
-                <span className="mac-list-text">
-                  <span className="mac-list-title">{choice.displayName}</span>
-                  {when === undefined ? null : (
-                    <span className="mac-list-subtitle">{when}</span>
-                  )}
-                </span>
-              </button>
-            );
-          })}
+          </CheckMenuIntro>
+          <CheckRows
+            options={choices.map((choice) => {
+              const when = FIRES_WHEN[choice.trigger];
+              return {
+                id: choice.id,
+                label: choice.displayName,
+                ...(when === undefined ? {} : { detail: when }),
+                on: ticked.includes(choice.id),
+              };
+            })}
+            toggle={(id, on) => {
+              void set(id, on);
+            }}
+          />
         </div>
       ) : null}
     </span>
@@ -718,6 +702,10 @@ function AutomaticMenu({
  * Measured, because the anchor's place is the layout's — a composer that
  * grows with what is typed in it, a status that comes and goes — and a CSS
  * rule cannot say "on top of that element" from outside the surface it is in.
+ * Its place, not only its size: what is drawn below or beside it (the
+ * Orchestrator's forks under the composer, its background tasks opened)
+ * moves it without resizing it, so every box whose size can move it is
+ * watched (`movers`).
  */
 function useMetrics(
   own: React.RefObject<HTMLDivElement | null>,
@@ -776,8 +764,8 @@ function useMetrics(
     // and while a window was dragged wider it trailed the composer's edge by
     // up to 8px, frame after frame (docs/motion.md).
     const observer = new ResizeObserver(() => flushSync(measure));
-    for (const each of [pane, box, anchor]) {
-      if (each) observer.observe(each);
+    for (const each of [pane, box, ...(anchor ? movers(anchor, pane) : [])]) {
+      observer.observe(each);
     }
     return () => observer.disconnect();
     // `agent` and `count`, beyond the observers: the queued-message status
@@ -786,6 +774,32 @@ function useMetrics(
     // had a frame to say so.
   }, [own, agent, count, arrived]);
   return metrics;
+}
+
+/**
+ * What can move the anchor within the pane when its size changes: the anchor,
+ * every box it is in up to the pane, and each of those boxes' neighbours.
+ * Anything drawn around the anchor, whatever it is, is inside one of them,
+ * so it grows or shrinks one of them as it comes, goes or changes — the
+ * pane's layout is the one rule, and nothing here names what it holds.
+ */
+function movers(anchor: HTMLElement, pane: HTMLElement): HTMLElement[] {
+  const found: HTMLElement[] = [];
+  for (
+    let at: HTMLElement | null = anchor;
+    at !== null && at !== pane;
+    at = at.parentElement
+  ) {
+    const parent = at.parentElement;
+    const around =
+      parent === null ? [at] : [...parent.children].filter(isHTMLElement);
+    for (const each of around) if (!found.includes(each)) found.push(each);
+  }
+  return found;
+}
+
+function isHTMLElement(element: Element): element is HTMLElement {
+  return element instanceof HTMLElement;
 }
 
 function BoltIcon() {

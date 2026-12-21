@@ -1,6 +1,7 @@
 /**
- * The keys Chrome and Edge encrypt cookies with, from where each keeps it
- * (`docs/browser.md`, "Importing cookies from Chrome or Edge"):
+ * The keys Chrome and Edge encrypt cookies and saved passwords with, from where each keeps it
+ * (`docs/browser.md`, "Importing cookies and passwords from Chrome or
+ * Edge"):
  *
  * - **macOS**: the Keychain's `<name> Safe Storage` password (account
  *   `<name>`), read with `/usr/bin/security`. macOS asks the person
@@ -16,6 +17,7 @@
  */
 
 import { execFile } from "node:child_process";
+import { childEnvironment } from "../shell/loginEnvironment.js";
 import { type ChromiumBrowser, type ImportPlatform } from "./chromiumStore.js";
 import {
 	chromiumKey,
@@ -49,7 +51,12 @@ export const runTool: RunTool = (file, args) =>
 		execFile(
 			file,
 			[...args],
-			{ timeout: TOOL_TIMEOUT_MS, encoding: "buffer", maxBuffer: 1 << 20 },
+			{
+				env: childEnvironment(),
+				timeout: TOOL_TIMEOUT_MS,
+				encoding: "buffer",
+				maxBuffer: 1 << 20,
+			},
 			(error, stdout) => {
 				const code =
 					error === null

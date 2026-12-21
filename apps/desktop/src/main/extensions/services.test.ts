@@ -15,6 +15,8 @@ import {
 } from "./services.js";
 
 import { ExtensionSecrets } from "./secrets.js";
+import { SecretResolver } from "../secrets/resolver.js";
+import { OpSource } from "../secrets/sources/op.js";
 import { ExtensionStorage } from "./storage.js";
 import { makeTempDir } from "../../model/testTemp.js";
 
@@ -53,14 +55,31 @@ function make(
 	const shown: unknown[] = [];
 	const kept = new Map<string, string>();
 	const ports: ExtensionServicesPorts = {
-		secrets: new ExtensionSecrets({
-			label: "test",
-			get: (name) => Promise.resolve(kept.get(name)),
-			set: (name, value) => {
-				kept.set(name, value);
-				return Promise.resolve();
+		secrets: new ExtensionSecrets(
+			new SecretResolver({
+				store: {
+					label: "test",
+					get: (ref) => Promise.resolve(kept.get(ref.uri)),
+					has: (ref) => Promise.resolve(kept.has(ref.uri)),
+				},
+				// No `op` here: 1Password is refused as missing, never run.
+				op: new OpSource({
+					program: () =>
+						Promise.resolve({
+							kind: "unavailable",
+							configured: "op",
+							lookup: { kind: "path", directories: [] },
+						}),
+				}),
+				rememberUntilQuit: () => [],
+			}),
+			{
+				set: (ref, value) => {
+					kept.set(ref.uri, value);
+					return Promise.resolve();
+				},
 			},
-		}),
+		),
 		storage: new ExtensionStorage(directory),
 		settings: {
 			get: (workspace, section) =>
@@ -462,17 +481,24 @@ describe("main's services (XT10)", () => {
 		await expect(call("storage.get", [3])).rejects.toThrow(/non-empty string/u);
 	});
 
-	it("reads and writes the secret store by the name the broker gave", async () => {
+	it("reads and writes the secret store by the reference the broker gave", async () => {
 		const { call, kept } = make();
-		await call("secrets.set", ["docker-hub-token", "s3cret"]);
-		expect(kept.get("docker-hub-token")).toBe("s3cret");
-		await expect(call("secrets.get", ["docker-hub-token"])).resolves.toBe(
-			"s3cret",
-		);
-		await expect(call("secrets.get", ["nothing"])).resolves.toBeNull();
+		const TOKEN = "devhub://local/docker-hub-token";
+		await call("secrets.set", [TOKEN, "s3cret"]);
+		expect(kept.get(TOKEN)).toBe("s3cret");
+		await expect(call("secrets.get", [TOKEN])).resolves.toBe("s3cret");
+		await expect(
+			call("secrets.get", ["devhub://local/nothing"]),
+		).resolves.toBeNull();
 		await expect(call("secrets.get", ["../etc"])).rejects.toThrow(
-			/not a secret name/u,
+			/シークレットの参照ではありません/u,
 		);
+		await expect(
+			call("secrets.get", ["op://Private/Docker/token"]),
+		).rejects.toThrow(/1Password/u);
+		await expect(
+			call("secrets.set", ["op://Private/Docker/token", "x"]),
+		).rejects.toThrow(/DevHub does not write/u);
 	});
 
 	it("finds the Agent beside and queues text only for an Agent of a Workspace it serves", async () => {

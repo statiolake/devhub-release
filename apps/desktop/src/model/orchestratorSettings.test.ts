@@ -432,6 +432,7 @@ describe("[orchestrator] settings", () => {
       command: "/opt/bin/claude",
       args: ["--model", "opus", "--effort", "high"],
       env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: "256000" },
+      secret_env: {},
       presentation: "gui",
     });
     expect(orchestratorLaunchProfile(DEFAULT_ORCHESTRATOR, []).args).toEqual(

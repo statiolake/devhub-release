@@ -119,7 +119,7 @@ function checkedOut(branch: string | undefined) {
 function watcher(published: RepositoryStatusWire[]) {
 	return new RepositoryStatusWatcher({
 		gitCommand: () => Promise.resolve({} as never),
-		environment: {},
+		environment: () => ({}),
 		workspaces: () => [WORKSPACE],
 		publish: (status) => published.push(status),
 	});
@@ -279,7 +279,7 @@ describe("what a workspace is about", () => {
 		}[] = [WORKSPACE];
 		const running = new RepositoryStatusWatcher({
 			gitCommand: () => Promise.resolve({} as never),
-			environment: {},
+			environment: () => ({}),
 			workspaces: () => watched,
 			publish: (status) => published.push(status),
 		});
@@ -696,7 +696,7 @@ describe("the pull request out from a branch", () => {
 		const published: RepositoryStatusWire[] = [];
 		const running = new RepositoryStatusWatcher({
 			gitCommand: () => Promise.resolve({} as never),
-			environment: {},
+			environment: () => ({}),
 			workspaces: () => [WORKSPACE, second],
 			publish: (status) => published.push(status),
 		});
@@ -808,7 +808,7 @@ describe("checkouts on more than one machine", () => {
 				asked.push(runtime.id);
 				return Promise.resolve({ runtime, git: "git" } as never);
 			},
-			environment: {},
+			environment: () => ({}),
 			workspaces: () => [WORKSPACE, REMOTE],
 			publish: (status) => published.push(status),
 		});
@@ -840,7 +840,7 @@ describe("checkouts on more than one machine", () => {
 		const published: RepositoryStatusWire[] = [];
 		const running = new RepositoryStatusWatcher({
 			gitCommand: (runtime) => Promise.resolve({ runtime } as never),
-			environment: {},
+			environment: () => ({}),
 			workspaces: () => [REMOTE],
 			publish: (status) => published.push(status),
 		});
@@ -869,7 +869,7 @@ describe("checkouts on more than one machine", () => {
 					rounds.push(runtime.id);
 					return Promise.resolve({ runtime } as never);
 				},
-				environment: {},
+				environment: () => ({}),
 				workspaces: () => [
 					WORKSPACE,
 					{ id: "w-3", root: "/srv/slow", runtime: slow },
@@ -904,7 +904,7 @@ describe("checkouts on more than one machine", () => {
 					rounds.push(runtime.id);
 					return Promise.resolve({ runtime } as never);
 				},
-				environment: {},
+				environment: () => ({}),
 				workspaces: () => watched,
 				publish: () => undefined,
 			});
@@ -942,7 +942,7 @@ describe("coming back to the window", () => {
 				rounds.push(which.id);
 				return Promise.resolve({ runtime: which } as never);
 			},
-			environment: {},
+			environment: () => ({}),
 			workspaces: () => workspaces,
 			publish: () => undefined,
 		});

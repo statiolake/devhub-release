@@ -38,6 +38,7 @@ import {
 	scratchDailyPath,
 } from "../../model/scratchDay.js";
 import { failureText } from "../../model/wire.js";
+import { privacyRefusals } from "./privacyRefusals.js";
 
 export interface ScratchDay {
 	/** A Workspace for today's folder, with an id nobody has used. */
@@ -69,7 +70,9 @@ export async function scratchDay(
 	} catch (error) {
 		// Recovered into a state, not swallowed: the Workspace is still made,
 		// at the path the setting names, and the caller marks it unavailable
-		// with this sentence.
+		// with this sentence. One macOS refuses is said besides
+		// (`privacyRefusals.ts`).
+		privacyRefusals.saw("scratch", error, path);
 		return {
 			workspace: at(path),
 			failure: `Today's Scratch folder ${path} could not be made: ${failureText(error)}`,

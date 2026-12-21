@@ -47,13 +47,14 @@
  *            DevHub stops to have the CLI started again — only while the
  *            process at that pid started when `cli.start`, written first by
  *            the CLI's own process, says.
- * - `version` written before `pid`: `3`, a host whose `again` is the CLI's
- *            whole argv in words of any number of lines (`ARGV_WORDS`). A
- *            `2` (an earlier DevHub's) reads `again` one word per line, so it
- *            is restarted only on an argv with no newline in it. A host
- *            without one (earlier still, which added `again` to the argv it
- *            was started with) is refused a restart rather than started on
- *            two sessions' arguments.
+ * - `version` written before `pid`: `4`, a host whose `again` is the CLI's
+ *            whole argv in words of any number of lines (`ARGV_WORDS`), and
+ *            whose CLI reads its secrets from the files DevHub places before
+ *            each start, deleting them (`SECRET_READER`). A host of an
+ *            earlier version (`3` read its secrets from DevHub's store
+ *            itself, `2` read `again` one word per line, none added `again`
+ *            to the argv it was started with) is not restarted in place: it
+ *            is replaced ("Replacing a host").
  * - `again`  written by DevHub (`RESTART_SCRIPT`) to have the CLI started
  *            again once it ends: the CLI's whole argv for that start, as
  *            `ARGV_WORDS` says, which replaces the one the host was started
@@ -179,10 +180,12 @@ const CLI_UMASK = "DEVHUB_CLI_UMASK";
 
 /**
  * The host's variable holding the lines that read the CLI's secrets
- * (`secretReaderLines`): where each is, never a value. The shell a CLI is
- * started through runs them before each start, the first and every restart,
- * so a key put in the store since is the one the CLI gets; then it takes the
- * variable away, and the CLI never sees it.
+ * (`secretReaderLines`): the files DevHub places them in, never a value. The
+ * shell a CLI is started through runs them before each start, the first and
+ * every restart, reading each file and deleting it; DevHub places them again
+ * before each start (`profileProcess` under the Agent's slot), so a key put
+ * in the store since is the one the CLI gets. Then it takes the variable
+ * away, and the CLI never sees it.
  */
 export const SECRET_READER = "DEVHUB_SECRET_READER";
 
@@ -243,7 +246,7 @@ chmod 600 "$D/err" "$D/out" &&
   refuse "cannot make the host's files in $D its login's own (0600)"
 mkfifo "$D/in" || refuse "cannot make the input pipe $D/in"
 command exec 3<>"$D/in" || refuse "cannot open the input pipe $D/in"
-printf '3\\n' >"$D/version" || refuse "cannot record the host's version in $D/version"
+printf '4\\n' >"$D/version" || refuse "cannot record the host's version in $D/version"
 { started "$$" >"$D/pid.start.new" && [ -s "$D/pid.start.new" ] &&
   mv -f "$D/pid.start.new" "$D/pid.start" &&
   printf '%s\\n' "$$" >"$D/pid.new" && mv -f "$D/pid.new" "$D/pid"; } ||
@@ -481,10 +484,7 @@ printf '%s\\n' "\${x#* }" >"$D/in"
  * number of words in the CLI's whole argv for that start, on a line, those
  * words as `argvWords` writes them, and then the mark: every line left, for
  * the journal. The arguments are read a line at a time and the mark copied
- * whole, because a mark can be long (a resumed session's past). A host of
- * version `3` is given the words as they came; one of version `2` reads
- * `again` a word a line, so it is given that, and an argument of more than
- * one line is refused it rather than started as several. The CLI is sent
+ * whole, because a mark can be long (a resumed session's past). The CLI is sent
  * SIGTERM; the host, finding `again` when it ends, appends the mark to the
  * journal and starts it again.
  *
@@ -506,7 +506,8 @@ printf '%s\\n' "\${x#* }" >"$D/in"
  * host"). Those are a host from before restarts (no `cli`: stopping its CLI
  * would end the Agent), one that wrote no `cli.start` (nothing says the
  * process at its `cli` pid is still its CLI), one that would add the argv to
- * its own (no `version`), and a `2` given an argument of more than one line.
+ * its own (no `version`), and one of an earlier version than `4` (which reads
+ * `again` otherwise, or its secrets from where DevHub no longer keeps them).
  * Like `WRITE_SCRIPT`'s, no sentence here may say "is not running".
  */
 export const RESTART_SCRIPT = `set -u
@@ -523,9 +524,8 @@ fi
   { echo "the host in $D cannot start its CLI again in place: it was started by a DevHub from before restarts" >&2; exit ${WRITE_EXIT.notInPlace}; }
 [ -f "$D/cli.start" ] ||
   { echo "the host in $D cannot start its CLI again in place: it was started by a DevHub from before the CLI's start was recorded with its pid, so nothing says the process at that pid is still its CLI" >&2; exit ${WRITE_EXIT.notInPlace}; }
-v=$(cat "$D/version" 2>/dev/null)
-[ "$v" = 3 ] || [ "$v" = 2 ] ||
-  { echo "the host in $D cannot start its CLI again in place: it was started by a DevHub from before a restart gave the CLI's whole argv" >&2; exit ${WRITE_EXIT.notInPlace}; }
+[ "$(cat "$D/version" 2>/dev/null)" = 4 ] ||
+  { echo "the host in $D cannot start its CLI again in place: it was started by an earlier DevHub, which gave its CLI its arguments or its secrets another way" >&2; exit ${WRITE_EXIT.notInPlace}; }
 [ ! -f "$D/again" ] || { echo "the CLI in $D is already being started again" >&2; exit 1; }
 IFS= read -r n || { echo "the restart of $D carried nothing" >&2; exit 2; }
 case $n in ''|*[!0-9]*) echo "the restart of $D carried no count of arguments" >&2; exit 2 ;; esac
@@ -535,12 +535,7 @@ i=0
 while [ "$i" -lt "$n" ]; do
   IFS= read -r k || { echo "the restart of $D carried fewer arguments than $n" >&2; exit 2; }
   case $k in ''|*[!0-9]*) echo "the restart of $D carried an argument without its count of lines" >&2; exit 2 ;; esac
-  if [ "$v" = 2 ]; then
-    [ "$k" -eq 0 ] ||
-      { rm -f "$D/again.new"; echo "the host in $D cannot start its CLI again in place on an argument of more than one line: it was started by a DevHub from before restarts carried those" >&2; exit ${WRITE_EXIT.notInPlace}; }
-  else
-    printf '%s\\n' "$k" >>"$D/again.new" || exit 1
-  fi
+  printf '%s\\n' "$k" >>"$D/again.new" || exit 1
   j=0
   while [ "$j" -le "$k" ]; do
     IFS= read -r a || { echo "the restart of $D carried an argument cut short" >&2; exit 2; }

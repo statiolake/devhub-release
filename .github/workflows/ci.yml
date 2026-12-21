@@ -1,6 +1,7 @@
 name: CI
 
-# The per-push checks: every change that reaches main, and every pull request.
+# The checks of the public mirror's `main`: once a day, on the snapshot the
+# development repository pushes there (release-mirror.yml), or by hand.
 #
 # This workflow answers one question — is this change broken? — as fast as it
 # can. It does not produce anything anyone downloads: the product build (the
@@ -13,9 +14,9 @@ name: CI
 #           ├─> Test: desktop tests (macOS) ─────────────────────────┤
 #           └─> Build: DevHub.app (macOS) ──> Test: app (macOS) ─────┘
 #
-# Tools (tools.yml) publishes `tools-<toolsVersion>` when it is not published
-# yet, and is a check of a few seconds when it is: every job that fetches the
-# bundled binaries needs it, so a toolsVersion bump is built here first.
+# Tools (tools.yml) builds tmux, bash and OpenSSH for the three targets, or
+# takes them from the Actions cache when their inputs are unchanged, and
+# every job that builds the app takes them from it.
 #
 # Together the jobs run exactly what `pnpm run check` runs, plus a test build
 # of the app and the app-level tests on it. Nothing here touches the `vscode`
@@ -23,40 +24,32 @@ name: CI
 #
 # Every job runs on the public mirror only (`endsWith(github.repository,
 # '-release')`; jobs that need one of them follow it): the same tree is in
-# the private development repository, which pushes each change of `main` to
-# the mirror (release-mirror.yml, docs/release-mirror.md), and the mirror's
-# public runners cost nothing. They still cost *time*, so `concurrency`
-# cancels a branch's older run the moment a newer commit lands on it.
+# the private development repository, which runs no CI and pushes a
+# snapshot of `main` to the mirror once a day (release-mirror.yml,
+# docs/release-mirror.md). A red run is a check, not a gate: nothing waits
+# for it, and its fix is made in the development repository and arrives
+# with the next snapshot. The mirror takes no pull requests.
 on:
   push:
     branches: [main]
-  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  # One live run per branch. A superseded commit's result is not worth waiting
-  # for, and a pull request that is pushed to twice in a minute would otherwise
-  # hold several macOS runners to answer the same question.
+  # One live run: a superseded snapshot's result is not worth waiting for.
   group: ci-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   CI: "true"
-  # `build:binaries` downloads the tools release, through `gh` when an
-  # anonymous download is refused.
-  GH_TOKEN: ${{ github.token }}
 
 jobs:
-  # The tools release this tree bundles, built and published first when it
-  # is not published yet (only on main: tools.yml).
+  # The tools this tree bundles, built for this run (tools.yml).
   tools:
     name: Tools
     if: endsWith(github.repository, '-release')
-    permissions:
-      contents: write
     uses: ./.github/workflows/tools.yml
 
   # Everything in `pnpm run check` that does not need macOS: formatting, lint,
@@ -122,6 +115,15 @@ jobs:
         with:
           install: "false"
 
+      # The tools the Tools job built, where build:binaries' build_tools.py
+      # finds them, so it builds nothing (tools.yml).
+      - name: Collect the tools
+        uses: actions/download-artifact@v4
+        with:
+          pattern: tools-*
+          merge-multiple: true
+          path: ~/.cache/devhub/tools
+
       - name: Install qemu-user
         run: |
           set -euo pipefail
@@ -178,6 +180,15 @@ jobs:
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-node-pnpm
 
+      # The tools the Tools job built, where build:binaries' build_tools.py
+      # finds them, so it builds nothing (tools.yml).
+      - name: Collect the tools
+        uses: actions/download-artifact@v4
+        with:
+          pattern: tools-*
+          merge-multiple: true
+          path: ~/.cache/devhub/tools
+
       # `test` fetches the binaries DevHub bundles (build:binaries) first: the
       # tests that need a real tmux or bash run those, never the runner's own.
       - name: Desktop unit tests (vitest, node-pty under Electron)
@@ -199,6 +210,15 @@ jobs:
 
       - name: Set up Node.js and pnpm
         uses: ./.github/actions/setup-node-pnpm
+
+      # The tools the Tools job built, where build:binaries' build_tools.py
+      # finds them, so it builds nothing (tools.yml).
+      - name: Collect the tools
+        uses: actions/download-artifact@v4
+        with:
+          pattern: tools-*
+          merge-multiple: true
+          path: ~/.cache/devhub/tools
 
       - name: Build DevHub.app
         run: scripts/build-app.sh --without-whisper --no-zip

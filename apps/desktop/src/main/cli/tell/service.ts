@@ -9,7 +9,18 @@
  * person, and as data for `--json`.
  */
 
+import {
+	visualRule,
+	type VisualRule,
+} from "../../../model/escalationVisuals.js";
 import { PRIMARY_MEMBER } from "../../../model/primaryMember.js";
+import { maskedData, type Redactions } from "../../../model/redactions.js";
+import {
+	goalRefused,
+	type AgentGoal,
+	type GoalControls,
+	type GoalRequest,
+} from "../../../model/goal.js";
 import { memoryLines } from "../../../model/leaderMemory.js";
 import type { GroupWire } from "../../../ipc/contract.js";
 import {
@@ -20,7 +31,21 @@ import {
 } from "../../../model/githubBudget.js";
 import { LEADER, spoken } from "../../orchestrator/memberMessages.js";
 import { gateReconsiderWords } from "./gateReconsider.js";
-import type { SecretStore } from "../../secrets/secretStore.js";
+import { storeSecret, type SecretStore } from "../../secrets/secretStore.js";
+import { migrationWords, type MigrationReport } from "../../secrets/migrate.js";
+import {
+	secretRef,
+	sourceOf,
+	type DevhubRef,
+} from "../../../model/secretRef.js";
+import type { Credentials } from "../../secrets/credentials.js";
+import type { SshSecrets } from "../../secrets/ssh/sshSecrets.js";
+import {
+	addLogin,
+	matchLogins,
+	type LoginRecord,
+	unlistedSourceWords,
+} from "../../secrets/logins.js";
 import {
 	closedQuestion,
 	closedRecordLines,
@@ -75,9 +100,16 @@ import { terminalRefusal, turnReadable } from "../../../model/turns.js";
 import type { WorkspacePlaceWire } from "../../../ipc/contract.js";
 import { parseBrowserWords } from "../../browser/cliCommand.js";
 import {
-	BROWSER_FILE_SENDING,
-	type BrowserFileSending,
-} from "../../../model/browserFiles.js";
+	browserReach,
+	grantCommand,
+	grantLabel,
+	grantsLine,
+	programReach,
+	type AgentGrant,
+} from "../../../model/browserAccess.js";
+import { commandById } from "../../../model/commands.js";
+import type { Runtime } from "../../runtime/runtime.js";
+import { execAnswer, execWithSecrets } from "../../secrets/exec.js";
 import type { BrowserCommand } from "../../browser/driver.js";
 import { type TerminalAccess } from "../../../model/terminalModes.js";
 import { terminalAccessOf } from "../../../model/terminalModes.js";
@@ -502,6 +534,12 @@ export interface TellConversation {
 	submit(text: string): Promise<void>;
 	interrupt(): Promise<void>;
 	answer(request: string, answer: RequestAnswer): Promise<void>;
+	/** What its goal takes beyond set and clear; undefined for a CLI with no goal. */
+	goals(): GoalControls | undefined;
+	/** The goal as its CLI last reported it. */
+	goalNow(): AgentGoal | undefined;
+	/** Ask its CLI about its goal, at once (`model/goal.ts`). */
+	goal(request: GoalRequest): Promise<void>;
 }
 
 /** What `prepareIssue` settled: the folder the agent will work in. */
@@ -778,6 +816,28 @@ export interface TellPorts {
 	usage(): UsageReport;
 	/** DevHub's secret store (`main/secrets/secretStore.ts`); absent: none here. */
 	readonly secrets?: Pick<SecretStore, "label" | "set" | "list" | "delete">;
+	/** Every reference the settings make, with where (`secretReferencesOf`). */
+	secretRefs?(): readonly {
+		readonly ref: string;
+		readonly paths: readonly string[];
+	}[];
+	/** `secrets migrate` (`main/secrets/migrate.ts`), the settings reloaded after. */
+	migrateSecrets?(): Promise<MigrationReport>;
+	/**
+	 * Logins an Agent's browser fills (`main/secrets/credentials.ts`): the
+	 * person's entries, approvals from a terminal and the fills' log.
+	 */
+	readonly credentials?: Credentials;
+	/**
+	 * The machine a caller runs on (`runtimeById`), for `secrets exec`'s
+	 * program; absent: no program is run here.
+	 */
+	machine?(id: string): Pick<Runtime, "exec" | "where">;
+	/**
+	 * ssh's askpass (`main/secrets/ssh/sshSecrets.ts`), for `secrets
+	 * askpass`; absent: no ssh question is answered here.
+	 */
+	readonly ssh?: Pick<SshSecrets, "askpass">;
 	/** The extensions (`main/extensions/service.ts`); absent: none here. */
 	readonly extensions?: {
 		status(updates: UpdateAsk): Promise<readonly ExtensionStatusWire[]>;
@@ -789,7 +849,12 @@ export interface TellPorts {
 	 * (the key probe, the API spend, the Usage readout, Settings) looks again
 	 * now rather than at its next round.
 	 */
-	secretsChanged?(name: string): void;
+	secretsChanged?(ref: string): void;
+	/**
+	 * Main's redaction set (`model/redactions.ts`): every secret value DevHub
+	 * resolved, masked in each answer and error before it leaves (`run`).
+	 */
+	readonly redactions?: Redactions;
 	/**
 	 * Who used how many tokens (`main/tokenUsage/`), after a reading of the
 	 * transcripts — SSH hosts' included, read now.
@@ -817,9 +882,9 @@ export interface TellPorts {
 				readonly gone?: AbortSignal;
 			},
 		): Promise<TellAnswer>;
-		/** A Workspace's ファイル送信 (`BrowserHost.fileSending`). */
-		fileSending(workspaceId: string): BrowserFileSending;
-		setFileSending(workspaceId: string, sending: BrowserFileSending): void;
+		/** An Agent's grants, the browser's and the others (`BrowserHost.grants`). */
+		grants(agentId: string): readonly AgentGrant[];
+		setGrant(agentId: string, grant: AgentGrant, on: boolean): void;
 	};
 	/** A Workspace's terminal access (`TerminalAccessStore`). */
 	readonly terminalAccess: {
@@ -969,7 +1034,10 @@ export interface TellPorts {
 export function escalationRequest(
 	request: TellNewEscalation,
 	markdown: string,
-): NewEscalation & { readonly raisedBy?: string } {
+): NewEscalation & {
+	readonly raisedBy?: string;
+	readonly visual?: VisualRule;
+} {
 	const { attachments: _attachments, ...rest } = request;
 	void _attachments;
 	return { ...rest, markdown };
@@ -994,8 +1062,10 @@ export interface TellNewEscalation {
 	readonly links: readonly string[];
 	/** What each link is, by the link as checked. */
 	readonly linkLabels?: Readonly<Record<string, string>>;
-	/** `--attach`: drawn under the body, in its `## 添付`. */
+	/** `--attach`: each placed in the body by its file name (`model/escalationVisuals.ts`). */
 	readonly attachments?: readonly AttachmentFile[];
+	/** The body's rule on a visual (`OrchestratorService.raise`). */
+	readonly visual?: VisualRule;
 	/** `--agent`: the contact agent, by full id. */
 	readonly agentId?: string;
 	/** What the CLI noticed taking it (`Escalation.checks`): a `--link` left out. */
@@ -1216,6 +1286,8 @@ export interface TellOrchestratorPorts {
 			/** `--agent`: the contact named (`OrchestratorService.finishTask`). */
 			readonly contact?: string;
 			readonly raisedBy?: string;
+			/** The report's rule on a visual, where it raises one (`OrchestratorService.raise`). */
+			readonly visual?: VisualRule;
 		},
 	): Promise<
 		| {
@@ -1301,7 +1373,13 @@ export interface TellOrchestratorPorts {
 	 */
 	editEscalation(
 		id: number,
-		change: WordsChanges & { readonly agentId?: string },
+		change: Omit<WordsChanges, "noVisualAppropriate"> & {
+			readonly agentId?: string;
+			/** `--attach`, with `--body`: placed in the new body by their file names. */
+			readonly attachments?: readonly AttachmentFile[];
+			/** The new body's rule on a visual (`OrchestratorService.raise`). */
+			readonly visual?: VisualRule;
+		},
 		by: string | undefined,
 	): EscalationWire;
 	withdraw(id: number, note: string | undefined): EscalationWire;
@@ -1526,6 +1604,7 @@ export interface TellCaller {
 const DIRECT_GUARDED: ReadonlySet<TellCommand["verb"]> = new Set([
 	"agent-send",
 	"agent-interrupt",
+	"agent-goal",
 	"agent-answer",
 	"agent-stop",
 	"agent-restart",
@@ -1949,7 +2028,30 @@ export class TellService {
 			throw new Error(
 				`${VERB_CARDS[command.verb as CardedVerb].spelled} はマスターだけの操作で、エージェントは実行できません (DevHub とマスターだけのものを読み書きします)。要るならエスカレーションでマスターに頼んでください。`,
 			);
-		return this.runChecked(command, caller);
+		const redactions = this.ports.redactions;
+		if (redactions === undefined) return this.runChecked(command, caller);
+		// `secrets askpass`'s answer is the one not masked: it is the value,
+		// printed to ssh's pipe and nowhere else (`docs/secrets.md`, "SSH").
+		// Its refusals are masked as any.
+		if (command.verb === "secrets-askpass")
+			try {
+				return await this.runChecked(command, caller);
+			} catch (failure: unknown) {
+				if (failure instanceof Error)
+					failure.message = redactions.apply(failure.message);
+				throw failure;
+			}
+		// Every answer and error is masked here, the one place each leaves
+		// (`docs/secrets.md`, "Masking").
+		try {
+			const answer = await this.runChecked(command, caller);
+			const data = maskedData(answer.data, redactions);
+			return { message: redactions.apply(answer.message), data };
+		} catch (failure: unknown) {
+			if (failure instanceof Error)
+				failure.message = redactions.apply(failure.message);
+			throw failure;
+		}
 	}
 
 	/**
@@ -2288,6 +2390,8 @@ export class TellService {
 				return this.groupShow(command.workspace);
 			case "agent-interrupt":
 				return this.interrupt(command.agent);
+			case "agent-goal":
+				return this.goal(command);
 			case "agent-requests":
 				return this.requests(command.agent);
 			case "agent-answer":
@@ -2342,15 +2446,29 @@ export class TellService {
 			case "secrets-set":
 			case "secrets-list":
 			case "secrets-delete":
+			case "secrets-refs":
+			case "secrets-migrate":
 				return this.secrets(command);
+			case "secrets-logins-add":
+			case "secrets-logins-edit":
+			case "secrets-logins-remove":
+			case "secrets-logins-list":
+				return this.logins(command);
+			case "secrets-approve":
+			case "secrets-log":
+				return this.fills(command);
+			case "secrets-exec":
+				return this.secretsExec(command);
+			case "secrets-askpass":
+				return this.secretsAskpass(command);
 			case "extensions-list":
 			case "extensions-update":
 			case "extensions-forget":
 				return this.extensions(command);
 			case "run":
 				return this.runCommand(command.command);
-			case "file-sending":
-				return this.fileSending(command);
+			case "agent-access":
+				return this.agentAccess(command);
 			case "terminal-access":
 				return this.terminalAccess(command);
 			case "focus":
@@ -2456,6 +2574,7 @@ export class TellService {
 				const one = this.escalation(command.id);
 				if (command.body !== undefined && command.body.trim() === "")
 					throw new Error("本文が空です。書くことを --body に渡してください。");
+				const attachments = this.attachedFiles(command.attachments);
 				const edited = this.ports.orchestrator.editEscalation(
 					command.id,
 					{
@@ -2465,7 +2584,13 @@ export class TellService {
 									agentId: this.boundAgentId(one.taskId, command.agent),
 								}),
 						...(command.title === undefined ? {} : { title: command.title }),
-						...(command.body === undefined ? {} : { markdown: command.body }),
+						...(command.body === undefined
+							? {}
+							: {
+									markdown: command.body,
+									visual: visualRule(command.noVisualAppropriate === true),
+									...(attachments.length === 0 ? {} : { attachments }),
+								}),
 					},
 					this.caller?.agentId,
 				);
@@ -2756,6 +2881,7 @@ export class TellService {
 					...(this.caller?.agentId === undefined
 						? {}
 						: { raisedBy: this.caller.agentId }),
+					visual: visualRule(command.noVisualAppropriate === true),
 				});
 				if ("already" in done)
 					return {
@@ -3585,6 +3711,7 @@ export class TellService {
 				? {}
 				: { raisedBy: this.caller.agentId }),
 			...(dropped.length === 0 ? {} : { checks: dropped }),
+			visual: visualRule(command.noVisualAppropriate === true),
 		});
 		this.memory.markAnswerSeen(callerKey(this.caller), made.id);
 		return {
@@ -4106,27 +4233,126 @@ export class TellService {
 	}
 
 	/**
-	 * `file-sending [ask|agent]`: a Workspace's ファイル送信, said or set —
-	 * the status bar's choices, from a command line. The person's
-	 * (`VERB_CARDS`): an Agent never widens what it may send.
+	 * `agent-access <agent> [<grant>=on|off]...`: an Agent's grants, the
+	 * browser's and the others, said or set — the status bar's popup, from
+	 * a command line. The person's (`VERB_CARDS`): an Agent never widens
+	 * what it may do.
 	 */
-	private fileSending(
-		command: Extract<TellCommand, { verb: "file-sending" }>,
+	private agentAccess(
+		command: Extract<TellCommand, { verb: "agent-access" }>,
 	): TellAnswer {
 		const browser = this.ports.browser;
 		if (browser === undefined)
-			throw new Error("この DevHub では DevHub のブラウザが動いていません。");
-		const workspace = this.workspace(
-			this.workspaceOrCallers(command.workspace),
-		);
-		if (command.sending !== undefined)
-			browser.setFileSending(workspace.id, command.sending);
-		const sending = browser.fileSending(workspace.id);
-		const found = BROWSER_FILE_SENDING.find((one) => one.sending === sending)!;
+			throw new Error(
+				"この DevHub ではエージェントの許可を持つ DevHub のブラウザが動いていません。",
+			);
+		const agent = this.agent(command.agent);
+		for (const one of command.set)
+			browser.setGrant(agent.id, one.grant, one.on);
+		const grants = browser.grants(agent.id);
 		return {
-			message: `${workspace.name}: ファイル送信 is ${found.label} (${sending}). ${found.hint}`,
-			data: { workspace: workspace.id, fileSending: sending },
+			message: `${agent.name}: 許可は ${grantsLine(grants)} (ブラウザで届くもの: ${browserReach(grants)}。ブラウザの外: ${programReach(grants)})。`,
+			data: { agent: agent.id, grants },
 		};
+	}
+
+	/**
+	 * `secrets exec`: a program run with secrets of `[secrets] for_agents`
+	 * (`main/secrets/exec.ts`), on the caller's machine, in its directory.
+	 * An Agent's needs `secrets_for_programs`; every run, whoever asks, is
+	 * approved by the person. A program that ends other than with 0 is an
+	 * error carrying the same output, so the `devhub` that asked fails too.
+	 */
+	private async secretsExec(
+		command: Extract<TellCommand, { verb: "secrets-exec" }>,
+	): Promise<TellAnswer> {
+		const credentials = this.ports.credentials;
+		const machine = this.ports.machine;
+		if (credentials === undefined || machine === undefined)
+			throw new Error(
+				"この DevHub ではシークレットを渡してコマンドを実行できません (DevHub の保存先が開けていません)。マスターに伝えてください。",
+			);
+		const caller = this.caller;
+		const agent =
+			caller?.agentId === undefined ? undefined : this.callerAgent();
+		const workspaceId =
+			agent === undefined
+				? (caller?.workspaceId ?? "scratch")
+				: this.workspaceOf(agent).id;
+		const outcome = await execWithSecrets(
+			{
+				credentials,
+				grants: (agentId) => this.ports.browser?.grants(agentId) ?? [],
+				toggle: (grant: AgentGrant) =>
+					commandById(grantCommand(grant))?.label ?? grantLabel(grant),
+				runtime: machine(caller?.machine ?? "local"),
+			},
+			{
+				agentId: agent?.id,
+				agentName:
+					agent?.name ??
+					(caller?.label === undefined
+						? "エージェントでない端末"
+						: `エージェントでない端末 (${caller.label})`),
+				workspaceId,
+				env: command.env,
+				...(command.stdin === undefined ? {} : { stdin: command.stdin }),
+				argv: command.argv,
+				cwd: command.cwd ?? "/",
+				...(caller?.gone === undefined ? {} : { gone: caller.gone }),
+			},
+		);
+		const answer = execAnswer(outcome);
+		if (outcome.code !== 0) throw new Error(answer.message);
+		return answer;
+	}
+
+	/**
+	 * `secrets askpass`: ssh's question answered (`main/secrets/ssh/`), the
+	 * value alone as the answer's message, for the askpass program to print
+	 * to ssh. DevHub's own ssh proves itself with `--own` and the token on
+	 * stdin; an Agent is known by its origin; anything else is a terminal
+	 * that is not an Agent, approved every time.
+	 */
+	private async secretsAskpass(
+		command: Extract<TellCommand, { verb: "secrets-askpass" }>,
+	): Promise<TellAnswer> {
+		const ssh = this.ports.ssh;
+		if (ssh === undefined)
+			throw new Error(
+				"この DevHub は ssh の問いに答えられません (DevHub の保存先が開けていません)。マスターに伝えてください。",
+			);
+		const caller = this.caller;
+		const agent =
+			command.own || caller?.agentId === undefined
+				? undefined
+				: this.callerAgent();
+		const value = await ssh.askpass(
+			command.prompt,
+			command.own
+				? {
+						kind: "devhub",
+						token: command.token,
+						host: command.host,
+					}
+				: agent !== undefined
+					? {
+							kind: "agent",
+							agentId: agent.id,
+							agentName: agent.name,
+							workspaceId: this.workspaceOf(agent).id,
+						}
+					: {
+							kind: "terminal",
+							name:
+								caller?.label === undefined
+									? "エージェントでない端末"
+									: `エージェントでない端末 (${caller.label})`,
+							workspaceId: caller?.workspaceId ?? "scratch",
+						},
+			caller?.gone,
+		);
+		return { message: value, data: {} };
 	}
 
 	/**
@@ -5996,6 +6222,46 @@ export class TellService {
 		};
 	}
 
+	/**
+	 * Ask a GUI Agent's CLI about its goal, as the composer's `/goal` does:
+	 * at once, whatever its turn is doing. Refused, with the reason, for a CLI
+	 * with no goal or one that does not take what was asked.
+	 */
+	private async goal(
+		command: Extract<TellCommand, { verb: "agent-goal" }>,
+	): Promise<TellAnswer> {
+		const agent = this.agent(command.agent);
+		if (this.caller?.agentId !== undefined && this.caller.agentId === agent.id)
+			throw new Error(
+				"エージェントは自分の目標を変えられません。目標は人がコンポーザーの /goal で、またはリーダーが agent goal で決めます。変えてほしいなら、そう答えに書いて人に頼んでください。",
+			);
+		const objective = command.text?.trim() ?? "";
+		if (command.action === "set" && objective === "")
+			throw new Error("--text に目標を付けてください。");
+		const request: GoalRequest =
+			command.action === "set"
+				? { action: "set", objective, tokenBudget: command.budget }
+				: { action: command.action };
+		const conversation = await this.guiConversation(agent);
+		const controls = conversation.goals();
+		if (controls === undefined)
+			throw new Error(
+				`${agent.name} の CLI には目標がありません (目標を持つのは Codex と、/goal を一覧に出す Claude Code の GUI エージェントです)。目標の代わりに agent send で頼んでください。`,
+			);
+		const refused = goalRefused(request, controls);
+		if (refused !== undefined) throw new Error(refused);
+		await conversation.goal(request);
+		return {
+			message:
+				request.action === "set"
+					? `${agent.name} に目標を伝えました。`
+					: request.action === "clear"
+						? `${agent.name} の目標を外すよう伝えました。`
+						: `${agent.name} の目標を${request.action === "pause" ? "一時停止" : "再開"}するよう伝えました。`,
+			data: { agentId: agent.id, goal: conversation.goalNow() ?? null },
+		};
+	}
+
 	private async requests(name: string): Promise<TellAnswer> {
 		const agent = this.agent(name);
 		const conversation = await this.guiConversation(agent);
@@ -7650,16 +7916,42 @@ export class TellService {
 	// --- the app ------------------------------------------------------------
 
 	/**
-	 * `secrets set|list|delete`: the person's, from a terminal. An Agent may
-	 * not touch the store. No answer, message or datum carries a value.
+	 * `secrets set|list|delete|refs|migrate`: the person's, from a terminal.
+	 * An Agent may not touch the store. No answer, message or datum carries
+	 * a value.
 	 */
 	private async secrets(
 		command: Extract<
 			TellCommand,
-			{ verb: "secrets-set" | "secrets-list" | "secrets-delete" }
+			{
+				verb:
+					| "secrets-set"
+					| "secrets-list"
+					| "secrets-delete"
+					| "secrets-refs"
+					| "secrets-migrate";
+			}
 		>,
 	): Promise<TellAnswer> {
 		// An Agent is refused before (`personActs`).
+		if (command.verb === "secrets-refs") {
+			const refs = this.ports.secretRefs?.() ?? [];
+			return {
+				message:
+					refs.length === 0
+						? "設定はシークレットの参照を 1 つも名指していません。"
+						: refs
+								.map(({ ref, paths }) => `${ref}  ${paths.join(", ")}`)
+								.join("\n"),
+				data: { refs },
+			};
+		}
+		if (command.verb === "secrets-migrate") {
+			if (this.ports.migrateSecrets === undefined)
+				throw new Error("この DevHub にはシークレットの保存先がありません。");
+			const report = await this.ports.migrateSecrets();
+			return { message: migrationWords(report), data: report };
+		}
 		const store = this.ports.secrets;
 		if (store === undefined)
 			throw new Error("この DevHub にはシークレットの保存先がありません。");
@@ -7668,36 +7960,213 @@ export class TellService {
 				const value = command.value ?? "";
 				if (value === "")
 					throw new Error(
-						`何もパイプで渡されていません: devhub --tell secrets set ${command.name} < file のように渡してください`,
+						`何もパイプで渡されていません: devhub --tell secrets set ${command.ref} < file のように渡してください`,
 					);
-				await store.set(command.name, value);
-				this.ports.secretsChanged?.(command.name);
+				const message = await storeSecret(store, stored(command.ref), value);
+				this.ports.secretsChanged?.(command.ref);
 				return {
-					message: `${command.name} を ${store.label} に保存しました (${String(value.length)} 文字)。`,
-					data: { name: command.name, store: store.label },
+					message,
+					data: { ref: command.ref, store: store.label },
 				};
 			}
 			case "secrets-list": {
-				const names = await store.list();
+				const refs = (await store.list(command.namespace)).map(
+					(ref) => ref.uri,
+				);
 				return {
 					message:
-						names.length === 0
-							? `${store.label} にシークレットはありません。`
-							: names.join("\n"),
-					data: { store: store.label, names },
+						refs.length === 0
+							? `${store.label} に${command.namespace === undefined ? "" : `名前空間 ${command.namespace} の`}シークレットはありません。`
+							: refs.join("\n"),
+					data: { store: store.label, refs },
 				};
 			}
 			case "secrets-delete": {
-				const deleted = await store.delete(command.name);
-				if (deleted) this.ports.secretsChanged?.(command.name);
+				const deleted = await store.delete(stored(command.ref));
+				if (deleted) this.ports.secretsChanged?.(command.ref);
 				return {
 					message: deleted
-						? `${command.name} を ${store.label} から消しました。`
-						: `${store.label} に ${command.name} はありません。`,
-					data: { name: command.name, deleted },
+						? `${command.ref} を ${store.label} から消しました。`
+						: `${store.label} に ${command.ref} はありません。`,
+					data: { ref: command.ref, deleted },
 				};
 			}
 		}
+	}
+
+	/**
+	 * `secrets logins add|edit|remove|list`: DevHub's own login entries, the
+	 * record in `logins.json` and the password in the store at its
+	 * reference. No answer holds a password.
+	 */
+	private async logins(
+		command: Extract<
+			TellCommand,
+			{
+				verb:
+					| "secrets-logins-add"
+					| "secrets-logins-edit"
+					| "secrets-logins-remove"
+					| "secrets-logins-list";
+			}
+		>,
+	): Promise<TellAnswer> {
+		// An Agent is refused before (`personActs`).
+		const credentials = this.ports.credentials;
+		const store = this.ports.secrets;
+		if (credentials === undefined || store === undefined)
+			throw new Error("この DevHub にはログイン情報の保存先がありません。");
+		const book = credentials.book;
+		const line = (record: LoginRecord): string =>
+			[
+				record.ref,
+				record.user,
+				record.origins.join(", "),
+				...record.hints.map((hint) => `「${hint}」`),
+			].join("  ");
+		switch (command.verb) {
+			case "secrets-logins-add": {
+				const value = command.value ?? "";
+				if (value === "")
+					throw new Error(
+						`パスワードがパイプで渡されていません: devhub --tell secrets logins add ${command.ref} --origin <オリジン> --user <ID> < password.txt のように渡してください。何も登録していません。`,
+					);
+				const added = await addLogin(
+					book,
+					store,
+					{
+						ref: command.ref,
+						origins: command.origins,
+						user: command.user,
+						hints: command.hints,
+					},
+					value,
+				);
+				this.ports.secretsChanged?.(command.ref);
+				return {
+					message: `${line(added)} を登録しました (パスワード ${String(value.length)} 文字は ${store.label} に)。${this.loginSourceWords(command.ref)}`,
+					data: { login: added, store: store.label },
+				};
+			}
+			case "secrets-logins-edit": {
+				if (command.password && (command.value ?? "") === "")
+					throw new Error(
+						`新しいパスワードがパイプで渡されていません: devhub --tell secrets logins edit ${command.ref} --password < password.txt のように渡してください。何も変えていません。`,
+					);
+				const edited = book.edit(stored(command.ref).uri, {
+					...(command.origins === undefined
+						? {}
+						: { origins: command.origins }),
+					...(command.user === undefined ? {} : { user: command.user }),
+					...(command.hints === undefined ? {} : { hints: command.hints }),
+				});
+				if (command.password) {
+					await store.set(stored(command.ref), command.value!);
+					this.ports.secretsChanged?.(command.ref);
+				}
+				// An approval remembered for what it was is not one for what it is.
+				credentials.forget();
+				return {
+					message: `${line(edited)} に変えました${command.password ? ` (パスワードも ${String(command.value!.length)} 文字のものに)` : ""}。`,
+					data: { login: edited, password: command.password },
+				};
+			}
+			case "secrets-logins-remove": {
+				const ref = stored(command.ref);
+				const removed = book.remove(ref.uri);
+				credentials.forget();
+				const deleted = await store.delete(ref);
+				if (deleted) this.ports.secretsChanged?.(command.ref);
+				return {
+					message:
+						removed || deleted
+							? `${command.ref} のログイン情報を消しました${deleted ? ` (パスワードも ${store.label} から)` : ""}。`
+							: `${command.ref} のログイン情報はありません。`,
+					data: { ref: command.ref, removed, deleted },
+				};
+			}
+			case "secrets-logins-list": {
+				const all = book.list();
+				const shown =
+					command.origin === undefined
+						? all
+						: matchLogins(all, command.origin).matches.map(
+								(match) => match.item,
+							);
+				const refused = book.refused === undefined ? "" : `\n${book.refused}`;
+				return {
+					message:
+						(shown.length === 0
+							? command.origin === undefined
+								? "DevHub に登録したログイン情報はありません。"
+								: `${command.origin} に合うログイン情報は DevHub にありません。`
+							: shown.map(line).join("\n")) + refused,
+					data: { logins: shown },
+				};
+			}
+		}
+	}
+
+	/** Said after `logins add` when `[credentials] sources` does not read its namespace. */
+	private loginSourceWords(text: string): string {
+		const credentials = this.ports.credentials;
+		if (credentials === undefined) return "";
+		const words = unlistedSourceWords(
+			sourceOf(stored(text)),
+			credentials.sources(),
+		);
+		return words === "" ? "" : ` ${words}`;
+	}
+
+	/** `secrets approve` and `secrets log`: the person's side of an Agent's fills. */
+	private fills(
+		command: Extract<TellCommand, { verb: "secrets-approve" | "secrets-log" }>,
+	): TellAnswer {
+		// An Agent is refused before (`personActs`).
+		const credentials = this.ports.credentials;
+		if (credentials === undefined)
+			throw new Error("この DevHub にはログイン情報の入力がありません。");
+		if (command.verb === "secrets-log") {
+			const entries = credentials.log();
+			return {
+				message:
+					entries.length === 0
+						? "ログイン情報の入力も、シークレットを渡したコマンドの実行も、まだ 1 度もありません。"
+						: entries
+								.map((entry) =>
+									[
+										new Date(entry.at).toISOString(),
+										entry.agentId,
+										entry.action,
+										entry.url,
+										entry.target,
+										entry.outcome,
+										entry.detail,
+									]
+										.filter((part) => part !== undefined && part !== "")
+										.join("  "),
+								)
+								.join("\n"),
+				data: { entries },
+			};
+		}
+		if (command.request === undefined) {
+			const waiting = credentials.pending();
+			return {
+				message:
+					waiting.length === 0
+						? "承認を待っているものはありません。"
+						: waiting
+								.map(
+									(one) =>
+										`${one.id}  ${one.agent}  ${one.where}  ${one.what}  ${one.choices.join("、")}`,
+								)
+								.join("\n"),
+				data: { pending: waiting },
+			};
+		}
+		const message = credentials.approveFromCli(command.request, command.user);
+		return { message, data: { request: command.request } };
 	}
 
 	/** `extensions list|update|forget`: the person's trust decisions are not an Agent's. */
@@ -7768,6 +8237,11 @@ export class TellService {
 		if (!known)
 			throw new Error(
 				`コマンド ${JSON.stringify(id)} はありません。devhub --tell command list で確かめてください。`,
+			);
+		const secrets = THE_PERSONS_SECRETS[id];
+		if (secrets !== undefined)
+			throw new Error(
+				`${known.category}: ${known.label} は DevHub のシークレットの保存先を変えるもので、マスター本人が DevHub のウィンドウで実行します。run からはしません。${secrets}`,
 			);
 		const instead = ASKS_IN_THE_WINDOW[id];
 		if (instead !== undefined)
@@ -8444,6 +8918,18 @@ const FOCUS_FREE_COMMANDS: ReadonlySet<string> = new Set([
 	"mark_agent_unread",
 ]);
 
+/**
+ * The commands that act on DevHub's secret store: the person's, run from
+ * the window. `run` refuses them, saying what to run from a terminal
+ * instead (where the store's verbs refuse an Agent, `personActs`).
+ */
+const THE_PERSONS_SECRETS: Readonly<Record<string, string>> = {
+	save_clipboard_as_secret:
+		"ターミナルからなら、値を secrets set <参照> にパイプで渡してください。エージェントは、どの参照に何のキーが要るかをマスターに伝えて、保存を頼んでください。",
+	migrate_secrets:
+		"ターミナルからなら secrets migrate を実行してください。エージェントは、マスターに実行を頼んでください。",
+};
+
 const ASKS_IN_THE_WINDOW: Readonly<Record<string, string>> = {
 	add_workspace: "workspace open <path> を使ってください。",
 	add_agent:
@@ -8466,8 +8952,8 @@ const ASKS_IN_THE_WINDOW: Readonly<Record<string, string>> = {
 	preview_color_theme: "テーマは DevHub で選んでください。",
 	show_chord_help: "一覧は command list で見てください。",
 	open_command_line: "command list と run <command-id> を使ってください。",
-	import_browser_cookies:
-		"Cookie の取り込みは本人が DevHub で行うもので、エージェントからはできません。",
+	import_from_browser:
+		"Cookie とパスワードの取り込みは、マスター本人が DevHub でプロファイルとサイトを選び、macOS ではキーチェーンの許可に答えて行うもので、エージェントからはできません。必要なら、マスターに頼んでください (そのまま伝えられる文: 「Chrome / Edge から Cookie とパスワードを DevHub に取り込んでください。DevHub のコマンドラインの『Chrome / Edge から Cookie とパスワードを取り込む…』です」)。再試行しても結果は変わりません。",
 };
 
 /**
@@ -9435,7 +9921,7 @@ function labelsFor(
 function attachedWords(files: readonly AttachmentFile[]): string {
 	return files.length === 0
 		? ""
-		: ` 画像を ${String(files.length)} 枚添付しました (## 添付)。`;
+		: ` 画像を ${String(files.length)} 枚、本文の置いた箇所に添付しました。`;
 }
 
 function posixBasename(path: string): string {
@@ -9884,6 +10370,14 @@ export function cardNeeds(command: TellCommand):
 		default:
 			return undefined;
 	}
+}
+
+/** A reference the command line checked (`command.ts`), as DevHub's store takes it. */
+function stored(text: string): DevhubRef {
+	const ref = secretRef(text);
+	if (ref.scheme !== "devhub")
+		throw new Error(`${text} は DevHub の保存先の参照ではありません。`);
+	return ref;
 }
 
 /**

@@ -3347,7 +3347,7 @@ describe("asleep after the compaction before the cache expires", () => {
 		enabled: true,
 		leadSeconds: 60,
 		minTokens: 20_000,
-		sleepIdleAfterSeconds: 0,
+		sleepIdleAfterSeconds: 3600,
 	};
 	/** A response that wrote 30,000 tokens to the 5-minute cache. */
 	const WARM = {
@@ -3963,6 +3963,123 @@ describe("asleep after sitting idle for the limit", () => {
 		await later(clock, 24 * HOUR);
 		expect(host.sleeps).toEqual([]);
 		expect(clock.pending).toBe(0);
+		await conversation.stop();
+	});
+});
+
+describe("asleep once the prompt cache goes cold", () => {
+	// No compaction: the cache's end alone, well before the hour.
+	const COLD: CacheKeepSettings = {
+		enabled: false,
+		leadSeconds: 60,
+		minTokens: 20_000,
+		sleepIdleAfterSeconds: 3600,
+	};
+	const HOUR = 3_600_000;
+	/** A response that wrote 3,000 tokens to the 5-minute cache: a small context. */
+	const SMALL = {
+		input_tokens: 10,
+		cache_creation_input_tokens: 3_000,
+		cache_read_input_tokens: 0,
+		output_tokens: 10,
+		cache_creation: {
+			ephemeral_5m_input_tokens: 3_000,
+			ephemeral_1h_input_tokens: 0,
+		},
+	};
+
+	async function cached(settings: CacheKeepSettings = COLD) {
+		const host = new FakeHost();
+		const cli = answeringCli(host);
+		cli.usage = SMALL;
+		const clock = new HandClock(Date.now());
+		const conversation = new AgentConversation(
+			host,
+			new ClaudeAdapter("boot"),
+			() => undefined,
+			resumeOff(),
+			{ settings: () => settings, clock },
+		);
+		conversation.start();
+		await settle();
+		return { host, cli, clock, conversation };
+	}
+
+	const later = async (clock: HandClock, ms: number) => {
+		clock.advance(ms);
+		await settle();
+	};
+
+	const said = (host: FakeHost) =>
+		host.inLog.flatMap(({ line }) => {
+			const sent = JSON.parse(line) as {
+				type: string;
+				message?: { content: string };
+			};
+			return sent.type === "user" ? [sent.message!.content] : [];
+		});
+
+	it("stops the CLI of a small conversation when its cache expires, not before, and compacts nothing", async () => {
+		const { host, clock, conversation } = await cached();
+		await conversation.submit("first", []);
+		await settle();
+		const expiresAt =
+			conversation.reading().transcript.usage?.promptCache?.expiresAt;
+		expect(expiresAt).toBeDefined();
+		expect(conversation.sleepDueAt()).toBe(expiresAt);
+		await later(clock, 290_000);
+		expect(host.sleeps).toEqual([]);
+		await later(clock, 15_000);
+		expect(host.sleeps).toEqual([[SLEEP_MARK]]);
+		expect(said(host)).toEqual(["first"]);
+		await conversation.submit("again", []);
+		await settle();
+		expect(host.restarts).toEqual([
+			{ args: ["--resume", "s-1"], mark: [RESTART_MARK] },
+		]);
+		await conversation.stop();
+	});
+
+	it("stops it as soon as it is idle when the cache went cold during the turn", async () => {
+		const { host, cli, clock, conversation } = await cached();
+		cli.hold = true;
+		await conversation.submit("first", []);
+		await settle();
+		await later(clock, 400_000);
+		expect(host.sleeps).toEqual([]);
+		cli.hold = false;
+		endTurn(host);
+		await settle();
+		await later(clock, 0);
+		expect(host.sleeps).toEqual([[SLEEP_MARK]]);
+		await conversation.stop();
+	});
+
+	it("leaves one started again for something that took no turn to the limit, not the same cache again", async () => {
+		const { host, clock, conversation } = await cached();
+		await conversation.submit("first", []);
+		await settle();
+		await later(clock, 305_000);
+		expect(host.sleeps).toHaveLength(1);
+		await conversation.restart();
+		await settle();
+		expect(host.restarts).toHaveLength(1);
+		await later(clock, 60_000);
+		expect(host.sleeps).toHaveLength(1);
+		await later(clock, HOUR);
+		expect(host.sleeps).toHaveLength(2);
+		await conversation.stop();
+	});
+
+	it("never stops it at 0, its cache cold or not", async () => {
+		const { host, clock, conversation } = await cached({
+			...COLD,
+			sleepIdleAfterSeconds: 0,
+		});
+		await conversation.submit("first", []);
+		await settle();
+		await later(clock, 24 * HOUR);
+		expect(host.sleeps).toEqual([]);
 		await conversation.stop();
 	});
 });

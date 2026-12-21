@@ -3,12 +3,12 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { SCREENER_CRITERIA } from "../../model/ruleCards.js";
+import { devhubCommandIs } from "../agent/devhubCommand.js";
 import { NO_BACKGROUND_WAIT } from "./backgroundWait.js";
 import {
 	CHARTER_ROLES,
 	charterFor,
 	DEFAULT_WORKER_GUIDE,
-	ORCHESTRATOR_CHARTER,
 } from "./orchestratorCharter.js";
 import { forkMessage, gateCheckMessage } from "./forks.js";
 import { TELL_USAGE } from "../cli/tell/command.js";
@@ -18,6 +18,10 @@ import {
 	orchestratorSkillPaths,
 	withOrchestratorSkill,
 } from "./orchestratorSkill.js";
+
+/** The launcher a skill under the user data `/u` names (`charterFor`'s `cli`). */
+const CLI = orchestratorSkillPaths("/u").cli;
+const ORCHESTRATOR_CHARTER = charterFor("fork", CLI);
 
 /** Words that tell a session to fork or hand work to a subagent. */
 const DELEGATION = [
@@ -35,7 +39,10 @@ const delegation = (text: string) =>
 	DELEGATION.filter((pattern) => pattern.test(text)).map(String);
 
 describe("deadlines in what the leader is told", () => {
-	const texts = [...CHARTER_ROLES.map((role) => charterFor(role)), TELL_USAGE];
+	const texts = [
+		...CHARTER_ROLES.map((role) => charterFor(role, CLI)),
+		TELL_USAGE,
+	];
 
 	it("never demands that every task be placed or carry a deadline", () => {
 		for (const text of texts) {
@@ -75,13 +82,13 @@ describe("the charter's start line", () => {
 describe("the charter, by role", () => {
 	it("has two roles: the leader (router and forks, the proxy turn included) and the gate checker", () => {
 		expect(CHARTER_ROLES).toEqual(["fork", "gate"]);
-		const leader = charterFor("fork");
+		const leader = charterFor("fork", CLI);
 		// Screening is a leader turn: no screener's charter.
 		expect(leader).toContain("**メンバーのトランスクリプトは読めない**");
 		expect(leader).toContain("escalation screen N <判定>");
 		// The decoy is listed with the right verdicts, and named as wrong.
 		expect(leader).toContain("release --incomplete: (誤り。");
-		const text = charterFor("fork");
+		const text = charterFor("fork", CLI);
 		expect(text).toContain("## 4. リーダーと fork");
 		expect(text).toContain("## ゲートの確認 ([gate.check])");
 		expect(text).toContain("## 13. モード");
@@ -91,7 +98,7 @@ describe("the charter, by role", () => {
 	});
 
 	it("tells forks to read the master's decisions in the leader's memory in their conversation (no decision log), and has no reviewer", () => {
-		const text = charterFor("fork");
+		const text = charterFor("fork", CLI);
 		expect(text).toContain("**記憶**");
 		expect(text).not.toMatch(/decisions (search|show|add|ng|revert)|決定ログ/u);
 		expect(text).toContain(
@@ -106,11 +113,11 @@ describe("the charter, by role", () => {
 	});
 
 	it("tells the fork role about forking", () => {
-		expect(delegation(charterFor("fork")).length).toBeGreaterThan(0);
+		expect(delegation(charterFor("fork", CLI)).length).toBeGreaterThan(0);
 	});
 
 	it("tells the leader no fork reports to the main leader, and only the master's answers reach it", () => {
-		const text = charterFor("fork");
+		const text = charterFor("fork", CLI);
 		expect(text).toContain(
 			"**fork の結果はメインリーダーに届かない** (報告はない)",
 		);
@@ -125,7 +132,7 @@ describe("the charter, by role", () => {
 
 	it("encourages a handler to act on other tasks and escalations, its subject a focus, not a limit", () => {
 		const has = (role: Parameters<typeof charterFor>[0], words: string) =>
-			charterFor(role).includes(words);
+			charterFor(role, CLI).includes(words);
 		for (const role of ["fork"] as const) {
 			expect(has(role, "件はすべて平等")).toBe(true);
 			expect(
@@ -143,7 +150,7 @@ describe("the charter, by role", () => {
 
 	it("states the escalation policy: proxy judgement, act first, only the irreversible and completion go to the person, answers applied across, corrections learned", () => {
 		for (const role of ["fork"] as const) {
-			const text = charterFor(role);
+			const text = charterFor(role, CLI);
 			for (const words of [
 				"マスターの代わりに判断する (あなたの役目)",
 				"タスクをまたいだ一貫した判断",
@@ -169,21 +176,21 @@ describe("the charter, by role", () => {
 				});
 		}
 		for (const role of ["fork"] as const) {
-			const text = charterFor(role);
+			const text = charterFor(role, CLI);
 			expect(text).not.toContain("迷ったら後者");
 			expect(text).not.toContain("推測せずエスカレーションを起票する");
 			expect(text).not.toContain("--reversible|--irreversible");
 			expect(text).not.toContain("DevHub が起票したものはマスターに残す");
 		}
-		expect(charterFor("fork")).toContain(
+		expect(charterFor("fork", CLI)).toContain(
 			"マスターの答えは、同じ理由が当てはまるほかの開いている件にも同じ番で当てはめる",
 		);
-		expect(charterFor("fork")).toContain("担当がいない作業は");
+		expect(charterFor("fork", CLI)).toContain("担当がいない作業は");
 	});
 
 	it("asks of every gate whether it is still right, in the gates and in the plan review", () => {
 		for (const role of ["fork"] as const) {
-			const text = charterFor(role);
+			const text = charterFor(role, CLI);
 			expect(text).toContain("計画の見直し ([timer.review_plan]) で問う");
 			for (const words of [
 				'ゲートを付けられるのは、タスクが blocked (Issue のワークフロー工程が work = "waiting" か "deferred") か、カードがないときだけ',
@@ -198,7 +205,7 @@ describe("the charter, by role", () => {
 
 	it("has every leader turn raise a stumble on DevHub, even one wrong operation, as a new task in that turn (#120)", () => {
 		// The router and every fork read the one `fork` charter.
-		const text = charterFor("fork");
+		const text = charterFor("fork", CLI);
 		expect(text).toContain(
 			"**リーダーが DevHub の動作でつまずいたり、DevHub の操作を一度でも誤ったりしたら",
 		);
@@ -213,7 +220,7 @@ describe("the charter, by role", () => {
 	});
 
 	it("has the leader answer for the master as a rule, a member's plan included, and release only what it must not answer (#89)", () => {
-		const text = charterFor("fork");
+		const text = charterFor("fork", CLI);
 		// Delegated judgment is the default: the leader decides what it can,
 		// and releases only what the screener's criterion 3 says is the
 		// master's alone (the screener's criteria, said once).
@@ -250,7 +257,7 @@ describe("the charter, by role", () => {
 
 	it("keeps the key rules in every handler's and the reviewer's", () => {
 		for (const role of ["fork"] as const) {
-			const text = charterFor(role);
+			const text = charterFor(role, CLI);
 			for (const rule of [
 				NO_BACKGROUND_WAIT,
 				"実作業は担当の メンバー に任せるのが既定",
@@ -268,7 +275,7 @@ describe("the charter, by role", () => {
 				});
 		}
 		for (const role of ["fork"] as const) {
-			const text = charterFor(role);
+			const text = charterFor(role, CLI);
 			for (const rule of [
 				"取り消せない・壊す・外に届く判断",
 				"DevHub が上げるもの (マスターのボード)",
@@ -284,7 +291,7 @@ describe("the charter, by role", () => {
 	});
 
 	it("gives the leader its own route to the person, and says an answer's supplement comes with its option", () => {
-		const text = charterFor("fork");
+		const text = charterFor("fork", CLI);
 		for (const words of [
 			"**あなた自身がマスターに上げる**",
 			"devhub --tell escalation new --task T [--step S] --title",
@@ -299,6 +306,15 @@ describe("the charter, by role", () => {
 			});
 	});
 
+	it("names the devhub launcher by its full path in every role's head, as /devhub does: bare devhub is not on a fork's PATH (#383)", () => {
+		for (const role of CHARTER_ROLES) {
+			const text = charterFor(role, CLI);
+			const head = text.split("\n\n").slice(0, 2).join("\n\n");
+			expect(head).toContain(devhubCommandIs(CLI));
+			expect(head).toContain(`"${CLI}"`);
+		}
+	});
+
 	it("appends the role's charter to the system prompt, from its file", () => {
 		const userData = mkdtempSync(join(tmpdir(), "dh-charter-"));
 		try {
@@ -310,14 +326,16 @@ describe("the charter, by role", () => {
 				),
 			);
 			expect(made.args.at(-2)).toBe("--append-system-prompt-file");
-			expect(readFileSync(made.args.at(-1)!, "utf8")).toBe(charterFor("fork"));
+			expect(readFileSync(made.args.at(-1)!, "utf8")).toBe(
+				charterFor("fork", CLI),
+			);
 		} finally {
 			rmSync(userData, { recursive: true, force: true });
 		}
 	});
 
 	it("guides the team setup cheapest first, completion and the lanes, in role names", () => {
-		const text = charterFor("fork");
+		const text = charterFor("fork", CLI);
 		for (const words of [
 			"**ささいな仕事は メンバー 1 人で終える**",
 			"agent new --task T --secondary --profile <レビューが得意なもの>",
@@ -336,7 +354,7 @@ describe("the charter, by role", () => {
 	});
 
 	it("has the leader name each member's profile at every start, from profile list, never by an order (#287)", () => {
-		const text = charterFor("fork");
+		const text = charterFor("fork", CLI);
 		expect(text).toContain(
 			"**メンバーのプロファイルは起動のたびにあなたが選ぶ**",
 		);
@@ -355,10 +373,10 @@ describe("the charter, by role", () => {
 	});
 
 	it("puts the person's worker guide in the leader's charter, else the default", () => {
-		expect(charterFor("fork")).toContain(DEFAULT_WORKER_GUIDE);
+		expect(charterFor("fork", CLI)).toContain(DEFAULT_WORKER_GUIDE);
 		const guide =
 			"実装は通常は Sonnet、重ければ Opus。レビュー系は Codex が得意。";
-		const text = charterFor("fork", guide);
+		const text = charterFor("fork", CLI, guide);
 		expect(text).toContain(guide);
 		expect(text).not.toContain(DEFAULT_WORKER_GUIDE);
 		const userData = mkdtempSync(join(tmpdir(), "dh-charter-"));
@@ -377,8 +395,8 @@ describe("the charter, by role", () => {
 	});
 
 	it("gives the gate checker a minimal brief: met or not, no appropriateness", () => {
-		const gate = charterFor("gate");
-		expect(gate.length).toBeLessThan(charterFor("fork").length / 5);
+		const gate = charterFor("gate", CLI);
+		expect(gate.length).toBeLessThan(charterFor("fork", CLI).length / 5);
 		const message = gateCheckMessage({
 			texts: ["[gate.check] gate=5"],
 			events: [],
@@ -396,7 +414,7 @@ describe("the charter, by role", () => {
 	});
 
 	it("asks in the plan review whether each gate is still right", () => {
-		expect(charterFor("fork")).toContain(
+		expect(charterFor("fork", CLI)).toContain(
 			"**開いているゲートは、満たされたかではなく、まだ適切かを問う**",
 		);
 		// The line has the facts; the question is the charter's alone.
@@ -413,8 +431,8 @@ describe("what people and agents read names no category of 警報 / alarm (the o
 		const { DEVHUB_SKILLS } = await import("../agent/devhubSkill.js");
 		const { orchestratorSkillText } = await import("./orchestratorSkill.js");
 		const texts: [string, string][] = [
-			["charter fork", charterFor("fork")],
-			["charter gate", charterFor("gate")],
+			["charter fork", charterFor("fork", CLI)],
+			["charter gate", charterFor("gate", CLI)],
 			["orchestrator skill", orchestratorSkillText("devhub")],
 			...Object.entries(DEVHUB_SKILLS).map(
 				([name, one]) =>
@@ -443,7 +461,8 @@ describe("what agents read names only flags the CLI takes (#307: the charter nam
 		const { orchestratorSkillText } = await import("./orchestratorSkill.js");
 		return [
 			...CHARTER_ROLES.map(
-				(role) => [`charter ${role}`, charterFor(role)] as [string, string],
+				(role) =>
+					[`charter ${role}`, charterFor(role, CLI)] as [string, string],
 			),
 			["worker guide", DEFAULT_WORKER_GUIDE],
 			["help", TELL_USAGE],
@@ -471,7 +490,7 @@ describe("what agents read names only flags the CLI takes (#307: the charter nam
 				),
 			}).toEqual({ where, found: [] });
 		// 「閉じて開き直す」 hands the next start to the leader's choice.
-		expect(charterFor("fork")).not.toContain("同じ用途");
+		expect(charterFor("fork", CLI)).not.toContain("同じ用途");
 	});
 
 	it("every command they name with a flag is read by the parser with that flag: none refused for a flag its verb does not take", async () => {

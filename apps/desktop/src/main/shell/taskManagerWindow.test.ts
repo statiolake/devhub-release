@@ -70,7 +70,6 @@ const handlers = new Map<
 	string,
 	(event: unknown, ...args: unknown[]) => unknown
 >();
-const showMessageBox = vi.fn();
 const writeText = vi.fn((_text: string) => Promise.resolve());
 
 vi.mock("../electron.js", () => ({
@@ -86,7 +85,6 @@ vi.mock("../electron.js", () => ({
 		},
 		// DevHub's pages are in the default session (`pageIpc.ts`).
 		session: { defaultSession: "default-session" },
-		dialog: { showMessageBox },
 		clipboard: { writeText },
 	},
 }));
@@ -237,23 +235,13 @@ describe("what a row can do", () => {
 		expect(host.reveal).toHaveBeenCalledWith({ kind: "agent", agentId: "a1" });
 	});
 
-	it("ends a process only after asking, with SIGTERM to that one pid", async () => {
+	it("ends a process the window confirmed, with SIGTERM to that one pid", async () => {
 		openTaskManagerWindow();
 		await call(TASK_MANAGER_CHANNELS.snapshot);
-		showMessageBox.mockResolvedValueOnce({ response: 0 });
-		await expect(call(TASK_MANAGER_CHANNELS.kill, 122)).resolves.toBe(true);
-		expect(showMessageBox).toHaveBeenCalledTimes(1);
-		expect(showMessageBox.mock.calls[0]![1].message).toBe(
-			"「rust-analyzer」を終了しますか？",
+		await expect(call(TASK_MANAGER_CHANNELS.kill, 122)).resolves.toBe(
+			undefined,
 		);
 		expect(host.signal).toHaveBeenCalledWith(122);
-	});
-
-	it("ends nothing when the person says no", async () => {
-		await call(TASK_MANAGER_CHANNELS.snapshot);
-		showMessageBox.mockResolvedValueOnce({ response: 1 });
-		await expect(call(TASK_MANAGER_CHANNELS.kill, 122)).resolves.toBe(false);
-		expect(host.signal).not.toHaveBeenCalled();
 	});
 
 	it("never ends a process its row did not offer it for — DevHub's own", async () => {
@@ -262,13 +250,11 @@ describe("what a row can do", () => {
 			"not one the Task Manager may end",
 		);
 		await expect(call(TASK_MANAGER_CHANNELS.kill, 999)).rejects.toThrow();
-		expect(showMessageBox).not.toHaveBeenCalled();
 		expect(host.signal).not.toHaveBeenCalled();
 	});
 
 	it("leaves a pid alone that runs something else by the time it is answered", async () => {
 		await call(TASK_MANAGER_CHANNELS.snapshot);
-		showMessageBox.mockResolvedValueOnce({ response: 0 });
 		host.commandOf.mockResolvedValueOnce("/usr/bin/somebody-else");
 		await expect(call(TASK_MANAGER_CHANNELS.kill, 122)).rejects.toThrow(
 			"running something else now",

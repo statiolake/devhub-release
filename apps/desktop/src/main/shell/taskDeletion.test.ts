@@ -17,7 +17,10 @@ describe("the confirm before a task is deleted", () => {
 		expect(confirm.detail).toContain("ワークツリーは残します:\n・/src/app_12");
 		expect(confirm.detail).toContain("ブランチは削除しません");
 		// What is left in a kept worktree is not lost: no forced choice.
-		expect(confirm.buttons).toEqual(["削除", "キャンセル"]);
+		expect(confirm.rows.map((one) => one.label)).toEqual([
+			"キャンセル",
+			"削除",
+		]);
 		expect(confirm.discards).toBe(false);
 	});
 
@@ -38,7 +41,7 @@ describe("the confirm before a task is deleted", () => {
 			"・/src/app_12 (ブランチ feature/12 は残す)",
 		);
 		expect(confirm.detail).toContain("・/src/app (マスターのワークスペース)");
-		expect(confirm.buttons[confirm.deleteId]).toBe("削除");
+		expect(confirm.rows[confirm.deleteId]?.label).toBe("削除");
 		expect(confirm.discards).toBe(false);
 	});
 
@@ -53,9 +56,11 @@ describe("the confirm before a task is deleted", () => {
 			],
 			kept: [],
 		});
-		expect(confirm.buttons).toEqual(["キャンセル", "変更を破棄して削除"]);
-		expect(confirm.buttons[confirm.deleteId]).toBe("変更を破棄して削除");
-		expect(confirm.cancelId).toBe(0);
+		expect(confirm.rows.map((one) => one.label)).toEqual([
+			"キャンセル",
+			"変更を破棄して削除",
+		]);
+		expect(confirm.rows[confirm.deleteId]?.label).toBe("変更を破棄して削除");
 		expect(confirm.discards).toBe(true);
 		expect(confirm.detail).toContain(
 			"・/src/app_12 (ブランチ feature/12 は残す、コミットしていない変更 2 件、push していないコミット 3 件)",

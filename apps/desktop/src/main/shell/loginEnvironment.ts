@@ -165,7 +165,7 @@ export function withoutDevHubRuntime(
  * DevHub does not spawn itself descends from, so writing it here is what gets
  * the user's PATH to the extension host and to the `git` an extension runs.
  * Everything else in this file reads the result rather than the login value —
- * `launchEnvironment` included.
+ * `launchEnvironment` included. Called by `establishChildEnvironment`.
  *
  * DevHub's own runtime layer is never written over. `VSCODE_IPC_HOOK`,
  * `VSCODE_PORTABLE`, `NODE_ENV` and their families are true statements about
@@ -209,6 +209,114 @@ export function launchEnvironment(
 	processEnvironment: Readonly<Record<string, string | undefined>>,
 ): Readonly<Record<string, string | undefined>> {
 	return Object.freeze(withoutDevHubRuntime(processEnvironment));
+}
+
+/**
+ * The import's answer and the environment it produced, once `startRuntimes`
+ * has them (`establishChildEnvironment`). Module state because the question
+ * "what environment does a child of DevHub get?" has one answer for the whole
+ * process, and a value handed around is a value somebody captures too early.
+ */
+let established:
+	| {
+			readonly login: LoginEnvironment;
+			readonly environment: Readonly<Record<string, string>>;
+	  }
+	| undefined;
+let earlyReadSaid = false;
+
+/** The variables that have a value, which is all a shell's environment is. */
+function definedOnly(
+	environment: Readonly<Record<string, string | undefined>>,
+): Record<string, string> {
+	const defined: Record<string, string> = {};
+	for (const [name, value] of Object.entries(environment)) {
+		if (value !== undefined) defined[name] = value;
+	}
+	return defined;
+}
+
+/**
+ * Adopt the login environment into this process and fix the environment every
+ * child DevHub starts on this machine gets: the one step `startRuntimes` takes,
+ * once. Everything that starts a program reads the result through
+ * `childEnvironment`, which is what keeps a launch from the Dock or a desktop
+ * launcher from handing one tool the person's PATH and another launchd's.
+ */
+export function establishChildEnvironment(
+	login: LoginEnvironment,
+	target: Record<string, string | undefined> = process.env,
+): Readonly<Record<string, string>> {
+	adoptLoginEnvironment(target, login);
+	const environment = Object.freeze(definedOnly(launchEnvironment(target)));
+	established = { login, environment };
+	return environment;
+}
+
+/**
+ * The environment a program DevHub starts on this machine runs in: the login
+ * shell's (`establishChildEnvironment`), DevHub's own runtime variables taken
+ * out. The one source of it — a spawn does not read `process.env` itself
+ * (`childEnvironment.test.ts` holds every other read to a reason).
+ *
+ * Read before the import landed — or in a process that never imports, such as
+ * a helper started with main's environment — it is the environment as it is
+ * now, never kept: a caller in main that asks that early gets the launcher's
+ * PATH this once, and the next read gets the person's. In main that is also
+ * said, once, with where it was asked from, because a read that early is a
+ * startup ordering to fix.
+ */
+export function childEnvironment(): Readonly<Record<string, string>> {
+	if (established !== undefined) return established.environment;
+	// Said in Electron's main process only: a helper process (the conversation
+	// engine, say) has no import of its own to wait for — it was started with
+	// main's environment after it — and a test has none at all.
+	if (
+		!earlyReadSaid &&
+		(process as { readonly type?: string }).type === "browser"
+	) {
+		earlyReadSaid = true;
+		console.warn(
+			`[devhub] a program's environment was asked for before the login shell's environment was imported, so it got the environment DevHub was started with: ${new Error().stack ?? ""}`,
+		);
+	}
+	return Object.freeze(definedOnly(launchEnvironment(process.env)));
+}
+
+/** What became of the import, once it has been asked; `undefined` before. */
+export function establishedLoginEnvironment(): LoginEnvironment | undefined {
+	return established?.login;
+}
+
+/**
+ * A "not on DevHub's PATH" sentence (no full stop), with why the PATH may be
+ * short when the import failed or is off: the two are one fact, so they are
+ * said together. Unchanged when the import happened (the program is simply
+ * not where the login shell looks) or has not been asked yet.
+ */
+export function withPathShortfall(sentence: string): string {
+	const login = established?.login;
+	return login === undefined ||
+		login.kind === "imported" ||
+		login.kind === "unsupported"
+		? sentence
+		: `${sentence}. ${loginEnvironmentSummary(login)}`;
+}
+
+/** `withPathShortfall`, in Japanese, for the sentences the windows show. */
+export function withPathShortfallJa(sentence: string): string {
+	const login = established?.login;
+	return login === undefined ||
+		login.kind === "imported" ||
+		login.kind === "unsupported"
+		? sentence
+		: `${sentence}。${loginEnvironmentStatus(login)}`;
+}
+
+/** Forget the established environment: tests only. */
+export function resetChildEnvironmentForTests(): void {
+	established = undefined;
+	earlyReadSaid = false;
 }
 
 /**

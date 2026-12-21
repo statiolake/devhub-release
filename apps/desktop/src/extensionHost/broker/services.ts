@@ -33,7 +33,7 @@ import {
 } from "../../ipc/extensionHost.js";
 import type { ApiMemberName } from "../../ipc/extensionManifest.js";
 import type { Caller, Service, SubscriptionView } from "./broker.js";
-import type { Redactions } from "./callLog.js";
+import type { Redactions } from "../../model/redactions.js";
 
 /** What the services need of the broker. */
 export interface ServicesBroker {
@@ -149,7 +149,7 @@ export class BrokerServices {
       return null;
     });
     broker.serve("secrets.get", async (caller, args) => {
-      const name = this.#secretName(caller, args[0]);
+      const name = this.#secretReference(caller, args[0]);
       const value = await broker.main(
         this.#asked(caller, "secrets.get", [name]),
       );
@@ -158,7 +158,7 @@ export class BrokerServices {
       return value;
     });
     broker.serve("secrets.set", (caller, args) => {
-      const name = this.#secretName(caller, args[0]);
+      const name = this.#secretReference(caller, args[0]);
       const value = args[1];
       if (typeof value === "string") broker.redactions.add(value);
       return broker.main(
@@ -216,10 +216,11 @@ export class BrokerServices {
   }
 
   /**
-   * The store name of a slot: declared in the manifest for this part and
-   * mapped in settings. Anything else is refused saying what to write.
+   * The secret reference of a slot (`devhub://…` or `op://…`): declared in
+   * the manifest for this part and mapped in settings. Anything else is
+   * refused saying what to write.
    */
-  #secretName(caller: Caller, slot: JsonValue | undefined): string {
+  #secretReference(caller: Caller, slot: JsonValue | undefined): string {
     const { manifest, repository, secrets } = caller.extension;
     if (typeof slot !== "string") throw refused("a secret slot is a name");
     const declared = manifest.secrets.find((one) => one.slot === slot);
@@ -231,13 +232,13 @@ export class BrokerServices {
         `the secret slot "${slot}" belongs to the ${declared.part} part of ${manifest.name}, not its ${caller.role} part`,
       );
     }
-    const name = secrets[slot];
-    if (name === undefined) {
+    const ref = secrets[slot];
+    if (ref === undefined) {
       throw refused(
-        `the secret slot "${slot}" of ${manifest.name} is not mapped: add secrets = { ${slot} = "<name>" } under [extensions."${repository}"] in settings.toml, and put the value in with \`devhub --tell secrets set <name>\``,
+        `the secret slot "${slot}" of ${manifest.name} is not mapped: add secrets = { ${slot} = "devhub://<namespace>/<name>" } under [extensions."${repository}"] in settings.toml, and put the value in with \`devhub --tell secrets set devhub://<namespace>/<name>\``,
       );
     }
-    return name;
+    return ref;
   }
 
   #scope(

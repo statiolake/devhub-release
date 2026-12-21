@@ -88,6 +88,12 @@ describe("orchestrator permissions", () => {
     );
   });
 
+  it("leaves agent goal out of the default, grantable when the person lists it", () => {
+    expect(DEFAULT_ORCHESTRATOR_PERMISSIONS).not.toContain("agent goal");
+    expect(permissionProblem("agent goal")).toBeUndefined();
+    expect(grantMessage(["agent goal"])).toContain("agent goal");
+  });
+
   it("never grants an irreversible operation", () => {
     for (const op of [
       "branch delete",
@@ -133,6 +139,7 @@ describe("orchestrator permissions", () => {
       {
         root: "/r",
         skillFile: "/r/s",
+        cli: "/r/devhub",
         charterDirectory: makeTempDir("dh-perm-charter-"),
       },
     );

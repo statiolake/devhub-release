@@ -1354,7 +1354,7 @@ describe.skipIf(TMUX === undefined)(
       const out = join(test.home, "argv");
       const guide = `指示 'quoted' "double" $HOME \\ \`tick\`\n`.repeat(1000);
       const leader = (round: string) => {
-        const prompt = charterFor("fork", guide);
+        const prompt = charterFor("fork", "devhub", guide);
         expect(Buffer.byteLength(prompt)).toBeGreaterThan(64 * 1024);
         return ["--model", round, "--append-system-prompt", prompt];
       };
@@ -2108,7 +2108,7 @@ describe.skipIf(TMUX === undefined)(
     it("gives an Agent its secrets from the store, in no argv and no session variable", async () => {
       const test = fixture("agentsecret", undefined, { counting: true });
       const value = "sk-test-DEVHUB-real-tmux-secret";
-      const stored = join(test.home, "secrets", "cursor-api-key");
+      const stored = join(test.home, "secrets", "slot.CURSOR_API_KEY");
       mkdirSync(join(test.home, "secrets"), { mode: 0o700 });
       writeFileSync(stored, value, { mode: 0o600 });
       const marker = join(test.home, "agent-secret.txt");
@@ -2126,7 +2126,7 @@ describe.skipIf(TMUX === undefined)(
           file: "/bin/sh",
           args: ["-c", `${published('"$CURSOR_API_KEY"', marker)}; sleep 30`],
           env: {},
-          secrets: { CURSOR_API_KEY: { kind: "file", path: stored } },
+          secrets: { CURSOR_API_KEY: stored },
         },
       );
       expect(await paneWrote(marker)).toBe(value);
@@ -2789,7 +2789,7 @@ describe.skipIf(TMUX === undefined)(
             ],
             env: {},
           },
-          { K: { kind: "file", path: stored } },
+          { K: stored },
         ),
         runs: "host",
       });
@@ -3304,6 +3304,79 @@ describe.skipIf(TMUX === undefined)(
       expect(globalEnvironment(test.socket, "DEVHUB_FZF_COLORS")).toBe(
         "fg:#000000",
       );
+    });
+  },
+);
+
+describe.skipIf(TMUX === undefined)(
+  "the environment a server an earlier DevHub started gives a pane",
+  { timeout: 30_000 },
+  () => {
+    // #394: the server outlives DevHub, and its global environment was the
+    // DevHub's that started it. A DevHub started again with another
+    // environment (a login environment fixed since) is what a pane it makes
+    // there — a new Agent's, or an Agent's restarted — has to get.
+    it("is this DevHub's, told to the server before it makes or restarts a pane", async () => {
+      const earlier = fixture("env-earlier", {
+        DEVHUB_TEST_TOOLS: "broken",
+        DEVHUB_TEST_STALE: "left over",
+      });
+      await serverUp(earlier);
+      expect(globalEnvironment(earlier.socket, "DEVHUB_TEST_TOOLS")).toBe(
+        "broken",
+      );
+      // The session keeps none of what its first pane was given.
+      expect(
+        sessionEnvironment(earlier.socket, PTY_SESSION, "DEVHUB_ORIGIN"),
+      ).toBeUndefined();
+      // As an earlier DevHub's session could: a variable of its own, which
+      // would shadow the server's in every later pane.
+      tmuxOutside(earlier.socket, [
+        "set-environment",
+        "-t",
+        PTY_SESSION,
+        "DEVHUB_TEST_TOOLS",
+        "session copy",
+      ]);
+
+      const now = fixture(
+        "env-now",
+        { DEVHUB_TEST_TOOLS: "fixed" },
+        { socket: earlier.socket },
+      );
+      const root = realpathSync(now.home);
+      const target = {
+        agentId: "00000000-0000-4000-8000-0000000000e1",
+        workspaceId: FIRST_PTY.workspaceId,
+        root,
+      };
+      const wrote = (out: string) => ({
+        file: "/bin/sh",
+        args: [
+          "-c",
+          `${published('"$DEVHUB_TEST_TOOLS/${DEVHUB_TEST_STALE-unset}"', out)}; exec sleep 30`,
+        ],
+        env: {},
+      });
+      const launched = join(now.home, "launched");
+      await launchAgent(now.runtime, target, wrote(launched));
+      expect(await paneWrote(launched)).toBe("fixed/unset");
+      expect(
+        globalEnvironment(now.socket, "DEVHUB_TEST_STALE"),
+      ).toBeUndefined();
+      expect(
+        sessionEnvironment(now.socket, PTY_SESSION, "DEVHUB_TEST_TOOLS"),
+      ).toBeUndefined();
+
+      // A restart as the first pane a DevHub makes on the server.
+      const later = fixture(
+        "env-later",
+        { DEVHUB_TEST_TOOLS: "fixed again" },
+        { socket: earlier.socket },
+      );
+      const respawned = join(now.home, "respawned");
+      await respawnAgent(later.runtime, target, wrote(respawned));
+      expect(await paneWrote(respawned)).toBe("fixed again/unset");
     });
   },
 );

@@ -10,11 +10,10 @@
  *     crash) leaves every page as it was.
  * (b) **The document says where each page is seen** (`lay`, from
  *     `CHANNELS.browserPlaces`): its slot's rectangle, and whether the page
- *     is live there or shown as a still of itself, because something of the
- *     document's floats (a picker, a popover, a menu: anything in its
- *     float layer), and a native view is over everything the document
- *     draws. One message
- *     for every page on screen, sent when any of it moved: main does no
+ *     is live there or covered, because something of the document's floats
+ *     (a picker, a popover, a menu: anything in its float layer), and a
+ *     native view is over everything the document draws. One message for
+ *     every page on screen, sent when any of it moved: main does no
  *     measuring and no polling.
  * (c) **A page not seen costs nothing**, unless an Agent works on it
  *     (`held`, `agentHold.ts`). Not seen (not on screen, or in a window
@@ -45,6 +44,18 @@
  *     has nothing native over it). It never keeps the keys: a press that
  *     focuses a box hands them back (`focusHost`), and the document's
  *     placement lands them where they belong.
+ * (f) **A covered page is never drawn live** (`PagePlace.covered`): its view
+ *     is hidden in the same pass that hears it is covered, whether or not a
+ *     still of it exists yet, and the document draws its place as a plain
+ *     surface until one does. Its still is asked for in that pass, before
+ *     its view is hidden, so the capture holds the page drawing (Electron's
+ *     `capturePage` without `stayHidden` keeps a page drawing until it
+ *     answers), and sent (`stillTaken`) with the place it was taken for. One
+ *     still per covering and place: taken again when the page moves, or is
+ *     covered again after it was live or off screen. A capture that fails,
+ *     comes back empty or does not answer is said with its reason and asked
+ *     again, a few times; after the last the page stays the plain surface
+ *     until it is live again.
  *
  * Pure of the tabs: the browsers (`workspaceBrowser.ts`) ask for a page and
  * end it, and the host (`browserHost.ts`) says where each is.
@@ -61,12 +72,17 @@ export interface ViewRect {
 	readonly height: number;
 }
 
-/** Where one page is to be: at its slot, seen (its view, or its still over it). */
+/** Where one page is to be: at its slot, live there or covered. */
 export interface PagePlace {
 	readonly contents: Electron.WebContents;
 	readonly rect: ViewRect;
-	/** Its view is shown there: it is live, or its still is not drawn yet. */
+	/** Its view is shown there: it is live. Never while it is `covered`. */
 	readonly visible: boolean;
+	/**
+	 * Something of the document's is over its place (rule f): its view is
+	 * hidden, and a still of it is taken for the document.
+	 */
+	readonly covered?: boolean;
 	/**
 	 * Its overlay (rule e), none when nothing is drawn over the page (ended).
 	 * `shown` over the live page; `kept` while something of the document
@@ -96,11 +112,18 @@ export interface TabViewsPorts {
 	focusChanged(contents: Electron.WebContents, focused: boolean): void;
 	/** Where a page's overlay is loaded from (rule e). */
 	overlayPage(): OverlayPage;
+	/** DevHub's preload of a tab's page (`preload/tabPage.ts`), built. */
+	tabPreload(): string;
 	/**
 	 * What is seen moved: a page went live or stopped being, or an overlay
 	 * box came on screen or left it (`pageOnScreen`, `overlayOnScreen`).
 	 */
 	seenChanged(): void;
+	/**
+	 * A covered page's still, as a `data:` URL at the device's pixels, taken
+	 * for `rect`, the place it was laid at (rule f).
+	 */
+	stillTaken(contents: Electron.WebContents, url: string, rect: ViewRect): void;
 }
 
 /** Whether a hidden page an Agent works on is laid in the park (rule c). */
@@ -108,6 +131,24 @@ const PARK_HELD = process.platform !== "darwin";
 
 /** Off every screen: where the park window stands. */
 const PARK_AT = -32_000;
+
+/** How many times a covered page's still is asked for before it is left a plain surface (rule f). */
+export const STILL_TRIES = 3;
+
+/** How long a capture may take before it is said not to answer (rule f). */
+export const STILL_TIMEOUT_MS = 2_000;
+
+/** How long before the still is asked for again, after the `n`th try failed. */
+export function stillRetryDelay(tries: number): number {
+	return 100 * 4 ** (tries - 1);
+}
+
+/** A covered page's still, asked for at one place (rule f). */
+interface StillAsk {
+	readonly at: ViewRect;
+	tries: number;
+	retry?: ReturnType<typeof setTimeout>;
+}
 
 interface Page {
 	readonly view: Electron.WebContentsView;
@@ -163,6 +204,8 @@ export class TabViews {
 	>();
 	/** Counts the page views put in the window: each is put on top of it. */
 	private stacked = 0;
+	/** The covered pages' stills, asked for or sent, each at its place (rule f). */
+	private readonly stills = new Map<Electron.WebContents, StillAsk>();
 
 	constructor(private readonly ports: TabViewsPorts) {}
 
@@ -182,6 +225,11 @@ export class TabViews {
 			window.on(event as "show", again);
 	}
 
+	/** The preferences a tab's page, or its popup's window, is made with (`guestPreferences`). */
+	preferences(): Electron.WebPreferences {
+		return guestPreferences(this.ports.tabPreload());
+	}
+
 	/**
 	 * A tab's page, made hidden in DevHub's window, in `partition`: shown
 	 * once the document lays it (`lay`). Its zoom is its own, never its
@@ -189,7 +237,7 @@ export class TabViews {
 	 */
 	make(partition: string): Electron.WebContents {
 		const view = new electron.WebContentsView({
-			webPreferences: { ...guestPreferences(), partition },
+			webPreferences: { ...this.preferences(), partition },
 		});
 		const contents = view.webContents;
 		contents.setZoomMode("isolated");
@@ -224,6 +272,7 @@ export class TabViews {
 		const page = this.pages.get(contents);
 		if (page === undefined) return;
 		this.pages.delete(contents);
+		this.forgetStill(contents);
 		const hadKeys = this.focusedPage === contents;
 		if (hadKeys) this.focusedPage = undefined;
 		this.parentOf(page)?.contentView.removeChildView(page.view);
@@ -257,14 +306,26 @@ export class TabViews {
 		if (window === undefined || window.isDestroyed()) return;
 		this.watch(window);
 		this.laid = { places, held, zoom };
-		// Nothing is seen in a window that is not.
+		// Nothing is seen in a window that is not, and a covered page is
+		// never live (rule f).
 		const seen = window.isVisible() && !window.isMinimized();
 		const placed = new Map(
 			places.map((one) => [
 				one.contents,
-				seen ? one : { ...one, visible: false },
+				{ ...one, visible: seen && one.visible && one.covered !== true },
 			]),
 		);
+		// Every page in the window at its place, shown or not: one covered
+		// is captured at its size, and one that goes live where it was
+		// covered is already there.
+		for (const [contents, place] of placed) {
+			const page = this.pages.get(contents);
+			if (page === undefined || page.where === "parked") continue;
+			if (!same(page.last, place.rect)) page.view.setBounds(place.rect);
+			page.last = place.rect;
+		}
+		// Before any view is hidden: the capture holds its page drawing.
+		this.askStills(placed, seen);
 		let seenMoved = false;
 		// What comes is shown before what goes is hidden: never a frame of
 		// an empty pane between two tabs.
@@ -493,14 +554,106 @@ export class TabViews {
 	}
 
 	/**
-	 * A still of a page as it is drawn now, for its place while something
-	 * of the document's is over it: a `data:` URL, or undefined when the
-	 * page has nothing drawn to give.
+	 * Rule f: a still asked for each covered page that has none for its
+	 * place; the ask of a page live again, gone from the screen or moved,
+	 * forgotten (a capture still on its way is then dropped). None while
+	 * the window is not seen: asked once it is again.
 	 */
-	async still(contents: Electron.WebContents): Promise<string | undefined> {
-		if (!this.pages.has(contents) || contents.isDestroyed()) return undefined;
-		const image = await contents.capturePage(undefined, { stayHidden: true });
-		return image.isEmpty() ? undefined : image.toDataURL();
+	private askStills(
+		placed: ReadonlyMap<Electron.WebContents, PagePlace>,
+		seen: boolean,
+	): void {
+		for (const [contents, ask] of [...this.stills]) {
+			const place = placed.get(contents);
+			if (!seen || place?.covered !== true || !same(ask.at, place.rect))
+				this.forgetStill(contents);
+		}
+		if (!seen) return;
+		for (const [contents, place] of placed) {
+			if (place.covered !== true || this.stills.has(contents)) continue;
+			if (!this.pages.has(contents) || contents.isDestroyed()) continue;
+			const ask: StillAsk = { at: place.rect, tries: 0 };
+			this.stills.set(contents, ask);
+			this.takeStill(contents, ask);
+		}
+	}
+
+	/** One try at `ask`'s still: sent if it is still asked for when it comes. */
+	private takeStill(contents: Electron.WebContents, ask: StillAsk): void {
+		delete ask.retry;
+		ask.tries += 1;
+		let capture: Promise<Electron.NativeImage>;
+		try {
+			// Without `stayHidden`: the page keeps drawing until the capture
+			// answers, though its view is hidden right after this call.
+			capture = contents.capturePage();
+		} catch (error) {
+			this.stillFailed(contents, ask, `capturePage threw: ${String(error)}`);
+			return;
+		}
+		let timer: ReturnType<typeof setTimeout> | undefined;
+		const late = new Promise<"late">((resolve) => {
+			timer = setTimeout(() => {
+				resolve("late");
+			}, STILL_TIMEOUT_MS);
+		});
+		void Promise.race([capture, late])
+			.then(
+				(image) => {
+					if (this.stills.get(contents) !== ask) return;
+					if (image === "late")
+						this.stillFailed(
+							contents,
+							ask,
+							`capturePage did not answer in ${String(STILL_TIMEOUT_MS)} ms`,
+						);
+					else if (image.isEmpty())
+						this.stillFailed(
+							contents,
+							ask,
+							"capturePage gave an empty image (the page had nothing drawn to copy)",
+						);
+					else this.ports.stillTaken(contents, image.toDataURL(), ask.at);
+				},
+				(error: unknown) => {
+					if (this.stills.get(contents) !== ask) return;
+					this.stillFailed(
+						contents,
+						ask,
+						`capturePage failed: ${String(error)}`,
+					);
+				},
+			)
+			.finally(() => {
+				clearTimeout(timer);
+			});
+	}
+
+	/** Said, never swallowed: why a covered page has no still, and what comes next. */
+	private stillFailed(
+		contents: Electron.WebContents,
+		ask: StillAsk,
+		reason: string,
+	): void {
+		const last = ask.tries >= STILL_TRIES;
+		const next = last
+			? "it stays a plain surface under what covers it until it is live again"
+			: `asked again in ${String(stillRetryDelay(ask.tries))} ms`;
+		console.error(
+			`[devhub] browser: no still of covered page ${String(contents.id)} (try ${String(ask.tries)} of ${String(STILL_TRIES)}): ${reason}; ${next}.`,
+		);
+		if (last) return;
+		ask.retry = setTimeout(() => {
+			if (this.stills.get(contents) !== ask || contents.isDestroyed()) return;
+			this.takeStill(contents, ask);
+		}, stillRetryDelay(ask.tries));
+	}
+
+	private forgetStill(contents: Electron.WebContents): void {
+		const ask = this.stills.get(contents);
+		if (ask === undefined) return;
+		if (ask.retry !== undefined) clearTimeout(ask.retry);
+		this.stills.delete(contents);
 	}
 
 	/** Put the keys in a page, if the window may move them now (rule d). */
@@ -515,6 +668,7 @@ export class TabViews {
 
 	/** Every page ends: DevHub's window is going. */
 	dispose(): void {
+		for (const contents of [...this.stills.keys()]) this.forgetStill(contents);
 		for (const contents of [...this.overlays.keys()]) this.endOverlay(contents);
 		for (const contents of [...this.pages.keys()]) this.end(contents);
 		if (this.park !== undefined && !this.park.isDestroyed())

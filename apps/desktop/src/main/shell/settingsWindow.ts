@@ -36,6 +36,7 @@ import {
 	SETTINGS_CHANNELS,
 	SETTINGS_SCHEMA_VERSION,
 	type SettingsConfigWire,
+	type SettingsDiagnosticWire,
 	type SettingsWorkspaceSourceWire,
 	type SettingsErrorWire,
 	type SettingsResetRequestWire,
@@ -49,6 +50,7 @@ import {
 	ConfigError,
 	maskConfig,
 	type Config,
+	type ConfigDiagnostic,
 	type WorkspaceSource,
 } from "../../model/config.js";
 import { resolveRuntimes, runtimeHealth } from "./runtimes.js";
@@ -296,6 +298,7 @@ export function toWireConfig(file: Config): SettingsConfigWire {
 		runtimes: {
 			shell: config.runtimes.shell,
 			git: config.runtimes.git,
+			op: config.runtimes.op,
 			tmuxSocketName: config.runtimes.tmux_socket_name,
 			tmuxArgs: [...config.runtimes.tmux_args],
 		},
@@ -327,9 +330,16 @@ export function toWireConfig(file: Config): SettingsConfigWire {
 		},
 		extensions: structuredClone(config.extensions),
 		voice: { enabled: config.voice.enabled, model: config.voice.model },
-		browser: { mode: config.browser.mode },
+		browser: { agentAccess: config.browser.agentAccess },
 		web: { ...config.web },
 		claude: { ...config.claude },
+		secrets: {
+			forAgents: [...config.secrets.for_agents],
+			rememberUntilQuit: [...config.secrets.remember_until_quit],
+			agentAccess: [...config.secrets.agent_access],
+		},
+		credentials: { sources: [...config.credentials.sources] },
+		ssh: { keys: structuredClone(config.ssh.keys), agent: config.ssh.agent },
 		keybindings: structuredClone(config.keybindings),
 		workspaceSources: config.workspaceSources.map(toWireSource),
 		scratch: { daily: config.scratch.daily },
@@ -339,6 +349,7 @@ export function toWireConfig(file: Config): SettingsConfigWire {
 			model: config.orchestrator.model,
 			effort: config.orchestrator.effort,
 			env: { ...config.orchestrator.env },
+			secretEnv: { ...config.orchestrator.secret_env },
 			purposes: { ...config.orchestrator.purposes },
 			usageLimitPercent: config.orchestrator.usage_limit_percent,
 			eventPrompt: config.orchestrator.event_prompt,
@@ -383,7 +394,7 @@ export function toWireConfig(file: Config): SettingsConfigWire {
 			command: profile.command,
 			args: [...profile.args],
 			env: { ...profile.env },
-			secrets: { ...profile.secrets },
+			secretEnv: { ...profile.secret_env },
 			hidden: profile.hidden === true,
 			description: profile.description ?? "",
 			advisor: profile.advisor ?? "",
@@ -479,6 +490,7 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 		runtimes: {
 			shell: wire.runtimes.shell,
 			git: wire.runtimes.git,
+			op: wire.runtimes.op,
 			tmux_socket_name: wire.runtimes.tmuxSocketName,
 			tmux_args: [...wire.runtimes.tmuxArgs],
 		},
@@ -510,9 +522,16 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 		},
 		extensions: structuredClone(wire.extensions),
 		voice: { enabled: wire.voice.enabled, model: wire.voice.model },
-		browser: { mode: wire.browser.mode },
+		browser: { agentAccess: wire.browser.agentAccess },
 		web: { ...wire.web },
 		claude: { ...wire.claude },
+		secrets: {
+			for_agents: [...wire.secrets.forAgents],
+			remember_until_quit: [...wire.secrets.rememberUntilQuit],
+			agent_access: [...wire.secrets.agentAccess],
+		},
+		credentials: { sources: [...wire.credentials.sources] },
+		ssh: { keys: structuredClone(wire.ssh.keys), agent: wire.ssh.agent },
 		keybindings: structuredClone(wire.keybindings),
 		workspaceSources: wire.workspaceSources.map(fromWireSource),
 		scratch: { daily: wire.scratch.daily },
@@ -522,6 +541,7 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			model: wire.orchestrator.model,
 			effort: wire.orchestrator.effort,
 			env: { ...wire.orchestrator.env },
+			secret_env: { ...wire.orchestrator.secretEnv },
 			purposes: { ...wire.orchestrator.purposes },
 			usage_limit_percent: wire.orchestrator.usageLimitPercent,
 			event_prompt: wire.orchestrator.eventPrompt,
@@ -572,9 +592,9 @@ function fromWireConfig(wire: SettingsConfigWire): Config {
 			command: profile.command,
 			args: [...profile.args],
 			env: { ...profile.env },
-			...(Object.keys(profile.secrets).length === 0
+			...(Object.keys(profile.secretEnv).length === 0
 				? {}
-				: { secrets: { ...profile.secrets } }),
+				: { secret_env: { ...profile.secretEnv } }),
 			...(profile.hidden ? { hidden: true } : {}),
 			...(profile.description.trim() === ""
 				? {}
@@ -630,17 +650,24 @@ async function buildSnapshot(): Promise<SettingsSnapshotWire> {
 			health: runtimeHealth(resolved).inspectionAvailable
 				? "healthy"
 				: "unavailable",
-			recentCodes: diagnostic ? [diagnostic.code] : [],
+			recentCodes: [
+				...(diagnostic ? [diagnostic.code] : []),
+				...settings.settings.leftOut().map((one) => one.code),
+			],
 		},
-		diagnostic: diagnostic
-			? {
-					code: diagnostic.code,
-					path: diagnostic.path,
-					...(diagnostic.hint === undefined ? {} : { hint: diagnostic.hint }),
-					line: diagnostic.location?.line,
-					column: diagnostic.location?.column,
-				}
-			: undefined,
+		diagnostic: diagnostic ? diagnosticWire(diagnostic) : undefined,
+		leftOut: settings.settings.leftOut().map(diagnosticWire),
+	};
+}
+
+function diagnosticWire(diagnostic: ConfigDiagnostic): SettingsDiagnosticWire {
+	return {
+		code: diagnostic.code,
+		path: diagnostic.path,
+		...(diagnostic.hint === undefined ? {} : { hint: diagnostic.hint }),
+		...(diagnostic.entry === undefined ? {} : { entry: diagnostic.entry }),
+		line: diagnostic.location?.line,
+		column: diagnostic.location?.column,
 	};
 }
 
@@ -790,6 +817,9 @@ function registerIpc(): void {
 	handle(SETTINGS_CHANNELS.socketApply, async (_event, requested: string) => {
 		const settings = requireHost();
 		try {
+			// Checked before the sessions move: a save refused after it would
+			// leave them on a socket the file does not name.
+			settings.settings.checkWritable();
 			await settings.changeSocket(requested);
 			const loaded = settings.settings.editing();
 			await settings.settings.save(loaded.revision, {

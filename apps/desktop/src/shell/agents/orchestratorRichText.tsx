@@ -9,20 +9,9 @@
  * row's Workspace.
  */
 
-import {
-  memo,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { memo, useEffect, useMemo, useRef, type ReactNode } from "react";
 import type { LinkTarget, WorkspaceRepositoryWire } from "../../ipc/contract";
-import type { ImageRef } from "../../model/conversation";
 import { knownRepositories } from "../../model/issueReferences";
-import type { EscalationAttachment } from "../../model/escalationAttachments";
-import { ImageLightbox, ImageView, imageUrl } from "../conversation/EntryParts";
-import { base64Of } from "../conversation/FileEmbed";
 import { Markdown } from "../conversation/Markdown";
 import {
   AgentCwdProvider,
@@ -144,6 +133,7 @@ function useThreadActions(
       cancelLimitResume: none,
       interrupt: none,
       stopTask: none,
+      goal: none,
       runInBackground: none,
       answer: none,
       setSetting: none,
@@ -213,16 +203,14 @@ interface RichTextProps {
   readonly cwd?: string;
   /** Where else a path is looked for, and where a file opens. */
   readonly places?: ThreadPlaces;
-  /** Pictures attached to it (`model/escalationAttachments.ts`). */
-  readonly attachments?: readonly EscalationAttachment[];
   /** Where its links open: its task's Workspace (`taskLinkTarget`). */
   readonly linkTarget?: LinkTarget;
 }
 
 /**
- * The conversation's renderer, set up for a thread outside a conversation;
- * an escalation's `--attach` pictures under it as the conversation draws a
- * message's (`ImageStrip`).
+ * The conversation's renderer, set up for a thread outside a conversation.
+ * An escalation's pictures are drawn where its body places them, as any
+ * picture in Markdown is: nothing is listed under it.
  *
  * Drawn again only when what it says changed: the board's every revision
  * hands down new objects, and the Markdown under it is the heaviest thing a
@@ -232,7 +220,6 @@ export const RichText = memo(function RichText({
   source,
   cwd,
   places = NO_PLACES,
-  attachments = NO_ATTACHMENTS,
   linkTarget,
 }: RichTextProps) {
   const reportFailure = useAgentsPart("reportFailure");
@@ -261,7 +248,6 @@ export const RichText = memo(function RichText({
           <IssuePlaceProvider value={issues}>
             <Markdown source={source} streaming={false} />
           </IssuePlaceProvider>
-          <Attachments attachments={attachments} />
         </AgentCwdProvider>
       </PathLinksProvider>
     </ConversationActionsProvider>
@@ -272,7 +258,6 @@ function sameRichText(before: RichTextProps, after: RichTextProps): boolean {
   return (
     before.source === after.source &&
     before.cwd === after.cwd &&
-    before.attachments === after.attachments &&
     (before.places === after.places ||
       JSON.stringify(before.places) === JSON.stringify(after.places))
   );
@@ -298,8 +283,6 @@ function issuePlaceOf(
   return { current, known: knownRepositories(rows), items: new Map() };
 }
 
-const NO_ATTACHMENTS: readonly EscalationAttachment[] = [];
-
 /**
  * `places` as long as it says the same: the board's every update builds it
  * again (`taskPlaces`), and a new object here made new actions and a new
@@ -317,129 +300,4 @@ function useSamePlaces(places: ThreadPlaces): ThreadPlaces {
     keptKey.current = key;
   }
   return kept.current;
-}
-
-/**
- * The pictures, read on this Mac from the escalation's folder, in a row of
- * thumbnails: the conversation's own (`ImageView`), each under its caption.
- * One still being read keeps its tile; one that is gone is named.
- */
-function Attachments({
-  attachments,
-}: {
-  readonly attachments: readonly EscalationAttachment[];
-}) {
-  const [read, setRead] = useState<ReadonlyMap<string, ImageRef | null>>(
-    () => new Map(),
-  );
-  // The one open in the lightbox, by path: ←/→ step through those read.
-  const [open, setOpen] = useState<string | undefined>(undefined);
-  useEffect(() => {
-    let gone = false;
-    const bridge = shellBridge();
-    for (const one of attachments) {
-      void bridge
-        .readEscalationEmbed(one.path)
-        .then(
-          (file) =>
-            file === null
-              ? null
-              : ({
-                  mediaType: mediaTypeOf(file.mediaType, one.path),
-                  source: { kind: "data", base64: base64Of(file.bytes) },
-                  label: one.name,
-                } satisfies ImageRef),
-          () => null,
-        )
-        .then((image) => {
-          if (gone) return;
-          setRead((before) => new Map(before).set(one.path, image));
-        });
-    }
-    return () => {
-      gone = true;
-    };
-  }, [attachments]);
-  if (attachments.length === 0) return null;
-  return (
-    <div
-      className="conversation-images orchestrator-attachments"
-      role="group"
-      aria-label="添付"
-    >
-      {attachments.map((one) => {
-        const image = read.get(one.path);
-        if (image === undefined)
-          return (
-            <span
-              key={one.path}
-              className="conversation-image-pending"
-              aria-busy="true"
-              title={one.caption ?? one.name}
-            />
-          );
-        if (image === null)
-          return (
-            <div
-              key={one.path}
-              className="conversation-image-missing"
-              title={one.path}
-            >
-              ここには表示しない画像: {one.name}
-            </div>
-          );
-        return (
-          <ImageView
-            key={one.path}
-            image={image}
-            caption={one.caption}
-            onOpen={() => setOpen(one.path)}
-          />
-        );
-      })}
-      {open === undefined
-        ? null
-        : (() => {
-            const shown = attachments.flatMap((one) => {
-              const image = read.get(one.path);
-              const src =
-                image === undefined || image === null
-                  ? undefined
-                  : imageUrl(image);
-              return src === undefined
-                ? []
-                : [{ path: one.path, src, alt: one.caption ?? one.name }];
-            });
-            return (
-              <ImageLightbox
-                images={shown}
-                start={Math.max(
-                  0,
-                  shown.findIndex((one) => one.path === open),
-                )}
-                onClose={() => setOpen(undefined)}
-              />
-            );
-          })()}
-    </div>
-  );
-}
-
-/** A picture's type, from what main read, else its name. */
-function mediaTypeOf(read: string, path: string): string {
-  if (read.startsWith("image/")) return read;
-  const extension = /\.([a-z0-9]+)$/iu.exec(path)?.[1]?.toLowerCase();
-  switch (extension) {
-    case "jpg":
-    case "jpeg":
-      return "image/jpeg";
-    case "gif":
-      return "image/gif";
-    case "webp":
-      return "image/webp";
-    case "svg":
-      return "image/svg+xml";
-    default:
-      return "image/png";
-  }
 }

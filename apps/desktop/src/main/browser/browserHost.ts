@@ -1,19 +1,24 @@
 /**
  * DevHub's browser, as the app holds it: one `WorkspaceBrowser` per
- * Workspace, made the first time it is needed; the profile they share; the
- * mode for Agents' access; the audit log; each Agent's CLI driver;
- * the CDP endpoint; and the page host's page for each (`docs/browser.md`).
+ * Workspace, made the first time it is needed; the profile they share; each
+ * Agent's grants; the audit log; each Agent's CLI driver; the CDP endpoint;
+ * and the page host's page for each (`docs/browser.md`).
  *
- * **What Agents may do.** One mode per Workspace — Full, Secret Only, or
- * Off (`model/browserModes.ts`) — off when DevHub starts (unless `[browser] mode`
- * says otherwise) and kept nowhere: a mode in one Workspace gives no Agent
- * of another one anything. It is about Agents only; the person opens any
- * container whatever it says. OFF stops that Workspace's Agents at once — a
- * command in flight is refused at its next step, a held CDP command is
- * refused, every CDP connection is closed, an `ask` is answered — and
- * nothing else changes: every tab, page and session stays as it is, and the
- * person goes on using them. Secret Only keeps the full-session
- * container out of Agents' reach (`AgentBrowser`).
+ * **What an Agent may do.** Its own grants — フルセッション, プライベート,
+ * ファイルを確かめずに送る (`model/browserAccess.ts`), and the one that is not
+ * the browser's, コマンドと SSH にシークレットを渡す, kept with them as one
+ * list — each checked or not by the person for that Agent alone; until they
+ * do, `[browser] agent_access` for the browser's (none by default), and off
+ * for the other. Kept for this run, and for the Agent
+ * while it is there (a restart keeps them); nowhere on disk. It is about
+ * Agents only; the person opens any container whatever they say. An Agent
+ * left with no container grant stops at once — a command of its in flight
+ * is refused at its next step, a held CDP command of its is refused, its
+ * CDP connections close, its `ask` is answered — and nothing else changes:
+ * every tab, page and session stays as it is, and the person and the other
+ * Agents go on. A container grant taken away closes its CDP connections
+ * too, since one made before may hold that container's tabs
+ * (`AgentBrowser`).
  */
 
 import {
@@ -21,13 +26,18 @@ import {
 	type BrowserCommandId,
 	type BrowserPageFacts,
 } from "../../model/browserCommands.js";
-import { type BrowserMode } from "../../model/browserModes.js";
 import {
-	AGENT_DOWNLOADS,
-	DEFAULT_FILE_SENDING,
-	fileSendingLabel,
-	type BrowserFileSending,
-} from "../../model/browserFiles.js";
+	browserRefusal,
+	grantCommand,
+	grantLabel,
+	narrowed,
+	usesBrowser,
+	withGrant,
+	type AgentGrant,
+	type BrowserGrant,
+} from "../../model/browserAccess.js";
+import { AGENT_DOWNLOADS } from "../../model/browserFiles.js";
+import { commandById } from "../../model/commands.js";
 import { statSync } from "node:fs";
 import { realpath } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -46,6 +56,7 @@ import {
 	type BrowserTabRef,
 	type PageHostAction,
 	type PageHostWire,
+	DOWNLOAD_PERMISSION,
 } from "../../ipc/contract.js";
 import { electron } from "../electron.js";
 import { prepareDevhubFolder } from "../shell/devhubFolder.js";
@@ -56,10 +67,11 @@ import {
 	writeFileAtomic,
 } from "../storage/jsonFile.js";
 import { AuditLog } from "./audit.js";
+import type { Credentials } from "../secrets/credentials.js";
 import { BrowserComments } from "./browserComments.js";
 import { keptComments, readComments, type BrowserComment } from "./comments.js";
 import { CdpEndpoint } from "./cdpEndpoint.js";
-import { NotTheAgentsTurn, OFF_MESSAGE } from "./control.js";
+import { NotTheAgentsTurn } from "./control.js";
 import {
 	BrowserDriver,
 	type BrowserCommand,
@@ -68,14 +80,18 @@ import {
 import {
 	BROWSER_PARTITION,
 	browserSession,
+	downloadSite,
 	handlePermissions,
 	originOf,
 	saveDownloads,
 	type DownloadHooks,
 } from "./session.js";
-import type { BrowserFileChooser, BrowserTab } from "./types.js";
+import { pageOf, type BrowserFileChooser, type BrowserTab } from "./types.js";
 import { isQuitting } from "../shell/lifecycle.js";
 import type { RegionInstance } from "../shell/regionInstances.js";
+import type { Notice } from "../shell/noticeBoard.js";
+import { downloadNotice } from "./downloadNotice.js";
+import type { PageDialog } from "./pageDialogs.js";
 import { TabViews, type PagePlace, type ViewRect } from "./tabViews.js";
 import { markBox } from "../../model/pinMark.js";
 import { APP_ROOT } from "../shell/appRoot.js";
@@ -132,6 +148,13 @@ export interface BrowserHostPorts {
 	/** Something the person asked for by a key failed: say it to them, with what they were doing. */
 	failed(error: unknown, doing?: string): void;
 	/**
+	 * Say something of the browser's in the notification center (a fact,
+	 * with `key`, until `unsay`): a download of the person's own that
+	 * ended, an Agent's download waiting for the person's answer.
+	 */
+	say?(notice: Notice): void;
+	unsay?(key: string): void;
+	/**
 	 * Agent `agentId` acts on tab `tab` (`AgentBrowser.touch`): it operates
 	 * the page for the rest of its turn (`AppModel.touchPage`).
 	 */
@@ -160,10 +183,20 @@ export interface BrowserHostPorts {
 		ask: PersonQuestion,
 		gone?: AbortSignal,
 	): Promise<string | undefined>;
-	/** `[browser]` in the settings: absent, secret containers only. */
-	browserConfig?(): { readonly mode: BrowserMode };
-	/** A Workspace's mode changed: said where it is drawn (the snapshot). */
-	modeChanged?(workspaceId: string): void;
+	/**
+	 * What every Agent holds until the person sets one of its grants:
+	 * `[browser] agent_access` with `[secrets] agent_access`
+	 * (`defaultGrants`), read at each ask. Absent, no grant.
+	 */
+	defaultGrants?(): readonly AgentGrant[];
+	/** An Agent's grants changed: said where they are drawn (the snapshot). */
+	grantsChanged?(agentId: string): void;
+	/**
+	 * The logins and secrets an Agent may ask to have filled, the person's
+	 * approval of each, and main's redaction set (`secrets/credentials.ts`);
+	 * absent, no fill (and nothing to mask).
+	 */
+	credentials?(): Credentials;
 	/**
 	 * The Agent the person's comments on a page go to: the one last selected
 	 * in the Workspace, else its only one (`browserComments.ts`).
@@ -217,11 +250,21 @@ export interface BrowserHostShell {
 
 interface Prompt {
 	readonly id: number;
-	readonly kind: "permission" | "external";
+	readonly kind: "permission" | "external" | "dialog";
 	readonly origin: string;
 	readonly permission?: string;
+	/** A download's file name, for the question about it. */
+	readonly file?: string;
+	/** What the person says can be kept for good: a site of the kept profile. */
+	readonly keepable?: boolean;
 	readonly url?: string;
-	readonly answer: (allow: boolean, remember: boolean) => void;
+	/** A page's dialog (`kind` "dialog"): what it asks, and whose page it is. */
+	readonly dialog?: PageDialog;
+	readonly answer: (
+		allow: boolean,
+		remember: boolean,
+		text: string | undefined,
+	) => void;
 }
 
 interface Stored {
@@ -242,16 +285,22 @@ interface Stored {
  * A Workspace's tabs as they are kept across a restart: the full-session
  * container's pages, in the strip's order, and which was in front. A secret
  * container's tab is never kept — nothing of a secret container is
- * (`docs/browser.md`). Opened again in that Workspace's browser, and no
- * other's, the first time it is made.
+ * (`docs/browser.md`). Made again in that Workspace's browser, and no
+ * other's, the first time it is made, each tab not loaded until it is
+ * shown or an Agent reaches it (`BrowserTab.unloaded`).
  */
 export interface KeptTabs {
 	readonly urls: readonly string[];
 	/**
-	 * Each one's tab id, by `urls`' order: it is opened again with it, so a
+	 * Each one's tab id, by `urls`' order: it is made again with it, so a
 	 * pane that showed it shows it again (`browserPages.ts`).
 	 */
 	readonly ids: readonly number[];
+	/**
+	 * Each one's title, by `urls`' order: the strip names a tab by it while
+	 * it is not loaded. `""` when it had none (or the file kept none).
+	 */
+	readonly titles: readonly string[];
 	/** The index in `urls` of the tab in front; -1 when that was a secret one. */
 	readonly front: number;
 }
@@ -262,6 +311,7 @@ export function keptTabs(
 		readonly id: number;
 		readonly container: number;
 		readonly url: string;
+		readonly title: string;
 		readonly front: boolean;
 	}[],
 ): KeptTabs {
@@ -271,6 +321,7 @@ export function keptTabs(
 	return {
 		urls: kept.map((tab) => tab.url),
 		ids: kept.map((tab) => tab.id),
+		titles: kept.map((tab) => tab.title),
 		front: kept.findIndex((tab) => tab.front),
 	};
 }
@@ -289,19 +340,22 @@ function tabLabel(browser: WorkspaceBrowserImpl, tab: BrowserTab): string {
 /** A `KeptTabs` read back from the file, or undefined for anything else. */
 function readKept(value: unknown): KeptTabs | undefined {
 	if (typeof value !== "object" || value === null) return undefined;
-	const { urls, ids, front } = value as {
+	const { urls, ids, titles, front } = value as {
 		urls?: unknown;
 		ids?: unknown;
+		titles?: unknown;
 		front?: unknown;
 	};
 	if (!Array.isArray(urls) || typeof front !== "number") return undefined;
 	// Each page with its id; one kept with none (or one already taken) is
 	// given the next free one.
 	const given = Array.isArray(ids) ? ids : [];
+	const named: unknown[] = Array.isArray(titles) ? titles : [];
 	const taken = new Set<number>();
-	const pages: { url: string; id: number | undefined }[] = [];
+	const pages: { url: string; id: number | undefined; title: string }[] = [];
 	urls.forEach((url, index) => {
 		if (typeof url !== "string" || !opensInTheBrowser(url)) return;
+		const title = named[index];
 		const id = given[index];
 		const usable =
 			typeof id === "number" &&
@@ -309,12 +363,17 @@ function readKept(value: unknown): KeptTabs | undefined {
 			id > 0 &&
 			!taken.has(id);
 		if (usable) taken.add(id);
-		pages.push({ url, id: usable ? id : undefined });
+		pages.push({
+			url,
+			id: usable ? id : undefined,
+			title: typeof title === "string" ? title : "",
+		});
 	});
 	let next = Math.max(0, ...taken) + 1;
 	return {
 		urls: pages.map((page) => page.url),
 		ids: pages.map((page) => page.id ?? next++),
+		titles: pages.map((page) => page.title),
 		front: front < pages.length ? front : -1,
 	};
 }
@@ -339,10 +398,14 @@ export class BrowserHost {
 			url: `${SHELL_ORIGIN}/page-overlay.html`,
 			preload: join(APP_ROOT, "out", "preload", "pageOverlay.js"),
 		}),
+		tabPreload: () => join(APP_ROOT, "out", "preload", "tabPage.js"),
 		seenChanged: () => {
 			// The cursor is on screen where its overlay draws it, and the
 			// pins over the live page in front.
 			this.screenChanged();
+		},
+		stillTaken: (contents, url, rect) => {
+			this.sendStill(contents, url, rect);
 		},
 	});
 	private readonly drivers = new Map<string, BrowserDriver>();
@@ -360,14 +423,21 @@ export class BrowserHost {
 	/** Another app's links: which are being asked, which answered (`outsideQuestions.ts`). */
 	private readonly outside = new OutsideQuestions();
 	private nextSecret = 0;
-	/** Workspaces that chose their own mode (what Agents may do), and which: this run only. */
-	private readonly modeOf = new Map<string, BrowserMode>();
-	/** Workspaces whose person left sending files to Agents: this run only (`model/browserFiles.ts`). */
-	private readonly fileSendingOf = new Map<string, BrowserFileSending>();
-	/** Whether each download began as an Agent's (`downloadHooks`), until it is followed. */
+	/** The Agents whose grants the person set, and which: this run only, while the Agent is there. */
+	private readonly grantsOfAgent = new Map<string, readonly AgentGrant[]>();
+	/**
+	 * Whose each download is (`downloadHooks`), until it is followed: the
+	 * Agent whose act began it, by id, or nobody (the person's); whether it
+	 * goes to that Agent's Workspace's folder; and whether it was saved
+	 * without asking, by the Agent's grant 「ファイルを確かめずに受け取る」.
+	 */
 	private readonly agentDownloads = new WeakMap<
 		Electron.DownloadItem,
-		boolean
+		{
+			readonly agentId: string | undefined;
+			readonly inFolder: boolean;
+			unasked: boolean;
+		}
 	>();
 	private session: Electron.Session | undefined;
 	readonly endpoint: CdpEndpoint;
@@ -421,84 +491,79 @@ export class BrowserHost {
 				product: `Chrome/${process.versions.chrome ?? "0"}`,
 				jsVersion: process.versions.v8,
 			},
+			mask: (text) => ports.credentials?.().redactions.apply(text) ?? text,
 		});
 	}
 
-	// ------------------------------------------------------------- on and off
+	// ------------------------------------------------------------- grants
 
 	/**
-	 * What a Workspace's Agents may do with its browser: its own choice, else
-	 * `[browser] mode`, else `off`. The person is never held to it: they open
-	 * any container, always.
+	 * What Agent `agentId` may do — with its Workspace's browser, and the
+	 * grants beside it: the person's choice for it, else the settings'
+	 * (`[browser] agent_access` and `[secrets] agent_access`, as they are
+	 * now: a change reaches every Agent the person has not set), else
+	 * nothing. The person's first check or uncheck holds the Agent's whole
+	 * list from then on. The person is never held to it: they open any
+	 * container, always.
 	 */
-	mode(workspaceId: string): BrowserMode {
+	grants(agentId: string): readonly AgentGrant[] {
 		return (
-			this.modeOf.get(workspaceId) ?? this.ports.browserConfig?.().mode ?? "off"
+			this.grantsOfAgent.get(agentId) ?? this.ports.defaultGrants?.() ?? []
 		);
 	}
 
 	/**
-	 * Change what a Workspace's Agents may do. To `off`: that browser's
-	 * control switches off (in-flight commands and scripts stop at their next
-	 * step, held ones are refused, an ask is answered) and that Workspace's
-	 * Agents' CDP connections close. Down from Full they close too,
-	 * since a connection made then may hold the full-session container's
-	 * tabs. Every tab, and the person's use of them, is untouched.
+	 * Check or uncheck one of Agent `agentId`'s grants. Left with no
+	 * container grant, it stops at once (a command in flight at its next
+	 * step, a held one refused, its ask answered, a script stopped); a
+	 * container grant taken away closes its CDP connections. Every tab, and
+	 * the person's and other Agents' use of them, is untouched.
 	 */
-	setMode(workspaceId: string, mode: BrowserMode): void {
-		const before = this.mode(workspaceId);
-		this.modeOf.set(workspaceId, mode);
-		if (before === mode) return;
-		const browser = this.browsers.get(workspaceId);
-		if (mode === "off") browser?.control.switchOff();
-		else if (before === "off") browser?.control.switchOn();
-		if (mode === "off" || before === "full") {
-			for (const agentId of this.endpoint.agents()) {
-				if (this.ports.workspaceOfAgent(agentId) === workspaceId)
-					this.endpoint.revoke(agentId);
-			}
+	setGrant(agentId: string, grant: AgentGrant, on: boolean): void {
+		const before = this.grants(agentId);
+		const after = withGrant(before, grant, on);
+		this.grantsOfAgent.set(agentId, after);
+		if (before.join() === after.join()) return;
+		const workspaceId = this.ports.workspaceOfAgent(agentId);
+		const browser =
+			workspaceId === undefined ? undefined : this.browsers.get(workspaceId);
+		if (usesBrowser(before) && !usesBrowser(after)) {
+			browser?.control.switchOff(agentId);
+			// Its pages are not operated any more: the person's input goes there.
+			if (
+				workspaceId !== undefined &&
+				browser !== undefined &&
+				[...browser.operated().values()].includes(agentId)
+			)
+				this.ports.handedOver(workspaceId);
 		}
-		this.publish(workspaceId);
-		this.ports.modeChanged?.(workspaceId);
+		if (narrowed(before, after)) this.endpoint.revoke(agentId);
+		// Its remembered approvals go with a grant to ask for them: a fill's,
+		// a program's.
+		if (
+			(before.includes("fill_logins") && !after.includes("fill_logins")) ||
+			(before.includes("secrets_for_programs") &&
+				!after.includes("secrets_for_programs"))
+		)
+			this.ports.credentials?.().forget(agentId);
+		if (workspaceId !== undefined) this.publish(workspaceId);
+		this.ports.grantsChanged?.(agentId);
+	}
+
+	/** The command line's: check a grant of Agent `agentId`'s, or uncheck it. */
+	toggleGrant(agentId: string, grant: AgentGrant): void {
+		this.setGrant(agentId, grant, !this.grants(agentId).includes(grant));
 	}
 
 	/**
-	 * Whether a file an Agent names for a page of the Workspace's is the
-	 * person's to approve each time (the default, at every start), or the
-	 * Agent's to send from inside the Workspace's folder.
+	 * What Agent `agentId` is told for want of `needed` (any container grant
+	 * when undefined): what to ask the person for, by its own name.
 	 */
-	fileSending(workspaceId: string): BrowserFileSending {
-		return this.fileSendingOf.get(workspaceId) ?? DEFAULT_FILE_SENDING;
-	}
-
-	setFileSending(workspaceId: string, sending: BrowserFileSending): void {
-		this.fileSendingOf.set(workspaceId, sending);
-		this.publish(workspaceId);
-	}
-
-	/** The command line's switch: 「送る前に確かめる」 and 「確かめずに送る」, one to the other. */
-	toggleFileSending(workspaceId: string): void {
-		this.setFileSending(
-			workspaceId,
-			this.fileSending(workspaceId) === "ask" ? "agent" : "ask",
-		);
-	}
-
-	/** Whether a Workspace's Agents may use its browser at all: the mode is not `off`. */
-	agentsOn(workspaceId: string): boolean {
-		return this.mode(workspaceId) !== "off";
-	}
-
-	/** The command line's and the chord's switch: off, or the `[browser] mode` (Secret Only if that is off too). */
-	setAgentsOn(workspaceId: string, on: boolean): void {
-		const configured = this.ports.browserConfig?.().mode;
-		this.setMode(
-			workspaceId,
-			!on
-				? "off"
-				: configured === undefined || configured === "off"
-					? "secret"
-					: configured,
+	private refusal(agentId: string, needed?: BrowserGrant): string {
+		return browserRefusal(
+			this.ports.agentName(agentId),
+			needed,
+			(grant) => commandById(grantCommand(grant))?.label ?? grantLabel(grant),
 		);
 	}
 
@@ -508,8 +573,9 @@ export class BrowserHost {
 		if (view === undefined) {
 			view = new AgentBrowser(
 				this.browser(workspaceId),
-				() => this.mode(workspaceId) === "full",
+				() => this.grants(agentId),
 				{ id: agentId, label: this.ports.agentName(agentId) },
+				(needed) => this.refusal(agentId, needed),
 			);
 			this.agentViews.set(agentId, view);
 		}
@@ -569,6 +635,7 @@ export class BrowserHost {
 				end: (contents) => {
 					this.views.end(contents);
 				},
+				preferences: () => this.views.preferences(),
 			},
 			targetUrl: (tab, url) => {
 				this.ports.shell()?.document.send(CHANNELS.browserTargetUrl, {
@@ -577,7 +644,6 @@ export class BrowserHost {
 					url,
 				});
 			},
-			agentsOn: this.agentsOn(workspaceId),
 			changed: () => {
 				// A tab came or went, or its page shows nothing now: the pages
 				// are laid again where the document last said.
@@ -659,6 +725,10 @@ export class BrowserHost {
 			zoomStep: (tab, step) => {
 				this.zoom(workspaceId, tab, step);
 			},
+			dialogs: {
+				ask: (tab, dialog, answer) =>
+					this.askDialog(workspaceId, tab, dialog, answer),
+			},
 			files: {
 				approve: (request) => this.approveFiles(workspaceId, request),
 				personChooses: (tab, chooser) => {
@@ -667,25 +737,23 @@ export class BrowserHost {
 			},
 		});
 		this.browsers.set(workspaceId, browser);
-		void this.restore(workspaceId, browser);
+		this.restore(workspaceId, browser);
 		return browser;
 	}
 
 	/**
-	 * Open again the tabs a Workspace's browser had when DevHub last ran, in
+	 * Make again the tabs a Workspace's browser had when DevHub last ran, in
 	 * their order, the one in front in front: in this Workspace's browser,
-	 * as it is made. A page that fails is a tab with its problem, as any.
+	 * as it is made, none of them loaded until it is shown or an Agent
+	 * reaches it (`WorkspaceBrowserImpl.reopen`).
 	 */
-	private async restore(
-		workspaceId: string,
-		browser: WorkspaceBrowserImpl,
-	): Promise<void> {
+	private restore(workspaceId: string, browser: WorkspaceBrowserImpl): void {
 		const kept = this.stored.tabs?.[workspaceId];
 		if (kept === undefined) return;
 		// Not kept again while half made: each tab is kept once it is there.
 		this.restoring.add(workspaceId);
 		try {
-			await browser.reopen(kept);
+			browser.reopen(kept);
 		} finally {
 			this.restoring.delete(workspaceId);
 		}
@@ -715,8 +783,9 @@ export class BrowserHost {
 					container: tab.container,
 					// The page it shows, or the one it is loading: a link's tab
 					// is kept from the moment it is in front, not once its
-					// server has answered (#330).
-					url: browser.shownPage(tab).url,
+					// server has answered (#330). One not loaded yet, as it
+					// was kept.
+					...browser.shownPage(tab),
 					front: tab === active,
 				})),
 		);
@@ -817,8 +886,6 @@ export class BrowserHost {
 		this.browsers.delete(workspaceId);
 		for (const [agentId, view] of this.agentViews)
 			if (view.workspaceId === workspaceId) this.agentViews.delete(agentId);
-		this.modeOf.delete(workspaceId);
-		this.fileSendingOf.delete(workspaceId);
 		browser.dispose();
 		this.relay();
 	}
@@ -870,31 +937,168 @@ export class BrowserHost {
 		return {
 			folder: (contents, item) => {
 				const found = this.tabOf(contents);
-				const agent = found !== undefined && found.browser.agentActs(found.tab);
-				this.agentDownloads.set(item, agent);
+				const agentId =
+					found === undefined ? undefined : found.browser.agentOf(found.tab);
 				const folder =
 					found === undefined
 						? undefined
 						: this.ports.workspaceFolder(found.browser.workspaceId);
-				if (!agent || folder === undefined)
+				this.agentDownloads.set(item, {
+					agentId,
+					inFolder: agentId !== undefined && folder !== undefined,
+					unasked: false,
+				});
+				if (agentId === undefined || folder === undefined)
 					return electron.app.getPath("downloads");
 				prepareDevhubFolder(folder);
 				return join(folder, AGENT_DOWNLOADS);
 			},
-			started: (contents, item, path, failure) => {
-				const agent = this.agentDownloads.get(item) ?? false;
+			allow: (contents, item) => this.allowDownload(contents, item),
+			started: (contents, item, path, failure, waiting) => {
+				const whose = this.agentDownloads.get(item);
 				this.agentDownloads.delete(item);
-				this.tabOf(contents)?.browser.trackDownload(item, path, agent, failure);
+				const agentId = whose?.agentId;
+				const agent = agentId !== undefined;
+				const unasked = whose?.unasked === true;
+				const found = this.tabOf(contents);
+				if (unasked && agentId !== undefined && found !== undefined)
+					found.browser.audit.record({
+						agentId,
+						road: "page",
+						tab: found.tab.id,
+						url: contents.getURL(),
+						action: "download",
+						target: basename(path),
+						outcome: "ok",
+						detail: `${grantLabel("receive_files")}: マスターに聞かずに ${path} に保存`,
+					});
+				// The person's own that ends is said, once it was allowed:
+				// one still asked about may end before the answer. An Agent's
+				// saved without asking is said too: the person was not asked,
+				// so they are told.
+				let allowed = failure === undefined && waiting !== true;
+				let ended: "completed" | "interrupted" | undefined;
+				const announce = (): void => {
+					if ((agent && !unasked) || !allowed || ended === undefined) return;
+					this.ports.say?.(
+						downloadNotice(
+							{
+								path,
+								state: ended,
+								...(unasked && agentId !== undefined
+									? { by: this.ports.agentName(agentId) }
+									: {}),
+							},
+							{
+								open: async (file) => {
+									const why = await electron.shell.openPath(file);
+									if (why !== "")
+										this.ports.failed(
+											new Error(why),
+											"ダウンロードしたファイルを開く",
+										);
+								},
+								reveal: (file) => {
+									electron.shell.showItemInFolder(file);
+								},
+							},
+						),
+					);
+				};
+				if (failure === undefined)
+					item.once("done", (_event, state) => {
+						if (state === "completed" || state === "interrupted") ended = state;
+						announce();
+					});
+				const tracked =
+					found?.browser.trackDownload(item, path, agent, failure, waiting) ??
+					(() => undefined);
+				return (said) => {
+					allowed = said === undefined;
+					tracked(said);
+					announce();
+				};
 			},
 		};
 	}
 
 	/**
+	 * Whether a page's download may go on (`DownloadHooks.allow`): what
+	 * the person said for good for its site in the kept profile, else
+	 * asked in the pane of the tab, as a permission is — the person's own
+	 * click and an Agent's act alike, and only the person answers.
+	 */
+	private allowDownload(
+		contents: Electron.WebContents,
+		item: Electron.DownloadItem,
+	): boolean | Promise<boolean> {
+		const found = this.tabOf(contents);
+		if (found === undefined) {
+			// No pane to ask in: not the person's no, and said as what it is.
+			const failure = new Error(
+				`${item.getFilename() || "ファイル"} のダウンロードは、ブラウザのタブではないページから始まったため、許可を聞けず取り消しました。`,
+			);
+			this.ports.failed(failure, "ダウンロード");
+			throw failure;
+		}
+		const site = downloadSite(contents.getURL(), item.getURL());
+		if (site !== undefined && contents.session === this.session) {
+			const said = this.stored.permissions?.[site]?.[DOWNLOAD_PERMISSION];
+			if (said !== undefined) return said;
+		}
+		// An Agent's own, into its Workspace's folder, with its grant
+		// 「ファイルを確かめずに受け取る」: saved unasked, and said once it
+		// ends (`started`). Anywhere else (a Workspace on a host: the
+		// person's Downloads) the person is asked as ever.
+		const whose = this.agentDownloads.get(item);
+		if (
+			whose?.agentId !== undefined &&
+			whose.inFolder &&
+			this.grants(whose.agentId).includes("receive_files")
+		) {
+			whose.unasked = true;
+			return true;
+		}
+		const asked = this.askPermission(
+			contents,
+			DOWNLOAD_PERMISSION,
+			site ?? "",
+			item.getFilename() || "download",
+		);
+		// An Agent's download may be asked in a pane the person is not
+		// looking at: said in the notification center while it waits.
+		if (whose?.agentId === undefined) return asked;
+		const workspaceId = found.browser.workspaceId;
+		const key = `browser-download-asked:${workspaceId}:${String(this.nextPrompt - 1)}`;
+		this.ports.say?.({
+			key,
+			level: "info",
+			summary: `${site === undefined ? "ページ" : new URL(site).host} からのダウンロードが、あなたの許可を待っています。`,
+			detail:
+				"エージェントの操作で始まったダウンロードです。ブラウザのペインで、今回だけ許可・このサイトを常に許可・許可しないのどれかを選んでください。",
+			actions: [
+				{
+					label: "ブラウザを表示",
+					keeps: true,
+					run: () => {
+						this.showFront(workspaceId, true);
+					},
+				},
+			],
+		});
+		const settled = (): void => {
+			this.ports.unsay?.(key);
+		};
+		void asked.then(settled, settled);
+		return asked;
+	}
+
+	/**
 	 * The files Agent `agent` may send to a page of the Workspace's
-	 * (`BrowserFilePorts.approve`). Each must be a file on this Mac. Under
-	 * 「確かめずに送る」 they are sent as named, each inside the
-	 * Workspace's folder (by real path, so no link leads out of it); under
-	 * 「送る前に確かめる」 the person is asked, with the files named, and sends
+	 * (`BrowserFilePorts.approve`). Each must be a file on this Mac. With the
+	 * Agent's grant 「ファイルを確かめずに送る」 they are sent as named, each
+	 * inside the Workspace's folder (by real path, so no link leads out of
+	 * it); without it the person is asked, with the files named, and sends
 	 * them, chooses others, or sends none.
 	 */
 	private async approveFiles(
@@ -916,12 +1120,11 @@ export class BrowserHost {
 			throw new Error(
 				"the page's file chooser takes one file: give one --path.",
 			);
-		const sending = this.fileSending(workspaceId);
-		if (sending === "agent") {
+		if (this.grants(request.agent.id).includes("send_files")) {
 			const folder = this.ports.workspaceFolder(workspaceId);
 			if (folder === undefined)
 				throw new NotTheAgentsTurn(
-					`the person left sending files to agents (${fileSendingLabel("agent")}) for files inside the workspace's folder, and this workspace's folder is on a host, not this Mac: nothing was sent. Ask the person.`,
+					`the person left sending files to agents (${grantLabel("send_files")}) for files inside the workspace's folder, and this workspace's folder is on a host, not this Mac: nothing was sent. Ask the person.`,
 				);
 			const root = await realpath(folder);
 			const inside: string[] = [];
@@ -929,7 +1132,7 @@ export class BrowserHost {
 				const real = await fileInside(pathToFileURL(path).href, root);
 				if (real === undefined)
 					throw new NotTheAgentsTurn(
-						`${path} is outside the workspace's folder (${root}): the person left sending files to agents (${fileSendingLabel("agent")}) for files inside it only, so nothing was sent. Copy the file into the folder, or ask the person.`,
+						`${path} is outside the workspace's folder (${root}): the person left sending files to agents (${grantLabel("send_files")}) for files inside it only, so nothing was sent. Copy the file into the folder, or ask the person.`,
 					);
 				inside.push(real);
 			}
@@ -1127,7 +1330,6 @@ export class BrowserHost {
 	 */
 	documentRestarted(): void {
 		this.places = [];
-		this.stills.clear();
 		this.relay();
 		for (const browser of this.browsers.values()) browser.pins.redraw();
 	}
@@ -1136,12 +1338,11 @@ export class BrowserHost {
 
 	/** Where the document last said each page on screen is (`BrowserPlacesWire`). */
 	private places: BrowserPlacesWire["pages"] = [];
-	/**
-	 * The pages whose still is asked for, or sent, while their place is
-	 * covered: each with the place it was taken for (a place that moved
-	 * takes another).
-	 */
-	private readonly stills = new Map<Electron.WebContents, string>();
+	/** Each page laid last: the document's place, and where in the window it was laid. */
+	private readonly laidAt = new Map<
+		Electron.WebContents,
+		{ readonly place: BrowserPlaceWire; readonly at: ViewRect }
+	>();
 
 	/** The tab a place names: one whose page is a view (never a popup's window). */
 	private tabAt(workspaceId: string, id: number): BrowserTab | undefined {
@@ -1153,37 +1354,36 @@ export class BrowserHost {
 
 	/**
 	 * The document said where the pages on screen are: each laid there,
-	 * live, or kept until its still is drawn (`BrowserPlaceWire.show`); a
-	 * page whose place is covered gets its still taken and sent.
+	 * live, or covered (`BrowserPlaceWire.show`): hidden at once, its still
+	 * taken and sent (`tabViews.ts`, rule f).
 	 */
 	private placed(wire: BrowserPlacesWire): void {
 		this.places = wire.pages;
-		for (const place of wire.pages) {
-			const tab = this.tabAt(place.workspaceId, place.tab);
-			if (tab === undefined) continue;
-			const at = JSON.stringify(place.rect);
-			if (place.show === "live") this.stills.delete(tab.contents);
-			else if (this.stills.get(tab.contents) !== at) {
-				this.stills.set(tab.contents, at);
-				void this.sendStill(place.workspaceId, tab);
-			}
-		}
 		this.relay();
 	}
 
-	private async sendStill(workspaceId: string, tab: BrowserTab): Promise<void> {
-		let url: string | undefined;
-		try {
-			url = await this.views.still(tab.contents);
-		} catch (error) {
-			// Said, not hidden: the page shows its last frame under what
-			// covers it until it is live again.
-			console.error(
-				`[devhub] browser: no still of tab ${String(tab.id)}'s page: ${String(error)}`,
-			);
-		}
-		if (url === undefined || !this.stills.has(tab.contents)) return;
-		const wire: BrowserStillWire = { workspaceId, tab: tab.id, url };
+	/** A covered page's still, sent for the place the document gave it, if it is there still. */
+	private sendStill(
+		contents: Electron.WebContents,
+		url: string,
+		rect: ViewRect,
+	): void {
+		const laid = this.laidAt.get(contents);
+		if (laid === undefined || laid.place.show !== "covered") return;
+		const { at, place } = laid;
+		if (
+			at.x !== rect.x ||
+			at.y !== rect.y ||
+			at.width !== rect.width ||
+			at.height !== rect.height
+		)
+			return;
+		const wire: BrowserStillWire = {
+			workspaceId: place.workspaceId,
+			tab: place.tab,
+			rect: place.rect,
+			url,
+		};
 		this.ports.shell()?.document.send(CHANNELS.browserStill, wire);
 	}
 
@@ -1200,10 +1400,13 @@ export class BrowserHost {
 			? 1
 			: shell.contents.getZoomFactor();
 		const pages: PagePlace[] = [];
+		/** The tabs shown not loaded yet: loaded once they are laid (#389). */
+		const shown: { browser: WorkspaceBrowserImpl; tab: BrowserTab }[] = [];
 		const operated = new Set<Electron.WebContents>();
 		for (const browser of this.browsers.values())
 			for (const tab of browser.operated().keys()) operated.add(tab.contents);
 		this.marks.clear();
+		this.laidAt.clear();
 		for (const place of this.places) {
 			const tab = this.tabAt(place.workspaceId, place.tab);
 			if (tab === undefined || tab.contents.isDestroyed()) continue;
@@ -1214,20 +1417,29 @@ export class BrowserHost {
 				width: Math.round(rect.width * scale),
 				height: Math.round(rect.height * scale),
 			};
-			const overlay =
-				tab.problem !== undefined
-					? undefined
-					: this.overlayBoxes(place, tab, operated, at, scale);
+			// A page that shows nothing (its pane says why: a problem, or
+			// not loaded yet) is neither live nor a still. Shown, a tab not
+			// loaded yet is loaded: its page is laid once it has come.
+			const fine = tab.problem === undefined && tab.unloaded === undefined;
+			if (tab.unloaded !== undefined)
+				shown.push({ browser: this.browsers.get(place.workspaceId)!, tab });
+			const overlay = !fine
+				? undefined
+				: this.overlayBoxes(place, tab, operated, at, scale);
+			this.laidAt.set(tab.contents, { place, at });
 			pages.push({
 				contents: tab.contents,
 				rect: at,
-				visible: place.show !== "picture" && tab.problem === undefined,
+				visible: place.show === "live" && fine,
+				covered: place.show === "covered" && fine,
 				...(overlay === undefined ? {} : { overlay }),
 			});
 		}
 		this.views.lay(pages, (contents) => operated.has(contents), scale);
 		for (const workspaceId of this.browsers.keys())
 			this.sayOverlays(workspaceId);
+		// After laying: loading one says it changed, which lays again.
+		for (const one of shown) one.browser.shown(one.tab);
 	}
 
 	/**
@@ -1405,7 +1617,7 @@ export class BrowserHost {
 		};
 		handle(CHANNELS.getPageHost, (_event, instance: number) => {
 			const workspaceId = workspaceOf(instance);
-			// A pane shows one of its tabs: they are opened again now.
+			// A pane shows one of its tabs: they are made again now (loaded as each is shown).
 			this.ensureBrowser(workspaceId);
 			return this.pageHost(workspaceId);
 		});
@@ -1515,8 +1727,6 @@ export class BrowserHost {
 		if (browser === undefined) {
 			return {
 				...(comments === undefined ? {} : { comments }),
-				mode: this.mode(workspaceId),
-				fileSending: this.fileSending(workspaceId),
 				holder: "agent",
 				operated: false,
 				connections: 0,
@@ -1545,8 +1755,6 @@ export class BrowserHost {
 		const prompt = this.prompts.get(workspaceId)?.[0];
 		return {
 			...(comments === undefined ? {} : { comments }),
-			mode: this.mode(workspaceId),
-			fileSending: this.fileSending(workspaceId),
 			holder: state.holder,
 			operated: active !== undefined && operated.has(active),
 			...(actor === undefined ? {} : { actor }),
@@ -1572,6 +1780,7 @@ export class BrowserHost {
 					? {}
 					: { owner: tab.owner, containerName: tab.containerName }),
 				...(tab.problem === undefined ? {} : { problem: tab.problem }),
+				...(tab.unloaded === undefined ? {} : { unloaded: true }),
 				...((name) => (name === undefined ? {} : { actor: name }))(nameOf(tab)),
 			})),
 			...(active === undefined ? {} : { activeTab: active.id }),
@@ -1591,12 +1800,30 @@ export class BrowserHost {
 										kind: "permission" as const,
 										origin: prompt.origin,
 										permission: prompt.permission ?? "",
+										...(prompt.file === undefined ? {} : { file: prompt.file }),
+										keepable: prompt.keepable === true,
 									}
-								: {
-										id: prompt.id,
-										kind: "external" as const,
-										url: prompt.url ?? "",
-									},
+								: prompt.kind === "dialog" && prompt.dialog !== undefined
+									? {
+											id: prompt.id,
+											kind: "dialog" as const,
+											dialogType: prompt.dialog.type,
+											origin: prompt.dialog.site,
+											message: prompt.dialog.message,
+											...(prompt.dialog.defaultText === undefined
+												? {}
+												: { defaultText: prompt.dialog.defaultText }),
+											...(prompt.dialog.agentId === undefined
+												? {}
+												: {
+														agent: this.ports.agentName(prompt.dialog.agentId),
+													}),
+										}
+									: {
+											id: prompt.id,
+											kind: "external" as const,
+											url: prompt.url ?? "",
+										},
 					}),
 			downloads: browser.downloads().map((one) => ({
 				id: one.id,
@@ -1604,6 +1831,7 @@ export class BrowserHost {
 				state: one.state,
 				received: one.received,
 				total: one.total,
+				...(one.waiting === true ? { waiting: true as const } : {}),
 			})),
 		};
 	}
@@ -1638,7 +1866,7 @@ export class BrowserHost {
 						`${action.url} is not an address DevHub's browser can open.`,
 					);
 				if (tab === undefined) await browser.openTab(url);
-				else void tab.contents.loadURL(url).catch(() => undefined);
+				else browser.navigate(tab, url);
 				return;
 			}
 			case "select-tab":
@@ -1664,7 +1892,11 @@ export class BrowserHost {
 				const index = queue.findIndex((one) => one.id === action.id);
 				if (index < 0) return;
 				const [prompt] = queue.splice(index, 1);
-				prompt!.answer(action.allow, action.remember);
+				prompt!.answer(
+					action.allow,
+					action.remember,
+					typeof action.text === "string" ? action.text : undefined,
+				);
 				this.publish(workspaceId);
 				return;
 			}
@@ -1787,10 +2019,9 @@ export class BrowserHost {
 
 	/**
 	 * A Workspace's browser tabs as the layout's subjects (`browserPages.ts`):
-	 * each tab of its browser (a popup's window is never in a pane), each
-	 * being made again after the document started over, and before it is
-	 * made, or while it is opening them again, the tabs kept from the last
-	 * run, by the ids they had.
+	 * each tab of its browser (a popup's window is never in a pane), and
+	 * before it is made, or while it is making them again (`restore`, one
+	 * after another), the tabs kept from the last run, by the ids they had.
 	 */
 	tabPages(
 		workspaceId: string,
@@ -1806,11 +2037,6 @@ export class BrowserHost {
 							id: String(tab.id),
 							label: tabLabel(browser, tab),
 						}))),
-			// Gone with the document and being made again: the same tabs.
-			...(browser?.comingBack() ?? []).map((tab) => ({
-				id: String(tab.id),
-				label: tab.url ?? "",
-			})),
 		];
 		const kept = this.stored.tabs?.[workspaceId];
 		if (
@@ -1850,10 +2076,7 @@ export class BrowserHost {
 			.get(workspaceId)
 			?.tabs()
 			.find((one) => one.id === tab);
-		const url =
-			found === undefined || found.contents.isDestroyed()
-				? undefined
-				: found.contents.getURL();
+		const url = found === undefined ? undefined : pageOf(found).url;
 		return url === undefined || url === "" || url === "about:blank"
 			? undefined
 			: url;
@@ -1861,7 +2084,7 @@ export class BrowserHost {
 
 	/**
 	 * Make a Workspace's browser for a pane that shows one of its tabs: the
-	 * tabs kept from the last run are opened again (`restore`).
+	 * tabs kept from the last run are made again, not loaded (`restore`).
 	 */
 	ensureBrowser(workspaceId: string): void {
 		if (this.stored.tabs?.[workspaceId] !== undefined)
@@ -1929,16 +2152,24 @@ export class BrowserHost {
 			?.send(CHANNELS.pageHostFocusAddress);
 	}
 
-	/** A site asks for a permission: the person answers, in the pane of the tab that asked. */
+	/**
+	 * A site asks for a permission (or to download `file`): the person
+	 * answers, in the pane of the tab that asked. A page that is no tab's
+	 * is refused unasked. What the person says for good is kept only for a
+	 * site (`origin` not empty) of the kept profile, and only there is it
+	 * offered (`keepable`).
+	 */
 	private askPermission(
 		contents: Electron.WebContents,
 		permission: string,
 		origin: string,
+		file?: string,
 	): Promise<boolean> {
 		const workspaceId = [...this.browsers].find(([, browser]) =>
 			browser.tabs().some((tab) => tab.contents === contents),
 		)?.[0];
 		if (workspaceId === undefined) return Promise.resolve(false);
+		const keepable = origin !== "" && contents.session === this.session;
 		return new Promise((resolve) => {
 			const queue = this.prompts.get(workspaceId) ?? [];
 			queue.push({
@@ -1946,8 +2177,10 @@ export class BrowserHost {
 				kind: "permission",
 				origin,
 				permission,
+				...(file === undefined ? {} : { file }),
+				keepable,
 				answer: (allow, remember) => {
-					if (remember && contents.session === this.session) {
+					if (remember && keepable) {
 						const permissions = { ...(this.stored.permissions ?? {}) };
 						permissions[origin] = {
 							...(permissions[origin] ?? {}),
@@ -1962,6 +2195,44 @@ export class BrowserHost {
 			this.prompts.set(workspaceId, queue);
 			this.publish(workspaceId);
 		});
+	}
+
+	/**
+	 * A tab's page opened a dialog (`pageDialogs.ts`): asked in the pane's
+	 * question float, as a site's permission is, whosever page it is — the
+	 * person may answer it even while an Agent operates the page. What is
+	 * returned takes the question down (answered elsewhere, or gone).
+	 */
+	private askDialog(
+		workspaceId: string,
+		tab: BrowserTab,
+		dialog: PageDialog,
+		answer: (accept: boolean, text: string | undefined) => void,
+	): () => void {
+		const id = this.nextPrompt++;
+		const queue = this.prompts.get(workspaceId) ?? [];
+		queue.push({
+			id,
+			kind: "dialog",
+			origin: dialog.site,
+			dialog,
+			answer: (allow, _remember, text) => {
+				answer(allow, text);
+			},
+		});
+		this.prompts.set(workspaceId, queue);
+		this.publish(workspaceId);
+		// The person's own page asks them: it comes forward, as a tab they
+		// opened does. An Agent's waits where it is, for either of them.
+		if (dialog.agentId === undefined)
+			this.ports.showTab(workspaceId, tab.id, false);
+		return () => {
+			const left = this.prompts.get(workspaceId) ?? [];
+			const index = left.findIndex((one) => one.id === id);
+			if (index < 0) return;
+			left.splice(index, 1);
+			this.publish(workspaceId);
+		};
 	}
 
 	/**
@@ -1991,7 +2262,7 @@ export class BrowserHost {
 	 * what the person already answered is not asked again.
 	 *
 	 * A page's question is shown, never given the keys: a page asks by
-	 * itself, as it loads (a tab opened again at start), and the person's
+	 * itself, as it loads (a kept tab as it loads), and the person's
 	 * typing elsewhere is not an answer. A page asking again while its
 	 * question waits changes nothing on screen. The person's own click in
 	 * DevHub brings the question forward with the keys.
@@ -2141,7 +2412,7 @@ export class BrowserHost {
 				this.walk(tab, "forward");
 				return true;
 			case "browser_reload":
-				tab.contents.reload();
+				browser.reload(tab);
 				return true;
 			case "browser_stop":
 				if (this.comments.isPicking(workspaceId)) {
@@ -2209,42 +2480,47 @@ export class BrowserHost {
 			throw new NotTheAgentsTurn(
 				`workspace ${workspaceId} has no browser: it is gone. DevHub's browser belongs to a workspace, and only that workspace's agents may use it.`,
 			);
-		const browser = this.browser(workspaceId);
+		const view = this.agentBrowser(workspaceId, agentId);
+		const off = view.control.offReason();
 		if (command.verb === "cdp-endpoint") {
 			if (!caller.local)
 				throw new Error(
 					"the CDP endpoint is on this Mac only, and you run on a host: use the 'devhub --tell browser' verbs, which work everywhere.",
 				);
-			if (!this.agentsOn(workspaceId)) throw new NotTheAgentsTurn(OFF_MESSAGE);
+			if (off !== undefined) throw new NotTheAgentsTurn(off);
 			const url = await this.endpoint.endpointFor(agentId);
 			return {
-				message: `### Result\n${url}\nYour own endpoint: give it to Playwright's connectOverCDP (or Playwright MCP's --cdp-endpoint). It drives this workspace's browser only, and closes when the person switches this workspace's browser off for agents (each workspace has its own switch, off whenever DevHub starts).`,
+				message: `### Result\n${url}\nYour own endpoint into DevHub's browser: connect to it with Playwright's connectOverCDP (or Playwright MCP's --cdp-endpoint) only — never install Playwright or launch a browser of your own for it. It drives this workspace's browser only, as far as your own grants reach, and closes when the person takes away a container grant of yours.`,
 				data: { endpoint: url },
 			};
 		}
 		if (command.verb === "ask") {
-			if (!this.agentsOn(workspaceId)) throw new NotTheAgentsTurn(OFF_MESSAGE);
+			if (off !== undefined) throw new NotTheAgentsTurn(off);
 			// The person is asked where they will see it: the tab in front's pane.
 			this.showFront(workspaceId, false);
 		}
 		const passive = command.verb === "status" || command.verb === "log";
-		if (!passive && browser.control.isOff()) {
+		if (!passive && off !== undefined) {
 			this.audit.record({
 				agentId,
 				road: "cli",
 				action: command.verb,
 				outcome: "refused",
-				detail: "switched off",
+				detail: "not granted",
 			});
-			throw new NotTheAgentsTurn(OFF_MESSAGE);
+			throw new NotTheAgentsTurn(off);
 		}
 		let driver = this.drivers.get(agentId);
 		if (driver === undefined) {
 			driver = new BrowserDriver(
-				this.agentBrowser(workspaceId, agentId),
-				() => (browser.control.isOff() ? OFF_MESSAGE : undefined),
-				() => this.mode(workspaceId),
-				() => this.fileSending(workspaceId),
+				view,
+				() => view.control.offReason(),
+				() => this.grants(agentId),
+				{
+					credentials: this.ports.credentials?.(),
+					toggle: (grant) =>
+						commandById(grantCommand(grant))?.label ?? grantLabel(grant),
+				},
 			);
 			this.drivers.set(agentId, driver);
 		}
@@ -2347,6 +2623,7 @@ export class BrowserHost {
 		this.drivers.delete(agentId);
 		this.endpoint.revoke(agentId);
 		this.shownFor.delete(agentId);
+		this.grantsOfAgent.delete(agentId);
 		const view = this.agentViews.get(agentId);
 		this.agentViews.delete(agentId);
 		if (view !== undefined)
@@ -2389,7 +2666,7 @@ function decodeStored(value: unknown): Stored {
 		throw new JsonShapeRefused("it is not an object");
 	try {
 		// Only what is kept: an old `agentsOn` is dropped, since Agents'
-		// access is per Workspace and off at every start.
+		// grants are per Agent and kept for the run only.
 		const { permissions, tabs, zoom, comments } = value as Stored;
 		const kept: Record<string, KeptTabs> = {};
 		for (const [workspaceId, one] of Object.entries(tabs ?? {})) {

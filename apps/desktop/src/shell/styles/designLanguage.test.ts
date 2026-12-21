@@ -594,8 +594,13 @@ function trackingFaults(css: string): string[] {
     .map(([property, value]) => `${property}: ${value}`);
 }
 
-/** How many custom properties `tokens.css` declares. */
-const TOKEN_BOUND = 162;
+/**
+ * How many custom properties `tokens.css` declares. 163: the stacking
+ * order became layers by owner (`docs/rendering-layers.md`, "One stacking
+ * order"), the panes' two popup tiers and the status bar's two in place of
+ * the popover and menu tiers.
+ */
+const TOKEN_BOUND = 163;
 
 describe("the language stays small", () => {
   // In a sheet other than the primitives': no dashed line, no border wider

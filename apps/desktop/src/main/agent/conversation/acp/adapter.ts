@@ -423,6 +423,8 @@ export class AcpAdapter implements ProtocolAdapter {
 					);
 				case "mcp":
 					throw new Error(`${this.name} reports no MCP servers over ACP`);
+				case "goal":
+					throw new Error(`${this.name} has no goal over ACP`);
 			}
 		});
 	}
@@ -895,6 +897,7 @@ export class AcpAdapter implements ProtocolAdapter {
 				),
 			],
 			canRewind: this.options.kind === "opencode",
+			goals: undefined,
 		};
 		if (JSON.stringify(session) !== JSON.stringify(this.current.session))
 			this.emit({ type: "session", session });

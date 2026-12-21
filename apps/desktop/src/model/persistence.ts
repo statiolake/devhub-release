@@ -56,7 +56,6 @@ import {
   isCanonicalUuid,
   isEnvironmentName,
   isSlug,
-  isSecretName,
   plaintextSecrets,
   SECRET_ARGUMENT_VARIABLES,
   secretRuleSentence,
@@ -78,6 +77,13 @@ import {
   type RuntimeId,
   type WorkspaceLocation,
 } from "./domain.js";
+import {
+  devhubRef,
+  isSecretName,
+  MIGRATED_NAMESPACE,
+  secretRef,
+  type DevhubRef,
+} from "./secretRef.js";
 import { AppModel, SIDEBAR_DEFAULT_WIDTH } from "./appModel.js";
 import {
   TERMINAL_ZOOM_NONE,
@@ -255,8 +261,16 @@ import { decodeSessionNames, type SessionNameRecord } from "./sessionNames.js";
  * version-13 DevHub would drop the key on its next save and with it the
  * attachment, without a word; with the bump it says the file is from a newer
  * DevHub and leaves it alone.
+ *
+ * Version 15 is an Agent's `profile_secret_env` in place of
+ * `profile_secrets`: each variable's secret reference
+ * (`devhub://<namespace>/<name>`, `model/secretRef.ts`) where it was a name
+ * in DevHub's store. An older file's names become `devhub://local/<name>`
+ * (`migrateToVersion15`), where `devhub --tell secrets migrate` moves the
+ * store's items. The bump is for the other direction: a version-14 DevHub
+ * would read a reference as a store name.
  */
-export const STATE_SCHEMA_VERSION = 14;
+export const STATE_SCHEMA_VERSION = 15;
 export { SIDEBAR_DEFAULT_WIDTH };
 
 const MIN_SIDEBAR_WIDTH = 200;
@@ -481,10 +495,11 @@ export interface AgentStateRecord {
   profile_args?: string[];
   profile_env?: Record<string, string>;
   /**
-   * The snapshot's `secrets`: each variable's name in DevHub's secret store,
-   * never a value (`AgentProfile.secrets`). Written only when there is one.
+   * The snapshot's `secret_env`: each variable's secret reference, never a
+   * value (`AgentProfile.secretEnv`). Written only when there is one. See
+   * version 15.
    */
-  profile_secrets?: Record<string, string>;
+  profile_secret_env?: Record<string, string>;
   /** The snapshot's default presentation, as it was at launch. */
   profile_presentation?: AgentPresentation;
   /** The model its start chose over its profile's (`AgentProfile.chosenModel`). */
@@ -1371,10 +1386,10 @@ function launchProfile(
       : fallback?.env;
   // A snapshot that has its env has its secrets too (none, when not written);
   // one from before snapshots carried either takes both from the profile.
-  const secrets =
+  const secretEnv =
     record.profile_env !== undefined
-      ? new Map(Object.entries(record.profile_secrets ?? {}))
-      : (fallback?.secrets ?? new Map<string, string>());
+      ? new Map(Object.entries(record.profile_secret_env ?? {}))
+      : (fallback?.secretEnv ?? new Map<string, string>());
   const presentation = record.profile_presentation ?? fallback?.presentation;
   if (
     kind === undefined ||
@@ -1396,7 +1411,7 @@ function launchProfile(
       env,
       presentation,
       record.profile_chosen_model,
-      secrets,
+      secretEnv,
       record.profile_bare === true,
     ),
   );
@@ -1439,22 +1454,22 @@ export function heldAgentIds(state: PersistedAppState): string[] {
 export interface SnapshotKeyStore {
   /** `Keychain` or `file`, for the notice. */
   readonly label: string;
-  set(name: string, value: string): Promise<void>;
+  set(ref: DevhubRef, value: string): Promise<void>;
 }
 
 /**
- * The name in the secret store a snapshot's key is moved to: the Agent's
- * own, so it never takes the place of a secret the person keeps under a name
- * of theirs, and the same at every start, so a move that stopped half way is
- * made again in place. `what` is the variable; one too long for a secret's
- * name is shortened to a digest.
+ * The reference in the secret store a snapshot's key is moved to, in
+ * `devhub://local/`: the Agent's own, so it never takes the place of a
+ * secret the person keeps under a name of theirs, and the same at every
+ * start, so a move that stopped half way is made again in place. `what` is
+ * the variable; one too long for a secret's name is shortened to a digest.
  */
 export function snapshotSecretName(agentId: string, what: string): string {
   const base = `agent-${agentId}`.toLowerCase();
   const plain = `${base}.${what.toLowerCase()}`;
-  if (isSecretName(plain)) return plain;
+  if (isSecretName(plain)) return devhubRef(MIGRATED_NAMESPACE, plain).uri;
   const digest = createHash("sha256").update(what).digest("hex").slice(0, 16);
-  return `${base}.${digest}`;
+  return devhubRef(MIGRATED_NAMESPACE, `${base}.${digest}`).uri;
 }
 
 /**
@@ -1466,11 +1481,14 @@ export function snapshotArgumentSecretName(
   agentId: string,
   flag: string,
 ): string {
-  return `agent-${agentId}.arg-${flag.replace(/^-+/u, "")}`.toLowerCase();
+  return devhubRef(
+    MIGRATED_NAMESPACE,
+    `agent-${agentId}.arg-${flag.replace(/^-+/u, "")}`.toLowerCase(),
+  ).uri;
 }
 
-/** A name `snapshotSecretName` or `snapshotArgumentSecretName` gives. */
-const SNAPSHOT_SECRET = /^agent-[0-9a-f-]{36}\.(arg-)?/u;
+/** A reference `snapshotSecretName` or `snapshotArgumentSecretName` gives. */
+const SNAPSHOT_SECRET = /^devhub:\/\/local\/agent-([0-9a-f-]{36})\.(arg-)?/u;
 
 /** One Agent whose snapshot gave a key as plain text, in words for a notice. */
 export interface SnapshotKeyAgent {
@@ -1506,11 +1524,11 @@ export interface SnapshotKeyReport {
  * Agent's own name first; only once every one of an Agent's keys is there is
  * its record changed:
  *
- * - a variable leaves `profile_env` for `profile_secrets`, which its launches
- *   read it from as a profile's secrets;
+ * - a variable leaves `profile_env` for `profile_secret_env`, which its
+ *   launches read it from as a profile's `secret_env`;
  * - an argument that gave one is taken out of `profile_args`; where its CLI
  *   documents a variable for it (`SECRET_ARGUMENT_VARIABLES`) that the
- *   snapshot does not set already, the key goes to `profile_secrets` under
+ *   snapshot does not set already, the key goes to `profile_secret_env` under
  *   that variable, and a restart has it; else it is kept in the store all the
  *   same (it may be the only copy), and nothing reads it (`unread`).
  *
@@ -1549,7 +1567,7 @@ async function moveSnapshotKeys(
       const env = record.profile_env ?? {};
       const taken = new Set([
         ...Object.keys(env),
-        ...Object.keys(record.profile_secrets ?? {}),
+        ...Object.keys(record.profile_secret_env ?? {}),
       ]);
       const writes: {
         variable: string | undefined;
@@ -1586,7 +1604,8 @@ async function moveSnapshotKeys(
       try {
         if (keys === undefined)
           throw new Error("this DevHub has no secret store");
-        for (const write of writes) await keys.set(write.name, write.value);
+        for (const write of writes)
+          await keys.set(secretRef(write.name) as DevhubRef, write.value);
       } catch (error: unknown) {
         // The message of the store's own refusal: a name, a size, a path,
         // never what was given to it.
@@ -1597,14 +1616,15 @@ async function moveSnapshotKeys(
         continue;
       }
       const nextEnv = { ...env };
-      const secrets = { ...record.profile_secrets };
+      const secretEnv = { ...record.profile_secret_env };
       for (const write of writes) {
         if (write.variable === undefined) continue;
         delete nextEnv[write.variable];
-        secrets[write.variable] = write.name;
+        secretEnv[write.variable] = write.name;
       }
       if (record.profile_env !== undefined) record.profile_env = nextEnv;
-      if (Object.keys(secrets).length > 0) record.profile_secrets = secrets;
+      if (Object.keys(secretEnv).length > 0)
+        record.profile_secret_env = secretEnv;
       if (record.profile_args !== undefined) {
         const drop = new Set<number>();
         for (const each of found.arguments) {
@@ -1704,8 +1724,8 @@ export function droppedHeldAgents(
 }
 
 /**
- * What of the store's names `snapshotSecretName` gave is no longer wanted:
- * - `remove`: a variable's, no snapshot (`profile_secrets` in `state`) or
+ * What of the store's references `snapshotSecretName` gave is no longer wanted:
+ * - `remove`: a variable's, no snapshot (`profile_secret_env` in `state`) or
  *   profile (`referenced`) names any more: its Agent is gone, or was held
  *   when it was written (the next try writes it again);
  * - `unread`: an argument's no variable takes (`snapshotArgumentSecretName`),
@@ -1721,24 +1741,23 @@ export function snapshotSecretsToSweep(
   const named = new Set<string>(referenced);
   for (const workspace of state.workspaces)
     for (const agent of workspace.agents)
-      for (const name of Object.values(agent.profile_secrets ?? {}))
-        named.add(name);
+      for (const ref of Object.values(agent.profile_secret_env ?? {}))
+        named.add(ref);
   const held = new Set(heldAgentIds(state).map((id) => id.toLowerCase()));
   const remove: string[] = [];
   const unread: string[] = [];
   for (const name of names) {
     const match = SNAPSHOT_SECRET.exec(name);
     if (match === null || named.has(name)) continue;
-    if (match[1] === undefined) remove.push(name);
-    else if (!held.has(name.slice("agent-".length, "agent-".length + 36)))
-      unread.push(name);
+    if (match[2] === undefined) remove.push(name);
+    else if (!held.has(match[1]!)) unread.push(name);
   }
   return { remove, unread };
 }
 
 /** The standing notice of a key `snapshotSecretsToSweep` finds `unread`. */
 export function unreadKeyNotice(name: string): string {
-  return `DevHub's secret store keeps ${name}: a key an earlier DevHub gave an Agent as an argument, which no variable of its CLI is known to take, so nothing reads it and a restart of that Agent starts without the key. Name it in a profile's secrets in settings.toml (secrets = { <VARIABLE> = "${name}" }), or delete it: devhub --tell secrets delete ${name}`;
+  return `DevHub's secret store keeps ${name}: a key an earlier DevHub gave an Agent as an argument, which no variable of its CLI is known to take, so nothing reads it and a restart of that Agent starts without the key. Name it in a profile's secret_env in settings.toml (secret_env = { <VARIABLE> = "${name}" }), or delete it: devhub --tell secrets delete ${name}`;
 }
 
 /**
@@ -2041,9 +2060,11 @@ export function stateFromSnapshot(
         profile_command: agent.profile.command,
         profile_args: [...agent.profile.args],
         profile_env: Object.fromEntries(agent.profile.env),
-        ...(agent.profile.secrets.size === 0
+        ...(agent.profile.secretEnv.size === 0
           ? {}
-          : { profile_secrets: Object.fromEntries(agent.profile.secrets) }),
+          : {
+              profile_secret_env: Object.fromEntries(agent.profile.secretEnv),
+            }),
         profile_presentation: agent.profile.presentation,
         ...(agent.profile.chosenModel === undefined
           ? {}
@@ -2540,8 +2561,8 @@ function decodeAgentRecord(where: string, value: unknown): AgentStateRecord {
     profile_env: decodeOptional(object["profile_env"], (entry) =>
       decodeStringMap(at("profile_env"), entry),
     ),
-    profile_secrets: decodeOptional(object["profile_secrets"], (entry) =>
-      decodeStringMap(at("profile_secrets"), entry),
+    profile_secret_env: decodeOptional(object["profile_secret_env"], (entry) =>
+      decodeStringMap(at("profile_secret_env"), entry),
     ),
     profile_presentation: decodeOptional(
       object["profile_presentation"],
@@ -3207,6 +3228,37 @@ function migrateToVersion13(object: Record<string, unknown>): void {
   object["terminal"] = { zoom_percent: terminalZoomFromOffset(offset) };
 }
 
+/**
+ * Version 15: an Agent's `profile_secrets` (names in DevHub's store) as
+ * `profile_secret_env`, each name as its reference in `devhub://local/`,
+ * where `devhub --tell secrets migrate` moves the store's items. A value
+ * that is not a name is left as it is, for the profile to refuse.
+ */
+function migrateToVersion15(object: Record<string, unknown>): void {
+  const workspaces = object["workspaces"];
+  if (!Array.isArray(workspaces)) return;
+  for (const workspace of workspaces) {
+    if (typeof workspace !== "object" || workspace === null) continue;
+    const agents = (workspace as Record<string, unknown>)["agents"];
+    if (!Array.isArray(agents)) continue;
+    for (const agent of agents) {
+      if (typeof agent !== "object" || agent === null) continue;
+      const record = agent as Record<string, unknown>;
+      const secrets = record["profile_secrets"];
+      if (typeof secrets !== "object" || secrets === null) continue;
+      record["profile_secret_env"] = Object.fromEntries(
+        Object.entries(secrets).map(([variable, name]) => [
+          variable,
+          typeof name === "string" && isSecretName(name)
+            ? devhubRef(MIGRATED_NAMESPACE, name).uri
+            : name,
+        ]),
+      );
+      delete record["profile_secrets"];
+    }
+  }
+}
+
 /** Decode a document. */
 function decodeState(bytes: Buffer): Decoded {
   const parsed = parseState(bytes);
@@ -3234,6 +3286,7 @@ function decodeParsed(parsed: Extract<Parsed, { kind: "document" }>): Decoded {
   )
     migrationNotes.push(LAYOUT_RESET_NOTICE);
   if (version < 13) migrateToVersion13(object);
+  if (version < 15) migrateToVersion15(object);
   const fresh = freshState();
   // A key this build reads and the file does not have is the default; a key
   // the file *does* have has to mean what this build reads it as.

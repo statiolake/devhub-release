@@ -18,37 +18,32 @@
  *   under it. No border is drawn round the page.
  * - **A page that shows nothing**: its navigation failed or its renderer
  *   went. Its view is not shown, and the pane says what happened in its
- *   pane, with Reload (`PageProblem`).
+ *   pane, with Reload (`PageProblem`). A tab kept from the last run and
+ *   not loaded yet (`unloaded`) says so instead, as it is shown: showing it
+ *   is what loads it.
  * - **Comments on the page** (`Comments`): the pick button (`Cmd+Shift+C`)
  *   picks elements of the page in front; each pick is a comment in the
  *   drawer under the toolbar, numbered as its pin over the page, and Send
  *   delivers them all to the Workspace's Agent. Esc stops picking.
  * - **A blank tab** (a new one) puts the keys in its address.
- * - **What the Workspace's Agents may do with the browser** (its mode, Full ·
- *   Secret Only · Off) is the page's switch in the window's status bar, as
- *   the Orchestrator's run mode is its: the three side by side, the one in
- *   force filled, one press to change it (`useModeStatus`). It is about the
- *   Agents only: the person opens any container whatever it says.
+ * - **What an Agent may do with the browser** is that Agent's own grants,
+ *   on its page's status bar, not this page's (`statusBar/agentAccess.tsx`).
+ *   It is about the Agents only: the person opens any container whatever
+ *   they say.
  *
  * Closing the pane leaves the tab open (the picker shows it again);
  * closing the tab closes every pane of it.
  */
 
 import { Answers } from "../components/shell/Answers";
-import { Failure } from "../components/shell/SurfaceState";
+import { Empty, Failure } from "../components/shell/SurfaceState";
 import {
   containerLabel,
   containerOf,
   type ContainerFacts,
 } from "../../model/browserContainer";
 import { fitInnerTabs, groupColours, innerRuns } from "../../model/innerTabs";
-import {
-  BROWSER_FILE_SENDING,
-  FILE_SENDING_LEAD,
-} from "../../model/browserFiles";
-import { useStatusItems, type StatusItem } from "../statusBar/registry";
 import { usePageNotices } from "../pageNotices/registry";
-import { useAgentAccessItems } from "../statusBar/agentAccess";
 import { useGlide } from "../glide";
 import { useLingering } from "../motion";
 import {
@@ -66,10 +61,12 @@ import { useFloatSlot } from "../window/floats";
 import type {
   BrowserChromeWire,
   BrowserCommentsWire,
+  BrowserDialogPromptWire,
   BrowserPageProblemWire,
   PageHostAction,
   PageHostWire,
 } from "../../ipc/contract";
+import { DOWNLOAD_PERMISSION } from "../../ipc/contract";
 import { toAppError } from "../failure";
 import { shellBridge } from "../window/bridge";
 import { runCommandLine } from "../window/runCommandLine";
@@ -172,13 +169,6 @@ export function BrowserPage({
     if (focused && known && frontNow.current !== tab)
       send({ kind: "select-tab", id: tab });
   }, [focused, known, tab, send]);
-  const mode = useAgentAccessItems(side?.workspaceId, ["browser"], 1);
-  useStatusItems(
-    "browser-mode",
-    side === undefined
-      ? []
-      : [...mode, fileSendingStatus(side.browser.fileSending)],
-  );
   const workspace = side?.workspaceId;
   const show = useCallback(
     (to: number) => {
@@ -204,41 +194,6 @@ export function BrowserPage({
       slot={slot}
     />
   );
-}
-
-/**
- * Whether a file an Agent names for a page is sent as the person approves
- * each time or as the Agent says, in the window's status bar beside the
- * mode (`BROWSER_FILE_SENDING`).
- */
-export function fileSendingStatus(
-  current: BrowserChromeWire["fileSending"],
-): StatusItem {
-  const sending =
-    BROWSER_FILE_SENDING.find((one) => one.sending === current) ??
-    BROWSER_FILE_SENDING[0]!;
-  return {
-    id: "browser.file-sending",
-    side: "right",
-    order: 2,
-    text: FILE_SENDING_LEAD,
-    tooltip: `エージェントからページへのファイル送信: ${sending.label}。${sending.hint}`,
-    choices: {
-      popup: true,
-      options: BROWSER_FILE_SENDING.map((one) => ({
-        id: one.sending,
-        label: one.label,
-        tooltip: one.hint,
-      })),
-      chosen: current,
-      choose: (id) => {
-        const chosen = BROWSER_FILE_SENDING.find((one) => one.sending === id);
-        // Its command (`browser_file_sending_*`), as the line runs it.
-        if (chosen !== undefined)
-          runCommandLine(`browser_file_sending_${chosen.sending}`);
-      },
-    },
-  };
 }
 
 /** A tab's pane as drawn, apart from the bridge: what tests draw. */
@@ -323,7 +278,12 @@ export function BrowserPane({
           ) : null
         }
       >
-        {problem !== undefined ? (
+        {own.unloaded === true ? (
+          <Empty
+            title="このタブはまだ読み込んでいません。"
+            message={`${own.url} — 表示すると読み込みます。`}
+          />
+        ) : problem !== undefined ? (
           <PageProblem problem={problem} run={run} />
         ) : null}
       </PageSlot>
@@ -634,11 +594,10 @@ function PageSlot({
   );
 }
 
-type BrowserState = "off" | "idle" | "operated" | "person" | "asked";
+type BrowserState = "idle" | "operated" | "person" | "asked";
 
 /** What the toolbar says, as one word: `data-state` on the area. */
 export function browserState(browser: BrowserChromeWire): BrowserState {
-  if (browser.mode === "off") return "off";
   if (browser.ask !== undefined) return "asked";
   if (browser.holder === "person") return "person";
   if (browser.operated) return "operated";
@@ -971,8 +930,20 @@ function Driving({
   return null;
 }
 
+/** A site's host, as the person names it: `example.com`, not its origin. */
+export function siteHost(origin: string): string {
+  try {
+    return new URL(origin).host || origin;
+  } catch {
+    return origin;
+  }
+}
+
 /**
- * What a site, or a link to another app, asks the person: a float over the
+ * What a site, or a link to another app, asks the person — a permission,
+ * a download from the site (今回だけ許可 / このサイトを常に許可 /
+ * 許可しない), leaving for another app, a page's own dialog
+ * (`DialogQuestion`): a float over the
  * top of the page, never a band above it. A question must not move what the
  * person is pointing at (a band pushed the page down, and the second click
  * at the same place met another link).
@@ -984,10 +955,31 @@ function Question({
   readonly prompt: NonNullable<BrowserChromeWire["prompt"]>;
   readonly act: (action: PageHostAction) => void;
 }) {
+  if (prompt.kind === "dialog")
+    return <DialogQuestion key={prompt.id} prompt={prompt} act={act} />;
+  const download =
+    prompt.kind === "permission" && prompt.permission === DOWNLOAD_PERMISSION;
   return (
     <div className="browser-note browser-question" role="alert">
       <div className="browser-note-text">
-        {prompt.kind === "permission" ? (
+        {prompt.kind === "permission" &&
+        prompt.permission === DOWNLOAD_PERMISSION ? (
+          <>
+            {prompt.origin === "" ? (
+              "このページからのダウンロードを許可しますか？"
+            ) : (
+              <>
+                <b>{siteHost(prompt.origin)}</b>{" "}
+                からのダウンロードを許可しますか？
+              </>
+            )}
+            {prompt.file === undefined ? null : (
+              <span className="browser-question-url" title={prompt.file}>
+                {prompt.file}
+              </span>
+            )}
+          </>
+        ) : prompt.kind === "permission" ? (
           <>
             <b>{prompt.origin}</b> が {prompt.permission} の使用を求めています。
           </>
@@ -1017,11 +1009,15 @@ function Question({
                 })
               }
             >
-              {prompt.kind === "permission" ? "ブロック" : "キャンセル"}
+              {prompt.kind === "external"
+                ? "キャンセル"
+                : download
+                  ? "許可しない"
+                  : "ブロック"}
             </button>
           ),
           alternative:
-            prompt.kind === "permission" ? (
+            prompt.kind === "permission" && prompt.keepable ? (
               <button
                 type="button"
                 className="browser-action"
@@ -1034,7 +1030,7 @@ function Question({
                   })
                 }
               >
-                このサイトで許可
+                {download ? "このサイトを常に許可" : "このサイトで許可"}
               </button>
             ) : undefined,
           default: (
@@ -1061,6 +1057,95 @@ function Question({
 }
 
 /**
+ * A page's `alert`, `confirm` or `prompt`, or its ask to stay as it is
+ * left (`beforeunload`), in the question float instead of a native box
+ * (`main/browser/pageDialogs.ts`): the site, the page's words, a field for
+ * a prompt, and its answers — OK alone for an alert, キャンセル and OK,
+ * とどまる and 離れる. On an Agent's page the Agent may answer it as well;
+ * whoever answers first answers it. Never given the keys: the page asked
+ * by itself.
+ */
+function DialogQuestion({
+  prompt,
+  act,
+}: {
+  readonly prompt: BrowserDialogPromptWire;
+  readonly act: (action: PageHostAction) => void;
+}) {
+  const [text, setText] = useState(prompt.defaultText ?? "");
+  const answer = (allow: boolean) => {
+    act({
+      kind: "answer-prompt",
+      id: prompt.id,
+      allow,
+      remember: false,
+      ...(prompt.dialogType === "prompt" && allow ? { text } : {}),
+    });
+  };
+  const leaving = prompt.dialogType === "beforeunload";
+  return (
+    <form
+      className="browser-note browser-question browser-question-dialog"
+      role="alert"
+      onSubmit={(event) => {
+        event.preventDefault();
+        answer(true);
+      }}
+    >
+      <div className="browser-note-text">
+        {leaving ? (
+          <>
+            <b>{siteHost(prompt.origin)}</b>{" "}
+            のページは、離れる前に確かめるよう求めています。入力した内容が失われるかもしれません。
+            <span className="browser-question-who">
+              離れるを選んだら、もう一度同じ操作をしてください
+              (アドレスを入力していたなら DevHub が開き直します)。
+            </span>
+          </>
+        ) : (
+          <>
+            <b>{siteHost(prompt.origin)}</b> のページからのメッセージ
+            <span className="browser-question-message">{prompt.message}</span>
+          </>
+        )}
+        {prompt.agent === undefined ? null : (
+          <span className="browser-question-who">
+            {prompt.agent} が操作中のページです。{prompt.agent}{" "}
+            が答えることもできます。
+          </span>
+        )}
+        {prompt.dialogType === "prompt" ? (
+          <input
+            aria-label="ページへの入力"
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+          />
+        ) : null}
+      </div>
+      <Answers
+        by={{
+          cancel:
+            prompt.dialogType === "alert" ? undefined : (
+              <button
+                type="button"
+                className="browser-action"
+                onClick={() => answer(false)}
+              >
+                {leaving ? "とどまる" : "キャンセル"}
+              </button>
+            ),
+          default: (
+            <button type="submit" className="browser-action" data-tone="accent">
+              {leaving ? "離れる" : "OK"}
+            </button>
+          ),
+        }}
+      />
+    </form>
+  );
+}
+
+/**
  * What the browser says about the tab in front, as its page notices
  * (`usePageNotices`): an Agent asking the person for something while the page
  * is the person's, and the download under way. The one field the ask
@@ -1076,8 +1161,9 @@ function Notes({
 }) {
   const [words, setWords] = useState<string | undefined>(undefined);
   const actor = browser.actor ?? "エージェント";
+  // One waiting for the person's answer is the question itself, not news.
   const download = browser.downloads
-    .filter((one) => one.state === "progressing")
+    .filter((one) => one.state === "progressing" && one.waiting !== true)
     .at(-1);
   usePageNotices("browser", [
     ...(browser.ask === undefined

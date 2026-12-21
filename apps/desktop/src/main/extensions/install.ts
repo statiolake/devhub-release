@@ -42,6 +42,7 @@ import {
 } from "./checks.js";
 import type { ExtensionLock, LockEntry } from "./lock.js";
 import { readTgz, writeFiles, type TarFile } from "./tgz.js";
+import { withPathShortfallJa } from "../shell/loginEnvironment.js";
 
 export const EXTENSION_ASSET = "devhub-extension.tgz";
 
@@ -91,7 +92,7 @@ export function runGhProgram(
 					stdout,
 					stderr:
 						error.code === "ENOENT"
-							? "DevHub の PATH に `gh` がありません"
+							? withPathShortfallJa("DevHub の PATH に `gh` がありません")
 							: error.message,
 				});
 			});

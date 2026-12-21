@@ -67,6 +67,7 @@ describe("the sentences of a transcript notice", () => {
         "approvalTurnStopped",
         "compactFailed",
         "denied",
+        "goalRefused",
         "hookFailed",
         "interruptRefused",
         "messageRefused",

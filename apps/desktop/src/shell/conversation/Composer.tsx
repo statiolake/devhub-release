@@ -76,6 +76,7 @@ import {
   type UserEntry,
 } from "../../model/conversation";
 import { completed, completionQuery, completions } from "./commandCompletion";
+import { goalArgsOf, goalRequestOf } from "../../model/goal";
 import { ComposerFooter } from "./BackgroundTasks";
 import { ContextUsage } from "./ContextUsage";
 import {
@@ -445,6 +446,7 @@ export const Composer = memo(function Composer({
     openResume,
     openMcp,
     restart,
+    goal,
     voice,
   } = useConversationActions();
   const [text, setText] = useState("");
@@ -529,8 +531,18 @@ export const Composer = memo(function Composer({
   const answered = session.commands.find(
     (command) =>
       command.route !== "message" &&
+      command.route !== "goal" &&
       text.trim() === `${command.trigger}${command.name}`,
   );
+  /**
+   * The words after `/goal` when the composed line is the Agent's goal
+   * command: asked of the CLI as a goal request, at once, not sent as words.
+   */
+  const goalArgs =
+    session.goals !== undefined &&
+    session.commands.some((command) => command.route === "goal")
+      ? goalArgsOf(text)
+      : undefined;
   /**
    * Send what is composed, as Send does: undefined when there is nothing to
    * send (empty, a command typed out whole, or input refused); the send
@@ -548,6 +560,22 @@ export const Composer = memo(function Composer({
       (sent.current?.text === line && sent.current.images === images)
     )
       return undefined;
+    if (goalArgs !== undefined) {
+      const read =
+        images.length > 0
+          ? { refused: "目標には画像を付けられません。" }
+          : goalRequestOf(goalArgs, session.goals!);
+      if (read.refused !== undefined)
+        return Promise.reject(new Error(read.refused));
+      return sending.track(
+        goal(read.request).then(() => {
+          sent.current = { text: line, images };
+          draft.flushNext();
+          setText((current) => (current === line ? "" : current));
+          setRecalled(undefined);
+        }),
+      );
+    }
     onSend?.();
     return sending.track(
       send(line, images).then(() => {
@@ -602,7 +630,8 @@ export const Composer = memo(function Composer({
   };
 
   const choose = (command: SlashCommand) => {
-    if (command.route === "message") {
+    // A command that takes words (`/goal …`) is completed into the field.
+    if (command.route === "message" || command.route === "goal") {
       // Only an offered completion is chosen, and one is offered only while a
       // name is being typed.
       if (query === undefined)

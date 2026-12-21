@@ -4,9 +4,10 @@
  *
  * The host starts whatever argv it is given, at launch and at each restart
  * (`hostScript.ts`). For an Agent on API billing that argv is DevHub's own
- * Electron, as Node, running the bridge, with where the key is and the
- * CLI's whole argv after `--`. So a switch either way is the same restart a
- * rewind or Restart session is: same session, same journal.
+ * Electron, as Node, running the bridge, with the file main placed the key in
+ * for that start (read and deleted by the bridge) and the CLI's whole argv
+ * after `--`. So a switch either way is the same restart a rewind or Restart
+ * session is: same session, same journal.
  *
  * The bridge runs DevHub's Electron by its path (`process.execPath`) and the
  * SDK runs the Claude Code executable the SDK ships, from its platform
@@ -16,7 +17,6 @@
 
 import { join } from "node:path";
 import type { AgentSessionCommand } from "../../../terminal/ports.js";
-import type { ApiKeySource } from "../../apiKeySource.js";
 import { CLI_FLAG, FALLBACK_FLAG, KEY_FLAG } from "./sdkOptions.js";
 
 /** What it takes to start the SDK backend on this Mac. */
@@ -25,8 +25,11 @@ export interface SdkLaunch {
 	readonly electron: string;
 	/** `out/main/agent/conversation/claude/sdkBridgeMain.js`. */
 	readonly script: string;
-	/** Where the API key is; never the key. */
-	readonly key: ApiKeySource;
+	/**
+	 * The file main placed the API key in for this start (`placeSecret`),
+	 * which the bridge reads and deletes; never the key.
+	 */
+	readonly keyFile: string;
 	/**
 	 * The file the bridge writes (empty) when it cannot read the key and runs
 	 * the CLI in its place, so main learns the Agent is on the subscription
@@ -53,7 +56,7 @@ const SDK_NAME = "devhub-agent-sdk";
 
 /**
  * The Electron as Node, by path: `$1` Electron, `$2` the bridge, `$3 $4`
- * where the key is, the rest the CLI's arguments. The variable is set for
+ * the key's file (`file <path>`), the rest the CLI's arguments. The variable is set for
  * this one process by the POSIX bootstrap, because the host's restarts
  * change only an argv, never the session's environment.
  */
@@ -64,18 +67,6 @@ export ELECTRON_RUN_AS_NODE
 exec "$e" "$s" ${KEY_FLAG} "$k" "$w" ${CLI_FLAG} "$c" ${FALLBACK_FLAG} "$f" -- "$@"
 `;
 
-/** The argv words for where the key is. */
-function place(key: ApiKeySource): readonly [string, string] {
-	switch (key.kind) {
-		case "keychain":
-			return ["keychain", key.service];
-		case "file":
-			return ["file", key.path];
-		case "env":
-			return ["env", key.name];
-	}
-}
-
 /**
  * `cli` (the structured Claude CLI, `guiAgentCli`) as the SDK backend: the
  * CLI's arguments, not its program, which the SDK picks.
@@ -84,7 +75,6 @@ export function sdkBackendCommand(
 	cli: AgentSessionCommand,
 	launch: SdkLaunch,
 ): AgentSessionCommand {
-	const [kind, where] = place(launch.key);
 	return {
 		...cli,
 		file: "/bin/sh",
@@ -94,8 +84,8 @@ export function sdkBackendCommand(
 			SDK_NAME,
 			launch.electron,
 			launch.script,
-			kind,
-			where,
+			"file",
+			launch.keyFile,
 			// The CLI itself, for the bridge to run in its place when the
 			// key cannot be read: the Agent never dies of billing.
 			cli.file,

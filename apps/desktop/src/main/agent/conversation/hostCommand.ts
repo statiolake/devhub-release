@@ -139,9 +139,10 @@ export function hostSessionCommand(
 	stateDirectory: string,
 	cli: AgentSessionCommand,
 	/**
-	 * Where the CLI's secrets are on the host's machine (`profileProcess`).
-	 * The host reads them before each start of its CLI (`SECRET_READER`), so
-	 * a restart takes a key put in the store since.
+	 * The files the CLI's secrets are placed in on the host's machine
+	 * (`profileProcess`, under the Agent's slot). The host reads and deletes
+	 * them before each start of its CLI (`SECRET_READER`), and DevHub places
+	 * them again before each, so a restart takes a key put in the store since.
 	 */
 	secrets: SecretLocations = {},
 ): AgentSessionCommand {
@@ -161,7 +162,7 @@ export function hostSessionCommand(
  * its adapter reads, on the session its record picks — or, given `session`,
  * on the one a rewind or a `/resume` picks in its place (`withSession`), which
  * is the whole argv the host starts it again with. Its environment is the
- * profile's as `profileProcess` made it (`process`), never the profile's own:
+ * profile's as `profileProcess` made it (`started`), never the profile's own:
  * that is where a key given as plain text is refused.
  *
  * Only the GUI kinds (`GUI_AGENT_KINDS`) can be GUI Agents — the domain refuses any other kind
@@ -169,8 +170,11 @@ export function hostSessionCommand(
  */
 export function guiAgentCli(
 	profile: Pick<AgentProfile, "kind" | "command" | "args"> &
-		Partial<Pick<AgentProfile, "bare">>,
-	process: Pick<ProfileProcess, "env">,
+		Partial<Pick<AgentProfile, "bare">> & {
+			/** The `/devhub` launcher on the Agent's machine (`DevhubSkill.cli`), named in Claude's instructions. */
+			readonly devhubCli?: string;
+		},
+	started: Pick<ProfileProcess, "env">,
 	session?: readonly string[],
 ): AgentSessionCommand {
 	const cli: AgentSessionCommand = {
@@ -181,11 +185,15 @@ export function guiAgentCli(
 			profile.kind === "acp"
 				? [...profile.args]
 				: withSession(profile.kind, profile.args, session),
-		env: { ...process.env },
+		env: { ...started.env },
 	};
 	switch (profile.kind) {
 		case "claude":
-			return claudeStructuredCommand(cli, profile.bare === true);
+			return claudeStructuredCommand(
+				cli,
+				profile.bare === true,
+				profile.devhubCli,
+			);
 		case "codex":
 			return { ...cli, args: codexStructuredArgs(cli.args).args };
 		case "opencode":
@@ -194,14 +202,14 @@ export function guiAgentCli(
 			// `cursor-agent [root options] acp`: the profile's arguments are
 			// the root command's (`-e`), so they come before `acp`. A key is
 			// not one of them: it is `CURSOR_API_KEY` from the profile's
-			// `secrets`, read by the launch script, never an argument.
+			// `secret_env`, read by the launch script, never an argument.
 			// A restart starts a new session: DevHub resumes none of Cursor's.
 			return { ...cli, args: [...cli.args, "acp"] };
 		case "acp":
 			// Any other ACP agent: the profile's command and arguments are the
 			// whole of how it is started on stdio (`agy acp`), and DevHub adds
 			// nothing to them. A key is never one of them: it is a variable
-			// from the profile's `secrets`, read by the launch script. The
+			// from the profile's `secret_env`, read by the launch script. The
 			// session is named in the handshake, never on the command line.
 			return cli;
 		default:

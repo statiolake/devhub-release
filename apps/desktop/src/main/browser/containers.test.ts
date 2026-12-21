@@ -4,6 +4,7 @@
  * are stood in for; the real profiles are `test/browser`'s.
  */
 
+import type { BrowserGrant } from "../../model/browserAccess.js";
 import { EventEmitter } from "node:events";
 import { describe, expect, it, vi } from "vitest";
 
@@ -59,6 +60,7 @@ function fakePages(
 		end: (contents: Electron.WebContents) => {
 			(contents as unknown as FakeContents).close();
 		},
+		preferences: () => ({}),
 	};
 }
 
@@ -69,6 +71,9 @@ import {
 	type BrowserFilePorts,
 } from "./workspaceBrowser.js";
 
+const PRIVATE: readonly BrowserGrant[] = ["private"];
+const BOTH: readonly BrowserGrant[] = ["full_session", "private"];
+
 /** No file reaches a page in these tests. */
 const NO_FILES: BrowserFilePorts = {
 	approve: () => Promise.reject(new Error("not in this test")),
@@ -76,7 +81,7 @@ const NO_FILES: BrowserFilePorts = {
 };
 
 function browser() {
-	const state = { full: false };
+	const state: { grants: readonly BrowserGrant[] } = { grants: PRIVATE };
 	const cleared: unknown[] = [];
 	const full = { name: "full" };
 	const made: number[] = [];
@@ -107,7 +112,6 @@ function browser() {
 			},
 			audit: {} as never,
 			pages: fakePages((partition) => sessions.get(partition)),
-			agentsOn: false,
 			changed: () => undefined,
 			onScreen: () => false,
 			pageOnScreen: () => false,
@@ -123,6 +127,7 @@ function browser() {
 			zoomFor: () => 1,
 			zoomStep: () => undefined,
 			files: NO_FILES,
+			dialogs: { ask: () => () => undefined },
 		});
 	return { impl, state, cleared, made };
 }
@@ -166,7 +171,7 @@ describe("containers", () => {
 
 	it("lets the person open any container, whatever the Agents' mode", async () => {
 		const { impl, state } = browser();
-		state.full = false;
+		state.grants = PRIVATE;
 		expect(
 			(await impl.openTab("about:blank", { container: 0 })).container,
 		).toBe(0);
@@ -179,15 +184,15 @@ describe("containers", () => {
 		const ONE = { id: "agent-1", label: "Claude" };
 		const TWO = { id: "agent-2", label: "Codex" };
 
-		it("in Secret Only: the full session is out of reach, and a new tab goes in a container of its own", async () => {
+		it("with プライベート alone: the full session is out of reach, and a new tab goes in a container of its own", async () => {
 			const { impl, state } = browser();
-			const view = new AgentBrowser(impl, () => state.full, ONE);
+			const view = new AgentBrowser(impl, () => state.grants, ONE);
 			const mine = await impl.openTab("about:blank"); // the person's, full session
 			expect(view.tabs()).toEqual([]);
 			expect(view.activeTab()).toBeUndefined();
 			await expect(
 				view.openTab("about:blank", { named: "full" }),
-			).rejects.toThrow(/ブラウザのモードが Full である必要がある/);
+			).rejects.toThrow(/full_session/);
 			const opened = await view.openTab("about:blank");
 			expect(opened).toMatchObject({
 				container: 1,
@@ -201,10 +206,10 @@ describe("containers", () => {
 			expect(await view.cookies()).toEqual([]);
 		});
 
-		it("in Full: the full session is in reach, by its name", async () => {
+		it("with フルセッション too: the full session is in reach, by its name", async () => {
 			const { impl, state } = browser();
-			state.full = true;
-			const view = new AgentBrowser(impl, () => state.full, ONE);
+			state.grants = BOTH;
+			const view = new AgentBrowser(impl, () => state.grants, ONE);
 			const mine = await impl.openTab("about:blank");
 			expect(view.tabs().map((tab) => tab.id)).toEqual([mine.id]);
 			expect(
@@ -212,19 +217,44 @@ describe("containers", () => {
 			).toBe(0);
 		});
 
-		it("follows the mode as it changes", async () => {
+		it("with フルセッション alone: the full session only — no container of its own, and a new tab goes in the full session", async () => {
 			const { impl, state } = browser();
-			const view = new AgentBrowser(impl, () => state.full, ONE);
+			state.grants = ["full_session"];
+			const view = new AgentBrowser(impl, () => state.grants, ONE);
+			const opened = await view.openTab("about:blank");
+			expect(opened.container).toBe(0);
+			await expect(
+				view.openTab("about:blank", { named: "admin" }),
+			).rejects.toThrow(/private/);
+			await expect(
+				view.openTab("about:blank", { incognito: true }),
+			).rejects.toThrow(/private/);
+			expect(view.control.isOff()).toBe(false);
+		});
+
+		it("with no container grant: nothing in reach, and its control says it may not act", async () => {
+			const { impl, state } = browser();
+			state.grants = ["send_files"];
+			const view = new AgentBrowser(impl, () => state.grants, ONE);
 			await impl.openTab("about:blank");
-			state.full = true;
+			expect(view.tabs()).toEqual([]);
+			expect(view.control.isOff()).toBe(true);
+			await expect(view.openTab("about:blank")).rejects.toThrow(/not granted/);
+		});
+
+		it("follows the grants as they change", async () => {
+			const { impl, state } = browser();
+			const view = new AgentBrowser(impl, () => state.grants, ONE);
+			await impl.openTab("about:blank");
+			state.grants = BOTH;
 			expect(view.tabs()).toHaveLength(1);
-			state.full = false;
+			state.grants = PRIVATE;
 			expect(view.tabs()).toHaveLength(0);
 		});
 
 		it("names several containers of its own: one name is one container, `--incognito` a fresh one, and its own name before the colon is the same", async () => {
 			const { impl, state } = browser();
-			const view = new AgentBrowser(impl, () => state.full, ONE);
+			const view = new AgentBrowser(impl, () => state.grants, ONE);
 			const admin = await view.openTab("about:blank", { named: "admin" });
 			const again = await view.openTab("about:blank", {
 				named: "Claude:admin",
@@ -245,11 +275,11 @@ describe("containers", () => {
 			).rejects.toThrow(/コンテナの名前に使えるのは/);
 		});
 
-		it("never sees another Agent's containers nor the person's secret ones, even in Full; the person sees every tab, each saying whose it is", async () => {
+		it("never sees another Agent's containers nor the person's secret ones, even with フルセッション; the person sees every tab, each saying whose it is", async () => {
 			const { impl, state } = browser();
-			state.full = true;
-			const one = new AgentBrowser(impl, () => state.full, ONE);
-			const two = new AgentBrowser(impl, () => state.full, TWO);
+			state.grants = BOTH;
+			const one = new AgentBrowser(impl, () => state.grants, ONE);
+			const two = new AgentBrowser(impl, () => state.grants, TWO);
 			const a = await one.openTab("about:blank", { named: "x" });
 			const b = await two.openTab("about:blank", { named: "x" });
 			const secret = await impl.openTab("about:blank", { incognito: true });
@@ -269,8 +299,8 @@ describe("containers", () => {
 
 		it("an Agent ended: its containers' tabs close and what they held is wiped; the others stay", async () => {
 			const { impl, state, cleared } = browser();
-			const one = new AgentBrowser(impl, () => state.full, ONE);
-			const two = new AgentBrowser(impl, () => state.full, TWO);
+			const one = new AgentBrowser(impl, () => state.grants, ONE);
+			const two = new AgentBrowser(impl, () => state.grants, TWO);
 			const a = await one.openTab("about:blank", { named: "x" });
 			await one.openTab("about:blank", { named: "y" });
 			const b = await two.openTab("about:blank");
@@ -340,7 +370,6 @@ describe("a tab's first page", () => {
 						prepare(page);
 					},
 				),
-				agentsOn: false,
 				changed: () => undefined,
 				onScreen: () => false,
 				pageOnScreen: () => false,
@@ -358,6 +387,7 @@ describe("a tab's first page", () => {
 				zoomFor: () => 1,
 				zoomStep: () => undefined,
 				files: NO_FILES,
+				dialogs: { ask: () => () => undefined },
 			});
 		return { impl, made, handed };
 	}
@@ -397,7 +427,7 @@ describe("a tab's first page", () => {
 		});
 		const heard: number[] = [];
 		impl.onTabAdded((one) => heard.push(one.id));
-		const agent = new AgentBrowser(impl, () => true, {
+		const agent = new AgentBrowser(impl, () => BOTH, {
 			id: "a1",
 			label: "%1",
 		});
@@ -433,7 +463,7 @@ describe("a tab's first page", () => {
 					finish = done;
 				});
 		});
-		const agent = new AgentBrowser(impl, () => true, {
+		const agent = new AgentBrowser(impl, () => BOTH, {
 			id: "a1",
 			label: "%1",
 		});
@@ -581,11 +611,14 @@ describe("a tab's first page", () => {
 		const { impl, made, handed } = pages((page) => {
 			page.loadURL = () => new Promise<void>(() => undefined);
 		});
-		void impl.reopen({
+		impl.reopen({
 			urls: ["https://team.slack.example/archives/C1"],
 			ids: [4],
+			titles: ["Slack"],
 			front: 0,
 		});
+		// Not loaded until it is shown (#389): shown, its first page loads.
+		impl.shown(impl.tabs()[0]!);
 		await new Promise((done) => setTimeout(done, 10));
 		let prevented = false;
 		made[0]!.emit(

@@ -9,7 +9,9 @@
  *   under `DROPPED_FILES` (the file tree's own copy, `EditorHost.copyDropped`:
  *   a free name when the name is taken, never over a file), and the copies'
  *   paths typed in. A Workspace on another machine has no road for this
- *   Mac's files: the row is there, unavailable, saying why.
+ *   Mac's files, and words about no open Workspace (a task's composer on
+ *   the Orchestrator's page, its task's Workspace closed) have nowhere to
+ *   copy to: the row is there, unavailable, saying why.
  * - **画像として添付** (when the input attaches pictures and every file is
  *   one): attached as the message's, as a paste of them is.
  */
@@ -35,18 +37,24 @@ export interface DroppedFilesPorts {
 
 type Way = "as-is" | "copy" | "attach";
 
+/** Why the copy cannot be made for words about no open Workspace. */
+export const NO_WORKSPACE =
+	"このタスクのワークスペースがこの Mac で開いていないので、コピーする先がありません。ワークスペースを開いてからもう一度ドロップするか、そのままのパスを挿入してください";
+
 /** How the dropped files go in, as the person chose; the copy made for `copy`. */
 export async function placeDroppedFiles(
 	ports: DroppedFilesPorts,
-	workspaceId: string,
+	/** None: the words are about no Workspace open on this Mac (a task with none). */
+	workspaceId: string | undefined,
 	paths: readonly string[],
 	canAttach: boolean,
 ): Promise<DropPlacementWire> {
 	if (!Array.isArray(paths) || !paths.every((one) => typeof one === "string"))
 		throw new Error("the dropped files are not a list of paths");
 	if (paths.length === 0) throw new Error("nothing was dropped");
-	const location = ports.location(workspaceId);
-	if (location === undefined)
+	const location =
+		workspaceId === undefined ? undefined : ports.location(workspaceId);
+	if (workspaceId !== undefined && location === undefined)
 		throw new Error(`the workspace ${workspaceId} is no longer open`);
 	const ways: readonly {
 		readonly way: Way;
@@ -65,9 +73,11 @@ export async function placeDroppedFiles(
 			label: "ワークツリーにコピーして挿入",
 			english: "Copy into the worktree and insert",
 			detail: `${DROPPED_FILES}/ にコピーします (同じ名前があれば別の名前で)`,
-			...(location.kind === "local"
-				? {}
-				: { unavailable: droppedElsewhere(location.host) }),
+			...(location === undefined
+				? { unavailable: NO_WORKSPACE }
+				: location.kind === "local"
+					? {}
+					: { unavailable: droppedElsewhere(location.host) }),
 		},
 		...(canAttach
 			? [
@@ -101,6 +111,7 @@ export async function placeDroppedFiles(
 		case "attach":
 			return { kind: "attach" };
 		case "copy":
+			if (workspaceId === undefined) throw new Error(NO_WORKSPACE);
 			return { kind: "copied", ...(await ports.copy(workspaceId, paths)) };
 	}
 }

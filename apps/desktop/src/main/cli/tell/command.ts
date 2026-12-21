@@ -18,12 +18,20 @@
  * DevHub, and no command line can make it for them.
  */
 
-import { isSecretName } from "../../../model/config.js";
+import { NO_VISUAL_FLAG } from "../../../model/escalationVisuals.js";
+import { isSecretName, parseDevhubRef } from "../../../model/secretRef.js";
+import type { GoalRequest } from "../../../model/goal.js";
 import {
 	TERMINAL_ACCESSES,
 	type TerminalAccess,
 } from "../../../model/terminalModes.js";
 import { TERMINAL_ACCESS } from "../../../model/terminalModes.js";
+import {
+	AGENT_GRANTS,
+	AGENT_GRANT_LIST,
+	isAgentGrant,
+	type AgentGrant,
+} from "../../../model/browserAccess.js";
 import { DIRECT_TALK_STATE } from "../../../model/directTalk.js";
 import {
 	BROWSER_USAGE,
@@ -39,7 +47,7 @@ import {
 import {
 	ESCALATION_KINDS,
 	askedKind,
-	KIND_CARDS,
+	problemsText,
 	STEP_OR_EVENT,
 	suppressRefusal,
 	type AskedKind,
@@ -318,6 +326,18 @@ export type TellCommand =
 			readonly text: string;
 	  }
 	| { readonly verb: "agent-interrupt"; readonly agent: string }
+	/**
+	 * Set, pause, resume or clear a GUI Agent's goal (`model/goal.ts`): `set`
+	 * with the objective as `text` (which may be `-`) and an optional token
+	 * budget.
+	 */
+	| {
+			readonly verb: "agent-goal";
+			readonly agent: string;
+			readonly action: GoalRequest["action"];
+			readonly text?: string;
+			readonly budget?: number;
+	  }
 	/** Hand the group's floor over, during your own group turn (`docs/group-chat.md`). */
 	| { readonly verb: "group-ask"; readonly handles: readonly string[] }
 	/** A Workspace's group: its members, the round, the log. */
@@ -490,25 +510,100 @@ export type TellCommand =
 	 */
 	| { readonly verb: "usage"; readonly json?: true }
 	/**
-	 * DevHub's secret store (`main/secrets/secretStore.ts`): `set` reads the
-	 * value from what is piped in (`value`, filled by `request.ts`), never
-	 * from the command line; `list` names them; none prints a value.
+	 * DevHub's secret store (`main/secrets/secretStore.ts`), by reference
+	 * (`devhub://<namespace>/<name>`, `ref`): `set` reads the value from what
+	 * is piped in (`value`, filled by `request.ts`), never from the command
+	 * line; `list` names what is stored (of one namespace, or all); `refs`
+	 * names every reference the settings make, with where; `migrate` moves
+	 * the store and the settings of before references to them. None prints
+	 * a value.
 	 */
 	| {
 			readonly verb: "secrets-set";
-			readonly name: string;
+			readonly ref: string;
 			readonly value?: string;
 	  }
-	| { readonly verb: "secrets-list" }
-	| { readonly verb: "secrets-delete"; readonly name: string }
+	| { readonly verb: "secrets-list"; readonly namespace?: string }
+	| { readonly verb: "secrets-delete"; readonly ref: string }
+	| { readonly verb: "secrets-refs" }
+	| { readonly verb: "secrets-migrate" }
 	/**
-	 * A Workspace's ファイル送信 (`model/browserFiles.ts`): said, or set to
-	 * `ask` (送る前に確かめる) or `agent` (確かめずに送る). The person's.
+	 * DevHub's login entries (`main/secrets/logins.ts`): the record (origins,
+	 * user id, hints) and, for `add` and `edit --password`, the password,
+	 * read from what is piped in (`value`, filled by `request.ts`) into the
+	 * store at `ref`. None prints a password.
 	 */
 	| {
-			readonly verb: "file-sending";
-			readonly sending?: "ask" | "agent";
-			readonly workspace?: string;
+			readonly verb: "secrets-logins-add";
+			readonly ref: string;
+			readonly origins: readonly string[];
+			readonly user: string;
+			readonly hints: readonly string[];
+			readonly value?: string;
+	  }
+	| {
+			readonly verb: "secrets-logins-edit";
+			readonly ref: string;
+			readonly origins?: readonly string[];
+			readonly user?: string;
+			readonly hints?: readonly string[];
+			/** The password is replaced by what is piped in. */
+			readonly password: boolean;
+			readonly value?: string;
+	  }
+	| { readonly verb: "secrets-logins-remove"; readonly ref: string }
+	| { readonly verb: "secrets-logins-list"; readonly origin?: string }
+	/**
+	 * The person's approval of an Agent's fill from a terminal, followed by
+	 * Touch ID (`main/secrets/credentials.ts`); with no request, the ones
+	 * waiting.
+	 */
+	| {
+			readonly verb: "secrets-approve";
+			readonly request?: string;
+			readonly user?: string;
+	  }
+	/** The log of fills and programs given secrets (`credentials-audit.jsonl`). */
+	| { readonly verb: "secrets-log" }
+	/**
+	 * A program run with secrets of `[secrets] for_agents`
+	 * (`main/secrets/exec.ts`): each `--env VAR=<reference>` as a variable,
+	 * `--stdin <reference>` on its stdin, never in its argv. Approved by the
+	 * person each time; an Agent needs `secrets_for_programs` to ask.
+	 */
+	| {
+			readonly verb: "secrets-exec";
+			readonly env: readonly { readonly name: string; readonly ref: string }[];
+			readonly stdin?: string;
+			readonly argv: readonly string[];
+			/** Where the asking `devhub` ran: the program's directory. */
+			readonly cwd?: string;
+	  }
+	/**
+	 * ssh's askpass (`SSH_ASKPASS`, `main/secrets/ssh/sshSecrets.ts`): the
+	 * prompt ssh asked, answered with the password or passphrase on stdout
+	 * (ssh's pipe) or refused. `own`: DevHub's own ssh, proven by the token
+	 * piped in (`token`), for the Workspace `host`.
+	 */
+	| {
+			readonly verb: "secrets-askpass";
+			readonly prompt: string;
+			readonly own: boolean;
+			readonly host?: string;
+			readonly token?: string;
+	  }
+	/**
+	 * An Agent's grants (`model/browserAccess.ts`): the browser's and the
+	 * others, said, or each named one checked (`on`) or unchecked (`off`).
+	 * The person's.
+	 */
+	| {
+			readonly verb: "agent-access";
+			readonly agent: string;
+			readonly set: readonly {
+				readonly grant: AgentGrant;
+				readonly on: boolean;
+			}[];
 	  }
 	/**
 	 * A Workspace's terminal access (`model/terminalModes.ts`): said, or
@@ -579,6 +674,13 @@ export type TellCommand =
 			/** `--title`, `--body`: the raiser's draft amended (`WordsChanges`). */
 			readonly title?: string;
 			readonly body?: string;
+			/** `--attach` (with `--body`): pictures, each placed in the new body by its file name. */
+			readonly attachments?: readonly TellAttachment[];
+			/**
+			 * `--no-visual-appropriate`: no screenshot or diagram of any kind
+			 * could help explain it (`model/escalationVisuals.ts`); recorded.
+			 */
+			readonly noVisualAppropriate?: true;
 	  }
 	| {
 			/**
@@ -665,10 +767,15 @@ export type TellCommand =
 			readonly links: readonly string[];
 			/** `--link URL=LABEL`: what each link is, in a line, by its URL as given. */
 			readonly linkLabels?: Readonly<Record<string, string>>;
-			/** `--attach`: pictures drawn under the body (`## 添付`). */
+			/** `--attach`: pictures, each placed in the body by its file name. */
 			readonly attachments?: readonly TellAttachment[];
 			/** `--agent`: the task's agent the report is from, and the answer for. */
 			readonly agent?: string;
+			/**
+			 * `--no-visual-appropriate`: no screenshot or diagram of any kind
+			 * could help explain it (`model/escalationVisuals.ts`); recorded.
+			 */
+			readonly noVisualAppropriate?: true;
 	  }
 	| {
 			/**
@@ -857,6 +964,11 @@ export type TellCommand =
 			readonly links: readonly string[];
 			readonly linkLabels?: Readonly<Record<string, string>>;
 			readonly attachments?: readonly TellAttachment[];
+			/**
+			 * `--no-visual-appropriate`: no screenshot or diagram of any kind
+			 * could help explain it (`model/escalationVisuals.ts`); recorded.
+			 */
+			readonly noVisualAppropriate?: true;
 	  }
 	| { readonly verb: "task-drop"; readonly id: number }
 	| {
@@ -1036,6 +1148,11 @@ ${helpEntry(
 ${helpEntry("  agent read <a> --entry <id>", "1 つの項目の全体。cursor は動かさない (agent wait --any の未読は変わらない)")}
 ${helpEntry("  agent send <a> --text <t>|-", "エージェントに話す。忙しい間はコンポーザーと同じに並べる")}
 ${helpEntry("  agent interrupt <a>", "エージェントのいまの番を止める")}
+${helpEntry(
+	`  agent goal <a> --text <t>|- [--budget <n>]
+  agent goal <a> pause|resume|clear`,
+	"GUI エージェントの目標 (コンポーザーの /goal と同じ): 決めると達成までエージェントが自分で続ける。番の最中でもすぐ伝わる。--budget はトークンの上限、pause・resume・--budget は Codex のみ",
+)}
 ${helpEntry("  agent requests <a>", "エージェントが待っている質問と許可の確認を、id と番号つきの選択肢で")}
 ${helpEntry(
 	"  agent answer <a> <request> [--option <n>]... [--text <t>]",
@@ -1118,17 +1235,39 @@ ${helpEntry(
         [--until <when>] [--cache raw|weighted]`,
 	"誰がどれだけトークンを使ったかを、エージェントの記録から (サブエージェントはそのエージェントに含め、各リクエストは 1 回): 入力、キャッシュ読み、キャッシュ書き、出力、合計 (raw)、または価格で重み付けした入力、ヒット率、API の定価での推定費用 (プランはこの額では課金されない) (weighted)。--since: window (Claude の 5 時間の窓、既定)、today、week (週の窓)、7d、90m/12h/3d、または date[Thh:mm]。--json: 報告の全体",
 )}
-${helpEntry("  secrets set <name>", "パイプで渡したシークレット (API キー) を DevHub のシークレットの保存先に保存する: macOS ではキーチェーン、ほかでは 0600 のファイル。読むのは標準入力だけでコマンドラインからは読まず、表示もしない: devhub --tell secrets set anthropic-api-key < key.txt")}
-${helpEntry("  secrets list", "保存先にある名前 (値は出さない)")}
+${helpEntry("  secrets set <reference>", "パイプで渡したシークレット (API キー) を DevHub の保存先に、参照 devhub://<名前空間>/<名前> で保存する: macOS ではキーチェーン、ほかでは 0600 のファイル。読むのは標準入力だけでコマンドラインからは読まず、表示もしない: devhub --tell secrets set devhub://local/anthropic-api-key < key.txt")}
+${helpEntry("  secrets list [<namespace>]", "保存先にある参照 (値は出さない)。名前空間を付ければその中だけ")}
+${helpEntry("  secrets refs", "設定が名指すシークレットの参照と、それを書いた設定の場所 (値は読まない)")}
 ${helpEntry(
-	"  file-sending [ask|agent] [--workspace <w>]",
-	"マスターだけ: エージェントがワークスペースのブラウザのページに渡すファイルを、毎回マスターが承認して送る (ask、送る前に確かめる: 起動時の既定) か、ワークスペースのフォルダの中のものだけエージェントの言うとおり送る (agent、確かめずに送る) か。語なしならいまの値を言う",
+	`  secrets logins add <reference> --origin <origin> [--origin …] --user <id>
+        [--hint <text>]...`,
+	"ブラウザのログイン情報を 1 つ登録する: パスワードはパイプで渡したものを <reference> (devhub://web/<名前> など) に保存し、オリジン・ユーザー ID・ヒント (エージェントが ID を選ぶ手がかり。秘密ではない) を記録する。エージェントはヒントと ID だけを見て、パスワードは DevHub が欄に入れる",
+)}
+${helpEntry(
+	`  secrets logins edit <reference> [--origin …]... [--user <id>] [--hint …]...
+        [--no-hints] [--password]`,
+	"登録を変える: 付けたものだけを置き換える。--password はパイプで渡した新しいパスワードを保存する",
+)}
+${helpEntry("  secrets logins remove <reference>", "登録とそのパスワードを消す")}
+${helpEntry("  secrets logins list [--origin <origin>]", "登録の一覧: 参照、オリジン、ユーザー ID、ヒント (パスワードは出さない)。--origin でそのページに合うものだけ")}
+${helpEntry(
+	`  secrets exec [--env <VAR>=<reference>]... [--stdin <reference>]
+        -- <program> [<arg>...]`,
+	"プログラムを、[secrets] for_agents のシークレットを環境変数 (--env) か標準入力 (--stdin) に入れて実行し、標準出力と標準エラーをマスクして返す。シークレットはコマンドラインには入れない (引数に参照を書いても展開しない)。実行のたびにマスターが承認する (Touch ID か DevHub のウィンドウのボタン)。エージェントには「コマンドと SSH にシークレットを渡す」の許可が要る。端末なしで、devhub を実行したディレクトリで動く。例: devhub --tell secrets exec --stdin devhub://local/api-header -- curl -sS -H @- https://api.example.com/",
+)}
+${helpEntry("  secrets askpass [--] <prompt>", "ssh の SSH_ASKPASS: ssh が聞いたパスワード (ログイン情報のオリジン ssh://<ホスト> とユーザーで探す) を、尋ねてきたプログラムの標準出力に答える (読むのは ssh)。OpenSSH のパスワードの問いだけに答え、鍵のパスフレーズの問い (パスフレーズのある [[ssh.keys]] の鍵は DevHub のエージェントが持って署名する)、ホスト鍵の問い、ほかの問いは断る。エージェントの ssh には DevHub が設定済み (SSH_ASKPASS、SSH_ASKPASS_REQUIRE=force、SSH_AUTH_SOCK) で、自分で実行するものではない。エージェントには「コマンドと SSH にシークレットを渡す」の許可と、そのたびのマスターの承認が要る (パスワードの承認は覚えない)")}
+${helpEntry("  secrets approve [<request> [--user <id>]]", "エージェントのログイン情報の入力やシークレットを渡すコマンドの実行を、ターミナルから承認する (そのあと Touch ID を求める。Touch ID のない環境では断られ、ウィンドウのボタンで答える)。<request> なしなら待っているものの一覧")}
+${helpEntry("  secrets log", "ログイン情報とシークレットの入力、シークレットを渡したコマンドの記録 (誰が、どのページやディレクトリで、どの項目を、承認の仕方、断った理由。値は出さない)")}
+${helpEntry("  secrets migrate", "参照より前の形を移す: 保存先の項目 devhub.<名前> を devhub://local/<名前> に、設定の api_key_secret、api_keys のラベル、プロファイルの secrets、拡張機能のシークレットを参照に書き換える。何度実行しても同じ")}
+${helpEntry(
+	"  agent-access <agent> [<grant>=on|off]...",
+	`マスターだけ: そのエージェントに許可していること (エージェントごと、この起動の間だけ。それまではブラウザの許可は [browser] agent_access、ほかは [secrets] agent_access。どちらも既定はなし)。<grant> は ${AGENT_GRANT_LIST.map((one) => `${one.grant} (${one.label})`).join("、")}。full_session か private がなければブラウザを使えない。語なしならいまの値を言う`,
 )}
 ${helpEntry(
 	"  terminal-access [full|text|off] [--workspace <w>]",
 	"マスターだけ: エージェントがワークスペースのターミナルでしてよいこと — 入力して実行する (full、Full access)、文字を入力し実行の前にマスターに聞く (text、Text only: [terminal] agent_access がなければ既定)、何も書かない (off)。この起動の間だけ。語なしならいまの値を言う",
 )}
-${helpEntry("  secrets delete <name>", "保存先から 1 つ取り出す")}
+${helpEntry("  secrets delete <reference>", "保存先から 1 つ消す")}
 ${helpEntry("  extensions list", "インストールした拡張機能: バージョン、状態、有効か、問題")}
 ${helpEntry("  extensions update", "list と同じで、それぞれ新しいバージョンがあるかも確かめる")}
 ${helpEntry("  extensions forget <owner/repo>", "マスターだけ: 拡張機能の承認と固定した中身を捨てる (次のインストールでまた確認する)")}
@@ -1209,8 +1348,8 @@ ${helpEntry(
 ${helpEntry("  task primary <t> <a>", "タスクのエージェント (動いていても止まっていても) を主担当にする。前の主担当は副担当として残る")}
 ${helpEntry(
 	`  task done <t> --body <text>|- [--title <t>] [--agent <a>]
-                [--attach <file>[=<caption>]]... [--link <url>[=<label>]]...`,
-	'作業が終わり、残りはない: メンバー (かリーダー) がタスクの完了のエスカレーションをボードに直接上げる。マスターの「完了」でタスクが閉じる (エージェントは止まり、worktree は消える)。--agent: 報告元で答えの届くタスクのエージェント (既定: タスクのものなら呼び出し元、でなければ %T の指すエージェント)。使えるのは、ワークフローの状態が done = "confirm" のとき (そこで done = "self" か "auto" なら、「完了」と同じにエスカレーションなしですぐ閉じる) か、ワークフローがないとき。ほかではおとり (ワークフローの工程を終える: done = "auto" の状態で DevHub がタスクを閉じる)。--follow-up はおとり (done は何も残さない)。使い捨てや追跡のタスクはすぐ閉じる',
+                [--attach <file>[=<caption>]]... [--link <url>[=<label>]]... [--no-visual-appropriate]`,
+	'作業が終わり、残りはない: メンバー (かリーダー) がタスクの完了のエスカレーションをボードに直接上げる。マスターの「完了」でタスクが閉じる (エージェントは止まり、worktree は消える)。--agent: 報告元で答えの届くタスクのエージェント (既定: タスクのものなら呼び出し元、でなければ %T の指すエージェント)。使えるのは、ワークフローの状態が done = "confirm" のとき (そこで done = "self" か "auto" なら、「完了」と同じにエスカレーションなしですぐ閉じる) か、ワークフローがないとき。ほかではおとり (ワークフローの工程を終える: done = "auto" の状態で DevHub がタスクを閉じる)。--follow-up はおとり (done は何も残さない)。使い捨てや追跡のタスクはすぐ閉じる。完了のエスカレーションになるときは 見せるものにする: 本文にスクリーンショット (--attach FILE=CAPTION で添付し、本文の見せたい箇所に ![説明](FILE) と置く。置かない添付は断られる) か図 (```mermaid、```svg、```vega-lite) を 1 つ以上置き、言葉でも説明する。なければ断られる。--no-visual-appropriate: どんなスクリーンショットや図も説明の助けにならない報告のときだけ (まだ作っていないだけなら付けない。マスターに表示される)',
 )}
 ${helpEntry("  task drop <t>", "リーダー (メインか fork): カードがあってもなくてもタスクをあきらめる (完了ではなく、何も伝えない。エージェントは止まり、worktree は消える。何かが動いている間は断る)。メンバーが使うと、リーダーへの頼みになる")}
 ${helpEntry("  task cleanup <t> [--discard]", "リーダーかマスター (メンバーが使うとリーダーへの頼み): worktree に作業が残って後片付けが止まった完了・取り下げを片付ける (待機: 後片付け待ち、通知 cleanup_leftovers)。もう一度実行する (作業が残っていれば断る)。--discard は残ったもの — コミットしていない変更と追跡していないファイル — を worktree ごと消し、決まったとおりタスクを閉じるか取り下げる (ブランチとそのコミットは残る)")}
@@ -1223,8 +1362,8 @@ ${helpEntry(
 ${helpEntry(
 	`  escalation new --task <t> --title <t> --body <text>|- [--option <o>]...
                  [--step <s>] [--event <kind> [--pr <url>]] [--attach <file>[=<caption>]]...
-                 [--link <url>[=<label>]]...`,
-	`自分のタスクについてマスターに聞く: ${askHow()}。どちらもなければ、答えが何でも何も記録しない。答えはリーダーに届く (task done への「完了」だけの答えは、DevHub がタスクを閉じるだけで届かない)。マスターがそのまま読めるように書く: 何をなぜしたか、証拠 (--attach、PR の URL)、何が要るか、答えのあと何をするか。自分の番が終わるまではタスクの下書き (その間は escalation edit で直せる) で、終わるとスクリーナーが読み、リーダーかマスターが答える。タスクにほかの下書きがあっても断らない: 下書きは 1 つずつ出る。終えた作業は task done で報告する。--to-master はおとり`,
+                 [--link <url>[=<label>]]... [--no-visual-appropriate]`,
+	`自分のタスクについてマスターに聞く: ${askHow()}。どちらもなければ、答えが何でも何も記録しない。答えはリーダーに届く (task done への「完了」だけの答えは、DevHub がタスクを閉じるだけで届かない)。マスターがそのまま読めるように書く: 何をなぜしたか、証拠 (--attach、PR の URL)、何が要るか、答えのあと何をするか。自分の番が終わるまではタスクの下書き (その間は escalation edit で直せる) で、終わるとスクリーナーが読み、リーダーかマスターが答える。タスクにほかの下書きがあっても断らない: 下書きは 1 つずつ出る。終えた作業は task done で報告する。見せるものにする: 本文にスクリーンショット (--attach FILE=CAPTION で添付し、本文の見せたい箇所に ![説明](FILE) と置く。置かない添付は断られる) か図 (\`\`\`mermaid、\`\`\`svg、\`\`\`vega-lite) を 1 つ以上置き、言葉でも説明する。なければ断られる。--no-visual-appropriate: どんなスクリーンショットや図も説明の助けにならない問いのときだけ (まだ作っていないだけなら付けない。マスターに表示される)。--to-master はおとり`,
 )}
 ${helpEntry(
 	"  trouble new --title <t> --body <text>|- (--task <t> | --no-task) [--blocking]",
@@ -1264,8 +1403,8 @@ ${helpEntry(
 	`${ESCALATION_LIST_HELP}: すべての種類の未処理のものを状態つきで (screening: スクリーナーかリーダーの代理判断の番を待っていて、まだどのボードにもない)。--state で絞る (draft: 上げたが、上げた者の番が終わるまで出ない)。--kind: ${ESCALATION_KINDS.join(", ")}。--cause: その種類の配信で上がったもの (gate.check、timer.review_plan、router、unknown …)。それぞれ起票のきっかけを出す`,
 )}
 ${helpEntry(
-	"  escalation edit <id> [--title <t>] [--body <text>|-] [--agent <a>]",
-	"--title、--body: 自分の下書きの題・本文をまるごと置き換える (上げた者だけ、出る前だけ)。--agent: 連絡する別のタスクのエージェント (答えはそのエージェントに届く)",
+	"  escalation edit <id> [--title <t>] [--body <text>|- [--attach <file>[=<caption>]]... [--no-visual-appropriate]] [--agent <a>]",
+	"--title、--body: 自分の下書きの題・本文をまるごと置き換える (上げた者だけ、出る前だけ)。新しい本文も escalation new と同じく見せるもの: 前の本文の画像は escalation show <id> --body に出るパスのまま残すか、--attach で付け直して ![説明](FILE) で置く。--agent: 連絡する別のタスクのエージェント (答えはそのエージェントに届く)",
 )}
 ${helpEntry(
 	`  escalation screen <id> answer --text <words> --reason "<why>"
@@ -1367,13 +1506,11 @@ interface Flags {
 
 class Refusal extends Error {}
 
-/** A secret's name, checked here so a bad one is a usage error. */
-function secretName(name: string): string {
-	if (!isSecretName(name))
-		throw new Refusal(
-			`${JSON.stringify(name)} はシークレットの名前に使えません: 英小文字・数字・. _ - で 64 文字まで。`,
-		);
-	return name;
+/** A reference of DevHub's store, checked here so a bad one is a usage error. */
+function storedRef(text: string): string {
+	const parsed = parseDevhubRef(text);
+	if ("problem" in parsed) throw new Refusal(parsed.problem);
+	return parsed.uri;
 }
 
 /** Where `--tier` and `--purpose` went: the starter names the profile. */
@@ -1455,6 +1592,188 @@ function readFlags(args: readonly string[], spec: FlagSpec): Flags {
 		positional.push(arg);
 	}
 	return { positional, values, switches, follows };
+}
+
+/** `secrets logins add|edit|remove|list …`. */
+function parseLogins(args: readonly string[]): TellCommand {
+	const [what, ...rest] = args;
+	const spec: FlagSpec = {
+		values: ["--origin", "--user", "--hint"],
+		switches: what === "edit" ? ["--password", "--no-hints"] : [],
+	};
+	switch (what) {
+		case "add": {
+			const flags = readFlags(rest, spec);
+			const [ref] = positionals(flags, ["<reference>"]);
+			const origins = flags.values.get("--origin") ?? [];
+			const user = one(flags, "--user");
+			if (origins.length === 0 || user === undefined)
+				throw new Refusal(
+					'logins add には --origin <オリジン> (1 つ以上) と --user <ID> を付け、パスワードを標準入力から渡してください: devhub --tell secrets logins add devhub://web/example-admin --origin https://console.example.test --user alice@example.test --hint "管理者のテスト用 ID" < password.txt',
+				);
+			return {
+				verb: "secrets-logins-add",
+				ref: storedRef(ref!),
+				origins,
+				user,
+				hints: flags.values.get("--hint") ?? [],
+			};
+		}
+		case "edit": {
+			const flags = readFlags(rest, spec);
+			const [ref] = positionals(flags, ["<reference>"]);
+			const origins = flags.values.get("--origin");
+			const user = one(flags, "--user");
+			const hints = flags.values.get("--hint");
+			const clear = flags.switches.has("--no-hints");
+			if (clear && hints !== undefined)
+				throw new Refusal(
+					"--no-hints (ヒントを消す) と --hint は一緒に付けられません。",
+				);
+			const password = flags.switches.has("--password");
+			if (
+				origins === undefined &&
+				user === undefined &&
+				hints === undefined &&
+				!clear &&
+				!password
+			)
+				throw new Refusal(
+					"logins edit には変えるものを付けてください: --origin (並べたものに置き換える)、--user、--hint (並べたものに置き換える)、--no-hints、--password (新しいパスワードを標準入力から)。",
+				);
+			return {
+				verb: "secrets-logins-edit",
+				ref: storedRef(ref!),
+				...(origins === undefined ? {} : { origins }),
+				...(user === undefined ? {} : { user }),
+				...(clear ? { hints: [] } : hints === undefined ? {} : { hints }),
+				password,
+			};
+		}
+		case "remove": {
+			const [ref] = positionals(readFlags(rest, NO_FLAGS), ["<reference>"]);
+			return { verb: "secrets-logins-remove", ref: storedRef(ref!) };
+		}
+		case "list": {
+			const flags = readFlags(rest, { values: ["--origin"], switches: [] });
+			positionals(flags, []);
+			const origin = one(flags, "--origin");
+			return {
+				verb: "secrets-logins-list",
+				...(origin === undefined ? {} : { origin }),
+			};
+		}
+		default:
+			throw new Refusal(
+				`secrets logins のあとには add、edit、remove、list のどれかを付けてください (${String(what)} ではなく)。`,
+			);
+	}
+}
+
+/**
+ * `secrets askpass [--own --host <name>] [--] <prompt>`: what ssh runs as
+ * its `SSH_ASKPASS` (through the program DevHub writes for it), the prompt
+ * as ssh gave it. `--own` reads its token from what is piped in.
+ */
+function parseSecretsAskpass(args: readonly string[]): TellCommand {
+	const end = args.indexOf(END_OF_OPTIONS);
+	const flags = readFlags(end < 0 ? args : args.slice(0, end), {
+		values: ["--host"],
+		switches: ["--own"],
+	});
+	const words =
+		end < 0 ? flags.positional : [...flags.positional, ...args.slice(end + 1)];
+	if (words.length !== 1)
+		throw new Refusal(
+			"secrets askpass は ssh が SSH_ASKPASS として実行するもので、ssh の問いを 1 つ取ります: devhub --tell secrets askpass -- '<問い>'。エージェントの ssh には DevHub が設定済みなので、自分で実行する必要はありません。",
+		);
+	const own = flags.switches.has("--own");
+	const host = one(flags, "--host");
+	if (host !== undefined && !own)
+		throw new Refusal(
+			"--host は --own と一緒にだけ付けます (DevHub 自身の ssh が使うもの)。",
+		);
+	return {
+		verb: "secrets-askpass",
+		prompt: words[0]!,
+		own,
+		...(host === undefined ? {} : { host }),
+	};
+}
+
+/** What `secrets exec` is written as, for its refusals. */
+const SECRETS_EXEC_FORM =
+	"devhub --tell secrets exec [--env <VAR>=<参照>]... [--stdin <参照>] -- <プログラム> [<引数>...]";
+
+/** A variable a shell can export: what `--env` may name. */
+const EXEC_VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/u;
+
+/**
+ * `secrets exec [--env VAR=<reference>]... [--stdin <reference>] -- <argv>`.
+ * Everything after `--` is the program's, word for word; the references are
+ * checked against `[secrets] for_agents` by main, where the settings are.
+ */
+function parseSecretsExec(args: readonly string[]): TellCommand {
+	const end = args.indexOf(END_OF_OPTIONS);
+	if (end < 0)
+		throw new Refusal(
+			`secrets exec では、実行するプログラムを -- のあとに書いてください: ${SECRETS_EXEC_FORM}。例: devhub --tell secrets exec --stdin devhub://local/api-header -- curl -sS -H @- https://api.example.com/`,
+		);
+	const flags = readFlags(args.slice(0, end), {
+		values: ["--env", "--stdin"],
+		switches: [],
+	});
+	if (flags.positional.length > 0)
+		throw new Refusal(
+			`${JSON.stringify(flags.positional[0])} は -- の前には書けません。プログラムとその引数は -- のあとに書いてください: ${SECRETS_EXEC_FORM}。`,
+		);
+	const argv = args.slice(end + 1);
+	if (argv.length === 0 || argv[0] === "")
+		throw new Refusal(
+			`-- のあとに実行するプログラムを書いてください: ${SECRETS_EXEC_FORM}。`,
+		);
+	const env = (flags.values.get("--env") ?? []).map((word) => {
+		const at = word.indexOf("=");
+		const name = at < 0 ? "" : word.slice(0, at);
+		const ref = at < 0 ? "" : word.slice(at + 1);
+		if (!EXEC_VARIABLE.test(name) || ref === "")
+			throw new Refusal(
+				`--env ${JSON.stringify(word)} は --env <VAR>=<参照> にしてください (VAR は英字か _ で始まる英数字と _、参照は [secrets] for_agents にあるもの。例: --env GITHUB_TOKEN=devhub://local/github-token)。`,
+			);
+		return { name, ref };
+	});
+	const names = env.map((one) => one.name);
+	const twice = names.find((name, index) => names.indexOf(name) !== index);
+	if (twice !== undefined)
+		throw new Refusal(
+			`--env の ${twice} が 2 回あります。1 つの変数には 1 つの参照にしてください。`,
+		);
+	const stdin = one(flags, "--stdin");
+	if (env.length === 0 && stdin === undefined)
+		throw new Refusal(
+			`secrets exec には、渡すシークレットを --env <VAR>=<参照> か --stdin <参照> で 1 つ以上付けてください: ${SECRETS_EXEC_FORM}。シークレットの要らないプログラムは、secrets exec を使わずにそのまま実行してください。`,
+		);
+	return {
+		verb: "secrets-exec",
+		env,
+		...(stdin === undefined ? {} : { stdin }),
+		argv,
+	};
+}
+
+/** `agent-access`'s `<grant>=on|off`. */
+function grantWord(word: string): {
+	readonly grant: AgentGrant;
+	readonly on: boolean;
+} {
+	const at = word.indexOf("=");
+	const grant = at < 0 ? word : word.slice(0, at);
+	const value = at < 0 ? undefined : word.slice(at + 1);
+	if (!isAgentGrant(grant) || (value !== "on" && value !== "off"))
+		throw new Refusal(
+			`agent-access の ${JSON.stringify(word)} は <grant>=on か <grant>=off にしてください (<grant> は ${AGENT_GRANTS.join("、")})。`,
+		);
+	return { grant, on: value === "on" };
 }
 
 function one(flags: Flags, name: string): string | undefined {
@@ -1931,45 +2250,82 @@ function parseVerb(args: readonly string[]): TellCommand {
 			const what = args[1];
 			switch (what) {
 				case "set": {
-					const [name] = positionals(readFlags(args.slice(2), NO_FLAGS), [
-						"<name>",
+					const [ref] = positionals(readFlags(args.slice(2), NO_FLAGS), [
+						"<reference>",
 					]);
-					return { verb: "secrets-set", name: secretName(name!) };
+					return { verb: "secrets-set", ref: storedRef(ref!) };
 				}
 				case "delete": {
-					const [name] = positionals(readFlags(args.slice(2), NO_FLAGS), [
-						"<name>",
+					const [ref] = positionals(readFlags(args.slice(2), NO_FLAGS), [
+						"<reference>",
 					]);
-					return { verb: "secrets-delete", name: secretName(name!) };
+					return { verb: "secrets-delete", ref: storedRef(ref!) };
 				}
-				case "list":
+				case "list": {
+					const listed = readFlags(args.slice(2), NO_FLAGS);
+					const [namespace] = positionals(
+						listed,
+						listed.positional.length === 0 ? [] : ["<namespace>"],
+					);
+					if (namespace === undefined) return { verb: "secrets-list" };
+					if (!isSecretName(namespace))
+						throw new Refusal(
+							`${JSON.stringify(namespace)} は名前空間に使えません: 英小文字・数字・. _ - で、先頭は英小文字か数字、64 文字までです。`,
+						);
+					return { verb: "secrets-list", namespace };
+				}
+				case "refs":
 					positionals(readFlags(args.slice(2), NO_FLAGS), []);
-					return { verb: "secrets-list" };
+					return { verb: "secrets-refs" };
+				case "migrate":
+					positionals(readFlags(args.slice(2), NO_FLAGS), []);
+					return { verb: "secrets-migrate" };
+				case "logins":
+					return parseLogins(args.slice(2));
+				case "approve": {
+					const flags = readFlags(args.slice(2), {
+						values: ["--user"],
+						switches: [],
+					});
+					const [request] = positionals(
+						flags,
+						flags.positional.length === 0 ? [] : ["<request>"],
+					);
+					const user = one(flags, "--user");
+					if (request === undefined && user !== undefined)
+						throw new Refusal(
+							"--user は承認する頼み (<request>) と一緒に付けてください: secrets approve l1 --user alice@example.test。",
+						);
+					return {
+						verb: "secrets-approve",
+						...(request === undefined ? {} : { request }),
+						...(user === undefined ? {} : { user }),
+					};
+				}
+				case "log":
+					positionals(readFlags(args.slice(2), NO_FLAGS), []);
+					return { verb: "secrets-log" };
+				case "exec":
+					return parseSecretsExec(args.slice(2));
+				case "askpass":
+					return parseSecretsAskpass(args.slice(2));
 				default:
 					throw new Refusal(
-						`secrets のあとには set <name>、list、delete <name> のどれかを付けてください (${String(what)} ではなく)。`,
+						`secrets のあとには set <参照>、list [<名前空間>]、delete <参照>、refs、migrate、logins add|edit|remove|list、approve [<request>]、log、exec、askpass のどれかを付けてください (${String(what)} ではなく)。`,
 					);
 			}
 		}
-		case "file-sending": {
-			const flags = readFlags(args.slice(1), {
-				values: ["--workspace"],
-				switches: [],
-			});
-			if (flags.positional.length > 1)
+		case "agent-access": {
+			const flags = readFlags(args.slice(1), NO_FLAGS);
+			const [agent, ...words] = flags.positional;
+			if (agent === undefined)
 				throw new Refusal(
-					`${JSON.stringify(flags.positional[1])} は余分です。外してください。`,
+					"agent-access には <agent> を付けてください: 許可を見る・変えるエージェント (id、id の先頭、名前)。",
 				);
-			const sending = flags.positional[0];
-			if (sending !== undefined && sending !== "ask" && sending !== "agent")
-				throw new Refusal(
-					`file-sending には ask (送る前に確かめる) か agent (確かめずに送る) を付けてください (${sending} ではなく)。`,
-				);
-			const workspace = one(flags, "--workspace");
 			return {
-				verb: "file-sending",
-				...(sending === undefined ? {} : { sending }),
-				...(workspace === undefined ? {} : { workspace }),
+				verb: "agent-access",
+				agent,
+				set: words.map((word) => grantWord(word)),
 			};
 		}
 		case "terminal-access": {
@@ -2419,6 +2775,13 @@ function attachFlags(flags: Flags): {
 	return all.length === 0 ? {} : { attachments: all };
 }
 
+/** `--no-visual-appropriate`, when given (`model/escalationVisuals.ts`). */
+function noVisualFlag(flags: Flags): { readonly noVisualAppropriate?: true } {
+	return flags.switches.has(NO_VISUAL_FLAG)
+		? { noVisualAppropriate: true }
+		: {};
+}
+
 /**
  * The flags of the old classifications, gone: what an escalation asks is
  * named by what it carries (`docs/orchestrator.md`, "Raising one: a
@@ -2638,7 +3001,7 @@ function parseEscalation(
 					"--agent",
 					...RETIRED_RAISE_VALUES,
 				],
-				switches: [...RETIRED_RAISE_SWITCHES, "--to-master"],
+				switches: [...RETIRED_RAISE_SWITCHES, "--to-master", NO_VISUAL_FLAG],
 			});
 			positionals(flags, []);
 			if (flags.switches.has("--to-master"))
@@ -2648,39 +3011,39 @@ function parseEscalation(
 			const title = one(flags, "--title");
 			const body = one(flags, "--body");
 			const step = one(flags, "--step");
-			if (title === undefined) throw new Refusal("--title を付けてください。");
-			if (task === undefined)
-				throw new Refusal(
-					"--task を付けてください: エスカレーションはタスクについての問いです (メンバーなら自分のタスク)。DevHub が誤っているならエスカレーションではなく devhub --tell trouble new --title <title> で困りごとにしてください。",
-				);
 			const event = one(flags, "--event");
 			const pr = one(flags, "--pr");
+			const options = flags.values.get("--option") ?? [];
+			// Every problem the command line shows, said at once, so one
+			// retry is enough (statiolake/project-items#387). What needs the
+			// task (the buttons a kind takes, the contact) DevHub says
+			// together when it raises it (`OrchestratorService.raise`).
+			const problems: string[] = [];
+			if (title === undefined) problems.push("--title を付けてください。");
+			if (task === undefined)
+				problems.push(
+					"--task を付けてください: エスカレーションはタスクについての問いです (メンバーなら自分のタスク)。DevHub が誤っているならエスカレーションではなく devhub --tell trouble new --title <title> で困りごとにしてください。",
+				);
 			if (pr !== undefined && event === undefined)
-				throw new Refusal(
+				problems.push(
 					"--pr は --event で止める通知の pull request です。--event <その種類> も付けてください。",
 				);
-			const options = flags.values.get("--option") ?? [];
 			// What it carries names it: --step an approval, --event a mute.
 			if (step !== undefined && event !== undefined)
-				throw new Refusal(STEP_OR_EVENT);
+				problems.push(STEP_OR_EVENT);
+			if (event !== undefined) {
+				const why = suppressRefusal(event);
+				if (why !== undefined) problems.push(why);
+			}
+			if (body === undefined)
+				problems.push("--body を付けてください (Markdown、標準入力なら -)。");
+			if (problems.length > 0) throw new Refusal(problemsText(problems));
+			if (title === undefined || task === undefined || body === undefined)
+				throw new Refusal("--title、--task、--body を付けてください。");
 			const kind = askedKind({
 				...defined({ step }),
 				...(event === undefined ? {} : { suppress: event }),
 			});
-			if (event !== undefined) {
-				const why = suppressRefusal(event);
-				if (why !== undefined) throw new Refusal(why);
-			}
-			// A kind with buttons of its own takes no others.
-			const own = KIND_CARDS[kind].options;
-			if (options.length > 0 && own !== undefined)
-				throw new Refusal(
-					`--option はただの問いのボタンです。この問いのボタンは ${own.map((one) => `「${one}」`).join("/")} で、最初のものが規則で働きます。--option を外してください。`,
-				);
-			if (body === undefined)
-				throw new Refusal(
-					"--body を付けてください (Markdown、標準入力なら -)。",
-				);
 			if (flags.values.has("--replaces"))
 				throw new Refusal(
 					"--replaces はなくなりました。上げたものは番が終わるまでタスクの下書き (タスクに 1 つ) なので、置き換えるものはありません。下書きは escalation edit <id> --title <t> --body - で直し、取り下げたものは同じ文面のまま escalation reraise <id> で上げ直すか、文面を変えて escalation new で新しく上げてください。",
@@ -2699,12 +3062,13 @@ function parseEscalation(
 				...linkFlags(flags),
 				...attachFlags(flags),
 				...defined({ agent: one(flags, "--agent") }),
+				...noVisualFlag(flags),
 			};
 		}
 		case "edit": {
 			const flags = readFlags(rest, {
-				values: ["--agent", "--title", "--body"],
-				switches: [],
+				values: ["--agent", "--title", "--body", "--attach"],
+				switches: [NO_VISUAL_FLAG],
 			});
 			const [id] = positionals(flags, ["<id>"]);
 			const agent = one(flags, "--agent");
@@ -2714,10 +3078,19 @@ function parseEscalation(
 				throw new Refusal(
 					"escalation edit には --title <t>、--body <text>|- (出る前の自分の下書きだけ。--body は新しい本文の全体)、--agent <id> (問いの元で答えの届くタスクのエージェント) のどれかを付けてください。出たあとは文面を変えられないので、文面を変えるなら閉じてから escalation new で新しく上げてください。",
 				);
+			if (
+				body === undefined &&
+				(flags.values.has("--attach") || flags.switches.has(NO_VISUAL_FLAG))
+			)
+				throw new Refusal(
+					`--attach と ${NO_VISUAL_FLAG} は新しい本文 (--body <text>|-) と一緒に付けます: 添付は本文に ![説明](shot.png) で置くので、本文をまるごと書き直してください。`,
+				);
 			return {
 				verb: "escalation-edit",
 				id: escalationId(id),
 				...defined({ agent, title, body }),
+				...attachFlags(flags),
+				...noVisualFlag(flags),
 			};
 		}
 		case "show": {
@@ -3181,7 +3554,7 @@ function parseTask(
 					"--then",
 					"--next",
 				],
-				switches: [],
+				switches: [NO_VISUAL_FLAG],
 			});
 			const [id] = positionals(flags, ["<task>"]);
 			// Done leaves nothing behind: handing on the rest is a named
@@ -3213,6 +3586,7 @@ function parseTask(
 				body,
 				...linkFlags(flags),
 				...attachFlags(flags),
+				...noVisualFlag(flags),
 			};
 		}
 		case "drop": {
@@ -3670,6 +4044,47 @@ function parseAgent(
 				throw new Refusal(`--text を付けてください: ${form}`);
 			return { verb: "agent-send", agent: agent!, text };
 		}
+		case "goal": {
+			const form =
+				"devhub --tell agent goal <a> --text <t>|- [--budget <n>] | <a> pause|resume|clear";
+			const flags = readFlags(rest, {
+				values: ["--text", "--budget"],
+				switches: [],
+			});
+			const [agent, action, ...extra] = flags.positional;
+			if (agent === undefined)
+				throw new Refusal(`<agent> を付けてください: ${form}`);
+			if (extra.length > 0)
+				throw new Refusal(
+					`${JSON.stringify(extra[0])} は余分です。目標は --text で渡してください: ${form}`,
+				);
+			const text = one(flags, "--text");
+			const budget = one(flags, "--budget");
+			if (action !== undefined) {
+				if (action !== "pause" && action !== "resume" && action !== "clear")
+					throw new Refusal(
+						`${JSON.stringify(action)} は分かりません。目標は --text で渡してください: ${form}`,
+					);
+				if (text !== undefined || budget !== undefined)
+					throw new Refusal(
+						`${action} には --text も --budget も付けられません。`,
+					);
+				return { verb: "agent-goal", agent, action };
+			}
+			if (text === undefined)
+				throw new Refusal(`--text に目標を付けてください: ${form}`);
+			return {
+				verb: "agent-goal",
+				agent,
+				action: "set",
+				text,
+				...(budget === undefined
+					? {}
+					: {
+							budget: count(budget, "--budget", 1, Number.MAX_SAFE_INTEGER),
+						}),
+			};
+		}
 		case "interrupt":
 		case "requests":
 		case "stop": {
@@ -3835,7 +4250,7 @@ function parseAgent(
 		}
 		default:
 			throw new Refusal(
-				"agent のあとには list、show、new、read、send、interrupt、requests、answer、wait、stop、restart、resume、rename、meta、manage、keep のどれかを付けてください (wait-background はおとり: バックグラウンドの作業は待たない)。",
+				"agent のあとには list、show、new、read、send、interrupt、goal、requests、answer、wait、stop、restart、resume、rename、meta、manage、keep のどれかを付けてください (wait-background はおとり: バックグラウンドの作業は待たない)。",
 			);
 	}
 }

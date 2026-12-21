@@ -47,7 +47,9 @@ class FakeContents extends EventEmitter {
 vi.mock("../electron.js", () => ({ electron: {} }));
 
 import { linkTabAction, samePageKey } from "./tabReuse.js";
+import { pageOf } from "./types.js";
 import {
+	AgentBrowser,
 	FULL_SESSION,
 	WorkspaceBrowserImpl,
 	type BrowserFilePorts,
@@ -192,8 +194,8 @@ function browser(attach: Attach = {}) {
 				end: (contents) => {
 					(contents as unknown as FakeContents).close();
 				},
+				preferences: () => ({}),
 			},
-			agentsOn: false,
 			changed: () => undefined,
 			onScreen: () => false,
 			pageOnScreen: () => false,
@@ -211,6 +213,7 @@ function browser(attach: Attach = {}) {
 			zoomFor: () => 1,
 			zoomStep: () => undefined,
 			files: NO_FILES,
+			dialogs: { ask: () => () => undefined },
 		});
 	return impl;
 }
@@ -284,13 +287,95 @@ describe("a link to a tab not in the strip yet", () => {
 		expect(impl.tabs()).toHaveLength(1);
 	});
 
-	it("is a kept tab of the last run, still to come", async () => {
-		const attach: Attach = {};
-		const impl = browser(attach);
-		void impl.reopen({ urls: [PR], ids: [7], front: 0 }).catch(() => undefined);
-		const opened = impl.openOrActivate(`${PR}/`, FULL_SESSION);
-		expect((await opened).id).toBe(7);
+	it("is a kept tab of the last run not loaded yet, which the link loads", async () => {
+		const impl = browser();
+		impl.reopen({ urls: [PR], ids: [7], titles: ["PR 12"], front: 0 });
+		const opened = await impl.openOrActivate(`${PR}/`, FULL_SESSION);
+		expect(opened.id).toBe(7);
 		expect(impl.tabs()).toHaveLength(1);
+		expect(opened.unloaded).toBeUndefined();
+		expect(contentsOf(opened).loads).toEqual([PR]);
+	});
+});
+
+describe("the tabs kept from the last run (#389)", () => {
+	const A = "https://example.com/a";
+	const B = "https://example.com/b";
+
+	it("are made at once, in their order under their ids with their kept titles, the one in front in front, and load nothing", () => {
+		const impl = browser();
+		impl.reopen({ urls: [A, B], ids: [3, 5], titles: ["A", "B"], front: 1 });
+		expect(impl.tabs().map((tab) => tab.id)).toEqual([3, 5]);
+		expect(impl.activeTab()?.id).toBe(5);
+		expect(impl.tabs().map((tab) => contentsOf(tab).loads)).toEqual([[], []]);
+		expect(impl.tabs().map((tab) => impl.shownPage(tab))).toEqual([
+			{ url: A, title: "A" },
+			{ url: B, title: "B" },
+		]);
+		// Nothing of a page is in the area's place: the pane says it is not
+		// loaded yet.
+		expect(impl.pageShown()).toBeUndefined();
+	});
+
+	it("are listed to an Agent as they were kept, load nothing listed, and reach its listeners once loaded by its access", async () => {
+		const impl = browser();
+		const agent = new AgentBrowser(impl, () => ["full_session"], {
+			id: "a1",
+			label: "agent",
+		});
+		const added: number[] = [];
+		agent.onTabAdded((tab) => added.push(tab.id));
+		impl.reopen({ urls: [A], ids: [3], titles: ["A"], front: 0 });
+		const [tab] = agent.tabs();
+		expect(agent.tabs().map(pageOf)).toEqual([{ url: A, title: "A" }]);
+		expect(tab!.unloaded).toEqual({ url: A, title: "A" });
+		expect(contentsOf(tab!).loads).toEqual([]);
+		expect(added).toEqual([]);
+		// The gate: loaded first, once, however many roads ask meanwhile.
+		const first = agent.ready(tab!);
+		const second = agent.ready(tab!);
+		await Promise.all([first, second]);
+		expect(contentsOf(tab!).loads).toEqual([A]);
+		expect(tab!.unloaded).toBeUndefined();
+		expect(added).toEqual([3]);
+		// Loaded, the gate is open at once and loads nothing again.
+		await agent.ready(tab!);
+		expect(contentsOf(tab!).loads).toEqual([A]);
+	});
+
+	it("are refused to an Agent whose grants do not reach them, and not loaded", async () => {
+		const impl = browser();
+		const agent = new AgentBrowser(impl, () => ["private"], {
+			id: "a1",
+			label: "agent",
+		});
+		impl.reopen({ urls: [A], ids: [3], titles: ["A"], front: 0 });
+		const tab = impl.tabs()[0]!;
+		expect(agent.tabs()).toEqual([]);
+		await expect(agent.ready(tab)).rejects.toThrow();
+		expect(contentsOf(tab).loads).toEqual([]);
+	});
+
+	it("load their kept page once shown, or the person's address or reload in their toolbar", () => {
+		const impl = browser();
+		impl.reopen({
+			urls: [A, B, PR],
+			ids: [1, 2, 3],
+			titles: ["A", "B", "PR"],
+			front: 0,
+		});
+		const [a, b, pr] = impl.tabs();
+		impl.shown(a!);
+		impl.navigate(b!, "https://example.com/elsewhere");
+		impl.reload(pr!);
+		expect(contentsOf(a!).loads).toEqual([A]);
+		// Its first page is the address entered, not the kept one too.
+		expect(contentsOf(b!).loads).toEqual(["https://example.com/elsewhere"]);
+		expect(contentsOf(pr!).loads).toEqual([PR]);
+		expect(contentsOf(pr!).reloads).toBe(0);
+		// Shown again once loaded: nothing more.
+		impl.shown(a!);
+		expect(contentsOf(a!).loads).toEqual([A]);
 	});
 });
 

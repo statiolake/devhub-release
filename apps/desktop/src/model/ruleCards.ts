@@ -10,8 +10,10 @@
  */
 
 import {
+  ASKED_KIND_FLAG,
   ASKED_KINDS,
   KIND_CARDS,
+  ruledKinds,
   type EscalationKind,
   type EscalationOrigin,
   type KindCard,
@@ -47,6 +49,16 @@ export const TROUBLE_IS =
 export const NO_PROXY_FOR_MASTERS_OWN =
   "ただし、マスターしか判断してはいけないとされている内容は、同じに見えても代理回答しないでください";
 /**
+ * Who names the contact (`--agent`), in one line: the rule
+ * `OrchestratorService.#checkContact` refuses by. On a task with agents,
+ * an agent's raise names the one the question is from — the leader's too;
+ * a member's is itself unless it names another; one raised by no agent
+ * (the person's terminal) may name none.
+ */
+export const CONTACT_RULE =
+  "タスクにエージェントがいれば、エージェントが上げるときは --agent <そのタスクのエージェント> で問いの元 (答えの届くエージェント) を名指します。リーダーが上げるときも要ります (メンバーが上げるときは、名指さなければ自分です)";
+
+/**
  * How changed words are raised, in the words the raiser reads: a new
  * escalation (`escalation new`), never the old one reworded — `escalation
  * reraise` raises a withdrawn one again as it was (the owner: 「reraiseで
@@ -57,10 +69,37 @@ export const NO_PROXY_FOR_MASTERS_OWN =
  * what the old one named is named again. Said wherever the raiser is told
  * how to go on (`howToReword`, the sent-back and withdrawn notices, the
  * skill, the charter, `escalation reraise`'s help and refusals) and judged
- * by the screener (`SCREENER_CRITERIA.selfContained`).
+ * by the screener (`SCREENER_CRITERIA.selfContained`). The flags to name
+ * again come with the rules `escalation new` refuses by
+ * (`raiseConstraints`), so following it is refused for nothing
+ * (statiolake/project-items#387).
  */
-export const RAISE_NEW =
-  "escalation new で新しいエスカレーションとして上げてください。前の文面に書き足すのではなく、前の情報と新しく分かったこと・聞きたいことを合わせて、いま確認したいことを 1 つの問いとして題 (--title) と本文 (--body -) を書きます。何も引き継がれないので、要るものは付け直します (--step、--event、--option、--link、--attach、--agent)";
+export const RAISE_NEW = `escalation new で新しいエスカレーションとして上げてください。前の文面に書き足すのではなく、前の情報と新しく分かったこと・聞きたいことを合わせて、いま確認したいことを 1 つの問いとして題 (--title) と本文 (--body -) を書きます。何も引き継がれないので、要るものは付け直します (${raiseFlags()}。${raiseConstraints()})。本文にはスクリーンショット (--attach shot.png=説明 で添付し ![説明](shot.png) で置く。前の画像は escalation show <id> --body に出るパスのままでもよい) か図のコードブロックを置きます`;
+
+/** The flags `escalation new` carries over from nothing, as `RAISE_NEW` lists them. */
+function raiseFlags(): string {
+  const kindFlags = ASKED_KINDS.flatMap((kind) => ASKED_KIND_FLAG[kind] ?? []);
+  return [
+    `${kindFlags.join(" か ")} (どちらか 1 つ)`,
+    "--option",
+    "--link",
+    "--attach",
+    "--agent",
+  ].join("、");
+}
+
+/**
+ * The rules `escalation new` refuses a raise by, beyond its words, said
+ * where a raiser is told to raise again (`RAISE_NEW`): a kind with buttons
+ * of its own takes no `--option` (`optionsProblem`), and the contact rule
+ * (`CONTACT_RULE`). Derived from the cards, so the guidance and the
+ * refusals say the same.
+ */
+export function raiseConstraints(): string {
+  const ruled = ruledKinds().flatMap((kind) => ASKED_KIND_FLAG[kind] ?? []);
+  return `${ruled.join("・")} の問いはボタンが規則で決まるので --option は付けません (--option はただの問いのボタン)。${CONTACT_RULE}`;
+}
+
 /**
  * How an agent asks, in one line (`--help`, refusals, the charter, the
  * skill): a plain question needs nothing more; a step's approval names the
@@ -601,6 +640,12 @@ export const VERB_CARDS = {
     for: ["anyone"],
     class: "act",
   },
+  "agent-goal": {
+    spelled: "agent goal",
+    help: "agent goal",
+    for: ["leader", "anyone"],
+    class: "act",
+  },
   "agent-requests": {
     spelled: "agent requests",
     help: "agent requests",
@@ -691,6 +736,18 @@ export const VERB_CARDS = {
     for: ["leader", "member", "anyone"],
     class: "act",
   },
+  "secrets-exec": {
+    spelled: "secrets exec",
+    help: "secrets exec",
+    for: ["anyone"],
+    class: "act",
+  },
+  "secrets-askpass": {
+    spelled: "secrets askpass",
+    help: "secrets askpass",
+    for: ["anyone"],
+    class: "act",
+  },
   pane: {
     spelled: "pane",
     help: "pane split",
@@ -733,9 +790,9 @@ export const VERB_CARDS = {
     for: ["person"],
     class: "act",
   },
-  "file-sending": {
-    spelled: "file-sending",
-    help: "file-sending",
+  "agent-access": {
+    spelled: "agent-access",
+    help: "agent-access",
     for: ["person"],
     class: "act",
   },
@@ -754,6 +811,54 @@ export const VERB_CARDS = {
   "secrets-delete": {
     spelled: "secrets delete",
     help: "secrets delete",
+    for: ["person"],
+    class: "act",
+  },
+  "secrets-refs": {
+    spelled: "secrets refs",
+    help: "secrets refs",
+    for: ["person"],
+    class: "act",
+  },
+  "secrets-migrate": {
+    spelled: "secrets migrate",
+    help: "secrets migrate",
+    for: ["person"],
+    class: "act",
+  },
+  "secrets-logins-add": {
+    spelled: "secrets logins add",
+    help: "secrets logins add",
+    for: ["person"],
+    class: "act",
+  },
+  "secrets-logins-edit": {
+    spelled: "secrets logins edit",
+    help: "secrets logins edit",
+    for: ["person"],
+    class: "act",
+  },
+  "secrets-logins-remove": {
+    spelled: "secrets logins remove",
+    help: "secrets logins remove",
+    for: ["person"],
+    class: "act",
+  },
+  "secrets-logins-list": {
+    spelled: "secrets logins list",
+    help: "secrets logins list",
+    for: ["person"],
+    class: "act",
+  },
+  "secrets-approve": {
+    spelled: "secrets approve",
+    help: "secrets approve",
+    for: ["person"],
+    class: "act",
+  },
+  "secrets-log": {
+    spelled: "secrets log",
+    help: "secrets log",
     for: ["person"],
     class: "act",
   },

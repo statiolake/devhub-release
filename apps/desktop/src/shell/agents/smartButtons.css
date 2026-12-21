@@ -232,7 +232,7 @@
 
 .smart-buttons-menu {
   position: absolute;
-  z-index: var(--z-menu);
+  z-index: var(--z-pane-menu);
   right: 0;
   bottom: calc(100% + var(--space-1));
   width: 260px;
@@ -252,12 +252,4 @@
   right: auto;
   left: 0;
   transform-origin: 0 100%;
-}
-
-/* The menu's heading: on the float's left line, as its rows' glyph boxes. */
-.smart-buttons-menu-intro {
-  padding: var(--space-1) var(--space-2);
-  color: var(--secondary);
-  font-size: var(--text-caption);
-  line-height: var(--leading-tight);
 }

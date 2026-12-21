@@ -149,7 +149,7 @@ export interface PtyPlan {
  * it here.
  */
 export function terminalEnvironment(
-	base: Readonly<Record<string, string | undefined>> = process.env,
+	base: Readonly<Record<string, string | undefined>>,
 ): Record<string, string | undefined> {
 	const env: Record<string, string | undefined> = { ...base };
 	delete env.TMUX;

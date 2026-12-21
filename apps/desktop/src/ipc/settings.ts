@@ -17,6 +17,7 @@ export const SETTINGS_SCHEMA_VERSION = 1 as const;
 
 import type { CliStart } from "../model/cliDefaults.js";
 import type { KeybindingSpec } from "../model/keybindings.js";
+import type { SshKeyEntry } from "../model/sshKeys.js";
 import type { ExtensionsSettingsApi } from "./extensions.js";
 import type { TrustSettingsApi } from "./trust.js";
 import type { WebSignInApi } from "./web.js";
@@ -40,8 +41,8 @@ export interface SettingsAgentProfileWire {
 	readonly command: string;
 	readonly args: readonly string[];
 	readonly env: Record<string, string>;
-	/** `secrets`: variable → the secret store's name for its value; edited in the TOML. */
-	readonly secrets: Record<string, string>;
+	/** `secret_env`: variable → its secret reference (`devhub://…`, `op://…`); edited in the TOML. */
+	readonly secretEnv: Record<string, string>;
 	/** `hidden`: kept out of the person's agent-start pickers and menus. */
 	readonly hidden: boolean;
 	/** `description`: what it is good and bad at ("" for none), for the orchestrator. */
@@ -110,6 +111,7 @@ export interface SettingsGeneralWire {
 export interface SettingsRuntimeConfigWire {
 	readonly shell: string;
 	readonly git: string;
+	readonly op: string;
 	readonly tmuxSocketName: string;
 	readonly tmuxArgs: readonly string[];
 }
@@ -240,9 +242,15 @@ export interface SettingsConfigWire {
 		readonly enabled: boolean;
 		readonly model: VoiceModelId;
 	};
-	/** `[browser]`: which containers the built-in browser offers. */
+	/** `[browser]`: what every Agent may do with the built-in browser until the person changes its own (`model/browserAccess.ts`). */
 	readonly browser: {
-		readonly mode: "full" | "secret" | "off";
+		readonly agentAccess: readonly (
+			| "full_session"
+			| "private"
+			| "send_files"
+			| "receive_files"
+			| "fill_logins"
+		)[];
 	};
 	/**
 	 * `[web]`: the page for a phone (`docs/web-ui.md`). Carried so that a save
@@ -256,18 +264,38 @@ export interface SettingsConfigWire {
 	};
 	/**
 	 * `[claude]`: the Claude billing order, the API backend and the API spend (`docs/claude-billing.md`).
-	 * Names where keys are, never a key.
+	 * Names keys by their references, never a key.
 	 */
 	readonly claude: {
 		readonly api_switch: boolean;
 		readonly api_before_extra_usage: boolean;
 		readonly api_switch_weekly_percent: number;
 		readonly api_switch_five_hour: "ask" | "auto" | "never";
-		readonly api_key_secret: string | undefined;
-		readonly api_key_env: string | undefined;
 		readonly api_monthly_limit_usd: number;
 		readonly accounts: readonly string[];
 		readonly api_keys: readonly string[];
+	};
+	/**
+	 * `[secrets]` (`docs/secrets.md`): references, never a value; edited in
+	 * the TOML. `agentAccess`, the grants beside the browser's every Agent
+	 * starts at, is set on the General screen with the browser's.
+	 */
+	readonly secrets: {
+		readonly forAgents: readonly string[];
+		readonly rememberUntilQuit: readonly string[];
+		readonly agentAccess: readonly "secrets_for_programs"[];
+	};
+	/** `[credentials]` (`docs/secrets.md`): where logins are found; edited in the TOML. */
+	readonly credentials: { readonly sources: readonly string[] };
+	/**
+	 * `[ssh]` (`docs/secrets.md`, "SSH"): references and paths, never a
+	 * value. `keys` (`[[ssh.keys]]`) is edited in the TOML; `agent`, the
+	 * person's ssh-agent DevHub's own ssh passes through to, on the General
+	 * screen.
+	 */
+	readonly ssh: {
+		readonly keys: readonly SshKeyEntry[];
+		readonly agent: string | undefined;
 	};
 	readonly keybindings: SettingsKeybindingsWire;
 	readonly workspaceSources: readonly SettingsWorkspaceSourceWire[];
@@ -284,6 +312,8 @@ export interface SettingsConfigWire {
 		readonly effort: string | undefined;
 		/** `env`: every orchestrator session's environment. */
 		readonly env: Readonly<Record<string, string>>;
+		/** `secret_env`: its variables given by secret reference; edited in the TOML. */
+		readonly secretEnv: Readonly<Record<string, string>>;
 		/** `[orchestrator.purposes]`: the profiles of each purpose (`PURPOSES`, `model/orchestratorSettings.ts`), by priority. */
 		readonly purposes: Readonly<
 			Partial<
@@ -444,6 +474,8 @@ export function executableMissingMessage(
 export interface SettingsResolvedRuntimeConfigWire {
 	readonly shell: SettingsResolvedRuntimeWire;
 	readonly git: SettingsResolvedRuntimeWire;
+	/** The 1Password CLI: optional, so not in `SettingsRuntimeHealthWire`. */
+	readonly op: SettingsResolvedRuntimeWire;
 	readonly tmux: SettingsResolvedRuntimeWire;
 }
 
@@ -543,6 +575,8 @@ export type SettingsDiagnosticCodeWire =
 	| "unknown_action"
 	| "invalid_environment_key"
 	| "invalid_profile_secret"
+	| "invalid_secret_reference"
+	| "invalid_ssh"
 	| "plaintext_secret"
 	| "plaintext_mark_in_file"
 	| "conflict"
@@ -556,6 +590,8 @@ export interface SettingsDiagnosticWire {
 	readonly path?: string;
 	/** Where a moved key went, when it is one. */
 	readonly hint?: string;
+	/** What a read left out for it, when wider than `path` (a profile whole). */
+	readonly entry?: string;
 	readonly line?: number;
 	readonly column?: number;
 }
@@ -569,6 +605,12 @@ export interface SettingsSnapshotWire {
 	readonly diagnostics: SettingsDiagnosticsWire;
 	/** The last external read that did not parse, if the file is broken now. */
 	readonly diagnostic?: SettingsDiagnosticWire;
+	/**
+	 * The entries of the file DevHub runs without, each with its key and why;
+	 * every other entry is in `config`. While there are any, a write to the
+	 * file is refused (it would lose them).
+	 */
+	readonly leftOut: readonly SettingsDiagnosticWire[];
 }
 
 export interface SettingsSaveRequestWire {

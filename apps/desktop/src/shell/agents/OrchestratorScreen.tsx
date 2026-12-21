@@ -64,6 +64,8 @@ import {
 } from "../components/StatusMark";
 import { useAgentsPart } from "./AgentsContext";
 import { shellBridge } from "../window/bridge";
+import { usePageDrop } from "../pageDrops/registry";
+import { agentDrop } from "../pageDrops/agentDrop";
 import { commandLineRun, runCommandLine } from "../window/runCommandLine";
 import { focusIsOurs, useNavStack } from "./navStack";
 import {
@@ -73,8 +75,8 @@ import {
   urlMenu,
 } from "../conversation/linkMenu";
 import { commandById, type CommandId } from "../../model/commands";
+import { NO_VISUAL_SHOWN } from "../../model/escalationVisuals";
 import { RichText, type ThreadPlaces } from "./orchestratorRichText";
-import { splitAttachments } from "../../model/escalationAttachments";
 import { whatStands } from "../../model/forMaster";
 import { screenerLine } from "../../model/ruleCards";
 import { withinLightbox } from "../conversation/Lightbox";
@@ -187,6 +189,16 @@ export function OrchestratorBoard({
 }) {
   const board = useAgentsPart("board");
   const reportFailure = useAgentsPart("reportFailure");
+  // A drop on the board's page goes as on an Agent's: files from the OS
+  // asked about first, a copy made in the Workspace of the task whose
+  // composer takes it (`pageDrops/agentDrop.ts`, `DropInput.workspaceId`).
+  usePageDrop(
+    agentDrop({
+      workspaceId: undefined,
+      place: (workspace, paths, canAttach) =>
+        shellBridge().placeDroppedFiles(workspace, paths, canAttach),
+    }),
+  );
   // What a finished task left in the pane's memory goes as the board stops
   // showing it; main is told the unsent answers that are left, and the
   // person is told of every answer that went with its task, its words
@@ -1756,8 +1768,9 @@ function GraphPopover({
   readonly children: ReactNode;
 }) {
   const box = useRef<HTMLDivElement>(null);
-  // Over every region drawn over the board: `--z-popover` in the one
-  // stacking order, since no region isolates its content.
+  // Over every region drawn over the board: `--z-pane-popover` in the one
+  // stacking order, since no pane's region isolates its content; under the
+  // status bar and the Sidebar, which are layers over every pane.
   // Its scroll — the popover is the one thing in it that scrolls — as the
   // entry left it: Back and Forward put it back.
   useLayoutEffect(() => {
@@ -2494,6 +2507,7 @@ function TaskDetails({
       <PopoverFoot
         task={task}
         question={undefined}
+        workspaceId={first?.id}
         entries={taskEntryButtons(task, offers, reportFailure)}
         onAnswered={noAnswer}
       />
@@ -2838,6 +2852,7 @@ function QuestionDetails({
             markdown={question!.question.markdown}
             places={places}
             linkTarget={links(question!.agentId)}
+            noVisualAppropriate={question!.noVisualAppropriate === true}
           />
         }
         refs={
@@ -2887,6 +2902,7 @@ function QuestionDetails({
         }
         task={task}
         question={question}
+        workspaceId={links(question?.agentId)?.workspaceId}
         entries={taskEntryButtons(task, offers, reportFailure)}
         {...(subject?.gone === undefined ? {} : { gone: subject.gone })}
         {...(trouble === undefined ? {} : { actions: troubleActions(trouble) })}
@@ -3203,7 +3219,11 @@ const TaskView = memo(function TaskView({
             {/* Under each, as an escalation's answer is under it: its
                 special actions as quick replies, over the task's bar. */}
             {(report) => (
-              <TaskComposer task={task} actions={troubleActions(report)} />
+              <TaskComposer
+                task={task}
+                actions={troubleActions(report)}
+                workspaceId={links()?.workspaceId}
+              />
             )}
           </Troubles>
         )}
@@ -3236,12 +3256,14 @@ const TaskView = memo(function TaskView({
                 markdown={one.question.markdown}
                 places={places}
                 linkTarget={links(one.agentId)}
+                noVisualAppropriate={one.noVisualAppropriate === true}
               />
             }
           >
             <TaskComposer
               key={one.id}
               question={one}
+              workspaceId={links(one.agentId)?.workspaceId}
               {...(subject?.gone === undefined ? {} : { gone: subject.gone })}
               onAnswered={onAnswered}
               onSettled={settled}
@@ -3271,31 +3293,36 @@ const TaskView = memo(function TaskView({
 });
 
 /**
- * A question's body: its Markdown by the conversation's renderer, and its
- * `## 添付` pictures as the conversation draws a message's attachments.
+ * A question's body: its Markdown by the conversation's renderer, its
+ * pictures drawn where the body places them. An escalation from before
+ * every attachment had to be placed ends with a `## 添付` section of them:
+ * ordinary Markdown, drawn as such, under that heading.
  */
 function QuestionBody({
   markdown,
   places,
   linkTarget,
+  noVisualAppropriate = false,
 }: {
   readonly markdown: string;
   readonly places: ThreadPlaces;
   /** Where its links open: its task's Workspace (`taskLinkTarget`). */
   readonly linkTarget: LinkTarget | undefined;
+  /** Raised with `--no-visual-appropriate`: said over the body. */
+  readonly noVisualAppropriate?: boolean;
 }) {
-  const { body, attachments } = useMemo(
-    () => splitAttachments(markdown),
-    [markdown],
-  );
   return (
-    <RichText
-      source={body}
-      cwd={places.bases[0]}
-      places={places}
-      attachments={attachments}
-      {...(linkTarget === undefined ? {} : { linkTarget })}
-    />
+    <>
+      {noVisualAppropriate ? (
+        <p className="orchestrator-no-visual">{NO_VISUAL_SHOWN}</p>
+      ) : null}
+      <RichText
+        source={markdown}
+        cwd={places.bases[0]}
+        places={places}
+        {...(linkTarget === undefined ? {} : { linkTarget })}
+      />
+    </>
   );
 }
 

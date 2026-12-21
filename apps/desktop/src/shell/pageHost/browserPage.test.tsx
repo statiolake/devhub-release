@@ -65,7 +65,6 @@ function pageHostWith(
   activeTab: number,
 ): PageHostWire {
   const browser = {
-    mode: "full",
     holder: "person",
     operated: false,
     connections: 0,
@@ -303,5 +302,176 @@ describe("a question about a link to another app", () => {
       { kind: "answer-prompt", id: 7, allow: false, remember: false },
       { kind: "answer-prompt", id: 7, allow: true, remember: false },
     ]);
+  });
+});
+
+describe("a question about a site's download", () => {
+  it("asks whether the site may download, naming the file, with 許可しない, このサイトを常に許可 and 今回だけ許可", async () => {
+    const first = pageHostWith([1], 1);
+    const { bridge, acts } = port({
+      ...first,
+      browser: {
+        ...first.browser,
+        prompt: {
+          id: 9,
+          kind: "permission",
+          origin: "https://files.example.com",
+          permission: "download",
+          file: "report.pdf",
+          keepable: true,
+        },
+      } as BrowserChromeWire,
+    });
+    const drawn = render(draw(bridge, 1, true));
+    await act(() => Promise.resolve());
+    const question = drawn.getByRole("alert");
+    expect(question.textContent).toContain(
+      "files.example.com からのダウンロードを許可しますか？",
+    );
+    expect(question.textContent).toContain("report.pdf");
+    act(() => drawn.getByRole("button", { name: "許可しない" }).click());
+    act(() =>
+      drawn.getByRole("button", { name: "このサイトを常に許可" }).click(),
+    );
+    act(() => drawn.getByRole("button", { name: "今回だけ許可" }).click());
+    expect(acts.filter((one) => one.kind === "answer-prompt")).toEqual([
+      { kind: "answer-prompt", id: 9, allow: false, remember: false },
+      { kind: "answer-prompt", id: 9, allow: true, remember: true },
+      { kind: "answer-prompt", id: 9, allow: true, remember: false },
+    ]);
+  });
+
+  it("offers nothing for good where nothing is kept (a page on no site, a secret container)", async () => {
+    const first = pageHostWith([1], 1);
+    const { bridge } = port({
+      ...first,
+      browser: {
+        ...first.browser,
+        prompt: {
+          id: 3,
+          kind: "permission",
+          origin: "",
+          permission: "download",
+          keepable: false,
+        },
+      } as BrowserChromeWire,
+    });
+    const drawn = render(draw(bridge, 1, true));
+    await act(() => Promise.resolve());
+    expect(drawn.getByRole("alert").textContent).toContain(
+      "このページからのダウンロードを許可しますか？",
+    );
+    expect(
+      drawn.queryByRole("button", { name: "このサイトを常に許可" }),
+    ).toBeNull();
+  });
+});
+
+describe("a page's own dialog", () => {
+  it("asks a confirm in the question float, naming the site, its words and the Agent whose page it is", async () => {
+    const first = pageHostWith([1], 1);
+    const { bridge, acts } = port({
+      ...first,
+      browser: {
+        ...first.browser,
+        prompt: {
+          id: 11,
+          kind: "dialog",
+          dialogType: "confirm",
+          origin: "https://app.example.com",
+          message: "この項目を削除しますか？",
+          agent: "alice",
+        },
+      } as BrowserChromeWire,
+    });
+    const drawn = render(draw(bridge, 1, true));
+    await act(() => Promise.resolve());
+    const question = drawn.getByRole("alert");
+    expect(question.textContent).toContain(
+      "app.example.com のページからのメッセージ",
+    );
+    expect(question.textContent).toContain("この項目を削除しますか？");
+    expect(question.textContent).toContain("alice が操作中のページです。");
+    act(() => drawn.getByRole("button", { name: "キャンセル" }).click());
+    act(() => drawn.getByRole("button", { name: "OK" }).click());
+    expect(acts.filter((one) => one.kind === "answer-prompt")).toEqual([
+      { kind: "answer-prompt", id: 11, allow: false, remember: false },
+      { kind: "answer-prompt", id: 11, allow: true, remember: false },
+    ]);
+  });
+
+  it("answers a prompt with what the field holds, its default at first", async () => {
+    const first = pageHostWith([1], 1);
+    const { bridge, acts } = port({
+      ...first,
+      browser: {
+        ...first.browser,
+        prompt: {
+          id: 12,
+          kind: "dialog",
+          dialogType: "prompt",
+          origin: "https://app.example.com",
+          message: "名前は？",
+          defaultText: "alice",
+        },
+      } as BrowserChromeWire,
+    });
+    const drawn = render(draw(bridge, 1, true));
+    await act(() => Promise.resolve());
+    expect(drawn.getByRole("textbox", { name: "ページへの入力" })).toHaveValue(
+      "alice",
+    );
+    act(() => drawn.getByRole("button", { name: "OK" }).click());
+    expect(acts.filter((one) => one.kind === "answer-prompt")).toEqual([
+      {
+        kind: "answer-prompt",
+        id: 12,
+        allow: true,
+        remember: false,
+        text: "alice",
+      },
+    ]);
+  });
+
+  it("has OK alone for an alert, and とどまる and 離れる for a page asking to stay", async () => {
+    const first = pageHostWith([1], 1);
+    const alert = port({
+      ...first,
+      browser: {
+        ...first.browser,
+        prompt: {
+          id: 13,
+          kind: "dialog",
+          dialogType: "alert",
+          origin: "https://app.example.com",
+          message: "保存しました",
+        },
+      } as BrowserChromeWire,
+    });
+    const drawn = render(draw(alert.bridge, 1, true));
+    await act(() => Promise.resolve());
+    expect(drawn.queryByRole("button", { name: "キャンセル" })).toBeNull();
+    expect(drawn.getByRole("button", { name: "OK" })).toBeInTheDocument();
+    cleanup();
+    const leaving = port({
+      ...first,
+      browser: {
+        ...first.browser,
+        prompt: {
+          id: 14,
+          kind: "dialog",
+          dialogType: "beforeunload",
+          origin: "https://app.example.com",
+          message: "",
+        },
+      } as BrowserChromeWire,
+    });
+    const again = render(draw(leaving.bridge, 1, true));
+    await act(() => Promise.resolve());
+    expect(again.getByRole("alert").textContent).toContain(
+      "離れる前に確かめるよう求めています",
+    );
+    expect(again.getByRole("button", { name: "とどまる" })).toBeInTheDocument();
+    expect(again.getByRole("button", { name: "離れる" })).toBeInTheDocument();
   });
 });

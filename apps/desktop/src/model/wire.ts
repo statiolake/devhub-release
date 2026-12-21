@@ -871,6 +871,54 @@ export function settingsRefused(
   );
 }
 
+/**
+ * Why an entry of `settings.toml` was left out, in a few words: the Settings
+ * window and `devhub --tell settings check` say the rule in full.
+ */
+function leftOutReason(diagnostic: ConfigDiagnostic): string {
+  const said =
+    diagnostic.code === "unknown_key"
+      ? "DevHub が知らないキーです"
+      : diagnostic.code === "invalid_type"
+        ? "値の種類が違います"
+        : diagnostic.code === "missing_required_field"
+          ? "必須のキーがありません"
+          : "DevHub が受け付けない値です";
+  return diagnostic.hint === undefined
+    ? said
+    : `${said}: ${diagnostic.hint.replace(/[。.]$/u, "")}`;
+}
+
+/**
+ * Entries of `settings.toml` DevHub left out, every other entry of the file
+ * in use: one notice naming each key, why, and what was left out for it
+ * (a profile whole), then that the rest applies and how to see the rules.
+ * A retired key says its own sentences (which keys, why, what to do).
+ */
+export function settingsLeftOut(
+  file: string,
+  problems: readonly ConfigDiagnostic[],
+): AppErrorWire {
+  for (const one of problems)
+    console.error(
+      `[devhub] settings left out: ${file}: ${one.code}${one.path === undefined ? "" : ` at ${one.path}`}`,
+    );
+  const said = problems
+    .map((one) =>
+      one.code === "retired_key" && one.hint !== undefined
+        ? one.hint
+        : `${one.path ?? "ファイル"} を読み取れませんでした（${leftOutReason(one)}）。${one.entry === undefined ? "" : `${one.entry} ごと使いません。`}`,
+    )
+    .join("");
+  return withSummary(
+    withDetail(
+      errorWireAt("settings_refused"),
+      `${file}: ${said}DevHub はこれらだけを使わず、ファイルのほかの設定で動作しています。ファイルは書き換えません。規則は設定ウィンドウで確かめられます。`,
+    ),
+    "DevHub の設定ファイルに使えない項目があります。",
+  );
+}
+
 export function withDetail(error: AppErrorWire, detail: string): AppErrorWire {
   return detail.length === 0
     ? error

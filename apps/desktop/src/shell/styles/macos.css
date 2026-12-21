@@ -1909,8 +1909,10 @@ summary:has(> .mac-twisty)::-webkit-details-marker {
 }
 
 /* The buttons' ring sits against their edge here, with no gap. */
-/* The cookie import's sheet (`picker/CookieImport.tsx`): the trust
-   review's checkbox rows under a filter, the list scrolling in the sheet. */
+/* The import's sheet (`picker/CookieImport.tsx`): the trust review's rows
+   under a filter, the list scrolling in the sheet. The list is one grid —
+   the site, then a column for each kind — and each row and the header a
+   subgrid of it, so the boxes line up down the columns. */
 .cookie-import-tools {
   display: flex;
   align-items: center;
@@ -1924,10 +1926,43 @@ summary:has(> .mac-twisty)::-webkit-details-marker {
 }
 
 .cookie-import-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-content: start;
   max-height: 50vh;
 }
 
+.cookie-import-head,
+.cookie-import-row {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  column-gap: var(--space-4);
+}
+
+/* The header stays over the rows as they scroll, on the sheet's ground. */
+.cookie-import-head {
+  position: sticky;
+  z-index: var(--z-sticky);
+  top: 0;
+  padding: var(--space-1) var(--space-3);
+  background: var(--raised);
+  color: var(--secondary);
+}
+
+.cookie-import-cell {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.cookie-import-none {
+  color: var(--tertiary);
+}
+
 .cookie-import-empty {
+  grid-column: 1 / -1;
   padding: var(--space-2) var(--space-3);
   color: var(--secondary);
 }
@@ -2331,6 +2366,15 @@ summary:has(> .mac-twisty)::-webkit-details-marker {
   padding-left: var(--space-4);
   color: var(--tertiary);
   font-size: var(--text-caption);
+}
+
+/* A menu's heading (`CheckMenuIntro`): what its rows are of, on the
+   menu's left line, as its rows' glyph boxes. */
+.mac-menu-intro {
+  padding: var(--space-1) var(--space-2);
+  color: var(--secondary);
+  font-size: var(--text-caption);
+  line-height: var(--leading-tight);
 }
 
 .mac-menu > hr {

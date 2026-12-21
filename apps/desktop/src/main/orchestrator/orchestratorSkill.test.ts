@@ -10,14 +10,14 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { GUI_AGENT_INSTRUCTIONS } from "../agent/conversation/linkInstructions.js";
+import { guiAgentInstructions } from "../agent/conversation/linkInstructions.js";
 import {
 	codexDevhubInstructions,
 	codexGuiInstructions,
 	devhubSkillPaths,
 	withDevhubSkill,
 } from "../agent/devhubSkill.js";
-import { charterFor, ORCHESTRATOR_CHARTER } from "./orchestratorCharter.js";
+import { charterFor } from "./orchestratorCharter.js";
 import {
 	charterDirectory,
 	codexOrchestratorInstructions,
@@ -35,6 +35,8 @@ import {
 const userData = "/Users/d/Library/Application Support/DevHub";
 const devhub = devhubSkillPaths(userData);
 const skill = orchestratorSkillPaths(userData);
+/** The fork's charter, naming the launcher `/devhub` names. */
+const ORCHESTRATOR_CHARTER = charterFor("fork", devhub.cli);
 /** The skill as a launch takes it, writing its charters into a scratch directory. */
 const charters = mkdtempSync(join(tmpdir(), "dh-orch-charters-"));
 const launch = { ...skill, charterDirectory: charters };
@@ -50,6 +52,7 @@ describe("the /devhub-orchestrator skill", () => {
 		expect(skill).toEqual({
 			root: `${userData}/devhub/orchestrator-skill`,
 			skillFile: `${userData}/devhub/orchestrator-skill/.claude/skills/devhub-orchestrator/SKILL.md`,
+			cli: devhub.cli,
 		});
 		expect(skill.root).not.toBe(devhub.root);
 	});
@@ -58,8 +61,8 @@ describe("the /devhub-orchestrator skill", () => {
 		scratch = mkdtempSync(join(tmpdir(), "dh-orch-skill-"));
 		const paths = orchestratorSkillPaths(scratch);
 		const cli = devhubSkillPaths(scratch).cli;
-		writeOrchestratorSkill(paths, cli);
-		writeOrchestratorSkill(paths, cli);
+		writeOrchestratorSkill(paths);
+		writeOrchestratorSkill(paths);
 		const written = readFileSync(paths.skillFile, "utf8");
 		expect(written).toBe(orchestratorSkillText(cli));
 		expect(orchestratorSkillAnswer(scratch)).toEqual({
@@ -246,7 +249,7 @@ describe("the /devhub-orchestrator skill", () => {
 		expect(fileOf()).toBe(fork);
 		const gate = fileOf("gate");
 		expect(gate).not.toBe(fork);
-		expect(readFileSync(gate, "utf8")).toBe(charterFor("gate"));
+		expect(readFileSync(gate, "utf8")).toBe(charterFor("gate", devhub.cli));
 		// A file of that name that does not hold that text is replaced.
 		writeFileSync(fork, "tampered");
 		expect(writeCharter(charterDirectory(scratch), ORCHESTRATOR_CHARTER)).toBe(
@@ -346,7 +349,7 @@ describe("the /devhub-orchestrator skill", () => {
 		const codex = { kind: "codex" as const, args: ["app-server"] };
 		expect(withOrchestratorSkill(codex, launch)).toBe(codex);
 		expect(codexGuiInstructions(devhub)).toBe(
-			`${codexDevhubInstructions(devhub)}\n\n${GUI_AGENT_INSTRUCTIONS}`,
+			`${codexDevhubInstructions(devhub)}\n\n${guiAgentInstructions(devhub.cli)}`,
 		);
 		expect(codexGuiInstructions(devhub)).not.toContain(skill.skillFile);
 	});
@@ -359,7 +362,7 @@ describe("the /devhub-orchestrator skill", () => {
 			[
 				codexDevhubInstructions(devhub),
 				codexOrchestratorInstructions(skill),
-				GUI_AGENT_INSTRUCTIONS,
+				guiAgentInstructions(devhub.cli),
 			].join("\n\n"),
 		);
 		expect(codexOrchestratorInstructions(skill)).toContain(skill.skillFile);

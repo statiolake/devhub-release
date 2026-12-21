@@ -19,6 +19,7 @@
  */
 
 import type { CliDefaults, CliSetting } from "../model/cliDefaults.js";
+import type { GoalRequest } from "../model/goal.js";
 import type { AgentProfileChoice } from "../model/profileChoices.js";
 import type {
 	ConversationEvent,
@@ -145,6 +146,8 @@ export type ConversationCommandWire =
 	  }
 	/** Ask about the MCP servers, or do one of a server's `McpServer.actions` but `sign-in`. */
 	| { readonly kind: "mcp"; readonly request: McpRequestWire }
+	/** Set, pause, resume or clear the Agent's goal, as `SessionFacts.goals` allows (`model/goal.ts`). */
+	| { readonly kind: "goal"; readonly request: GoalRequest }
 	/**
 	 * Nothing is to be written after the usage limit the Agent stopped at
 	 * (`Transcript.limitResume`'s Cancel), or its failure has been read (Dismiss).
@@ -312,6 +315,12 @@ export interface ConversationApi {
 	 * answers is in `Transcript.mcp`.
 	 */
 	mcp(agentId: string, request: McpRequestWire): Promise<void>;
+	/**
+	 * Ask the Agent's CLI to set, pause, resume or clear its goal. Resolves
+	 * once the request is written, whatever the turn is doing; the goal as the
+	 * CLI then holds it is `Transcript.goal`.
+	 */
+	goal(agentId: string, request: GoalRequest): Promise<void>;
 	/**
 	 * Sign in to one of the Agent's MCP servers: its CLI's own `mcp login`,
 	 * run on the Agent's machine and shown in `Transcript.mcpSignIn`.

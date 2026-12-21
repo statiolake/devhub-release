@@ -30,6 +30,7 @@ import {
 	noteRateHeaders,
 } from "./githubHttp.js";
 import { gitHubRest, repoPath, type GitHubRest } from "./githubRest.js";
+import { withPathShortfall } from "./loginEnvironment.js";
 
 /**
  * A workspace's checked-out branch, as GitHub names the things it is about.
@@ -270,7 +271,7 @@ function runGh(
 				kind: "unrunnable",
 				reason:
 					error.code === "ENOENT"
-						? "there is no `gh` on DevHub's PATH"
+						? withPathShortfall("there is no `gh` on DevHub's PATH")
 						: error.message,
 			});
 		});

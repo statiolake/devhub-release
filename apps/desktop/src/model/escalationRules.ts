@@ -32,6 +32,8 @@
  */
 
 import {
+  ASKED_KIND_FLAG,
+  ASKED_KINDS,
   EscalationError,
   KIND_CARDS,
   answerEscalation,
@@ -54,6 +56,7 @@ import {
   type Escalation,
   type EscalationCondition,
   type EscalationKind,
+  type AskedKind,
   type NewEscalation,
 } from "./escalations.js";
 import { RAISE_NEW } from "./ruleCards.js";
@@ -155,6 +158,12 @@ export function raiseEscalation(
 export interface WordsChanges {
   readonly title?: string;
   readonly markdown?: string;
+  /**
+   * With `markdown`: whether the new body is raised with
+   * `--no-visual-appropriate` (`Escalation.noVisualAppropriate`), set or
+   * cleared with it. Without `markdown`, as it was.
+   */
+  readonly noVisualAppropriate?: boolean;
 }
 
 /**
@@ -211,6 +220,60 @@ export function howToReword(one: Escalation): string {
 }
 
 /**
+ * What raising withdrawn escalation `one` again as a new one takes, said
+ * to its raiser after the notice (`OrchestratorService.#tellRaiser`):
+ * every flag it carried, named again (nothing is carried: `RAISE_NEW`),
+ * and the rules `escalation new` would refuse this one by, read from the
+ * same facts the refusals read (`ruledKinds` through the card's own
+ * buttons, `CONTACT_RULE`), so one retry is enough
+ * (statiolake/project-items#387). `agents`: its task's agents now. The
+ * leader's (`report_withdrawn`) is raised again by a leader turn, an
+ * agent, so on a task with agents it names its contact; a member's is
+ * itself by default. Empty for what `escalation new` does not raise
+ * (`task done`'s, DevHub's).
+ */
+export function reattachWords(
+  one: Escalation,
+  agents: readonly { readonly agentId: string; readonly name: string }[],
+): string {
+  if (one.origin === "devhub") return "";
+  if (!(ASKED_KINDS as readonly string[]).includes(one.kind)) return "";
+  const kind = one.kind as AskedKind;
+  const flags: string[] = [];
+  if (one.step !== undefined) flags.push(`--step ${one.step}`);
+  if (one.suppress !== undefined)
+    flags.push(
+      `--event ${one.suppress.event}${one.suppress.subject === "" ? "" : ` --pr ${one.suppress.subject}`}`,
+    );
+  const own = KIND_CARDS[kind].options;
+  if (own === undefined)
+    for (const option of one.question.options ?? [])
+      flags.push(`--option ${JSON.stringify(option)}`);
+  for (const link of one.links) flags.push(`--link ${link}`);
+  const rules: string[] = [];
+  const flag = ASKED_KIND_FLAG[kind];
+  if (own !== undefined && flag !== undefined)
+    rules.push(
+      `${flag} の問いなのでボタンは規則で${own.map((button) => `「${button}」`).join("/")}と決まり、--option は付けません`,
+    );
+  if (one.origin === "leader" && agents.length > 0) {
+    const kept =
+      one.agentId === undefined
+        ? undefined
+        : agents.find((agent) => agent.agentId === one.agentId);
+    if (kept !== undefined) flags.push(`--agent ${kept.agentId}`);
+    rules.push(
+      `%${String(one.taskId)} にはエージェントがいるので、リーダーが上げるときも --agent が要ります${kept === undefined ? ` (${agents.map((agent) => `${agent.agentId} (${agent.name})`).join("、")} のどれか)` : ` (前と同じ ${kept.agentId} (${kept.name}))`}`,
+    );
+  }
+  const named =
+    flags.length === 0
+      ? "題と本文のほかに付け直すフラグはありません"
+      : `付け直すもの: ${flags.join(" ")}`;
+  return `!${String(one.id)} を escalation new で新しく上げるなら、${named}。${rules.map((rule) => `${rule}。`).join("")}`;
+}
+
+/**
  * Who raised escalation `one`, when an agent did and it is known: its
  * draft's raiser, its screening's, else a member's contact (the member
  * asks for itself). Undefined: an outside caller's, or not known.
@@ -264,6 +327,22 @@ export function editDraft(
   by: string | undefined,
   changes: DraftChanges,
 ): { readonly file: TasksFile; readonly escalation: Escalation } {
+  const one = editableDraft(file, id, by);
+  if (changes.title === undefined && changes.markdown === undefined)
+    refuse("escalation edit には --title か --body を付けてください。");
+  return amendDraft(file, one, changes);
+}
+
+/**
+ * Escalation `id`, when `by` may amend its words now (`editDraft`): its
+ * own draft, not held. Refused, saying what works instead, otherwise —
+ * asked before anything is written for a new body (its pictures).
+ */
+export function editableDraft(
+  file: TasksFile,
+  id: number,
+  by: string | undefined,
+): Escalation {
   const one = file.escalations.find((each) => each.id === id);
   if (one === undefined)
     refuse(
@@ -289,13 +368,27 @@ export function editDraft(
     refuse(
       `!${String(id)} は ${one.draft?.by === undefined ? OUTSIDE_RAISER : one.draft.by} の下書きです。直せるのは上げた本人だけです。${one.origin === "member" ? `リーダーはメンバーのエスカレーションの文面を直しません: agent send で本人に直すべき点を伝えてください (本人が escalation edit ${String(id)} で直します)。` : ""}`,
     );
-  if (changes.title === undefined && changes.markdown === undefined)
-    refuse("escalation edit には --title か --body を付けてください。");
+  return one;
+}
+
+function amendDraft(
+  file: TasksFile,
+  one: Escalation,
+  changes: DraftChanges,
+): { readonly file: TasksFile; readonly escalation: Escalation } {
+  const id = one.id;
   const words = amendedWords(one, changes);
+  const { noVisualAppropriate: _was, ...rest } = one;
+  void _was;
+  const noVisual =
+    changes.markdown === undefined
+      ? one.noVisualAppropriate === true
+      : changes.noVisualAppropriate === true;
   const edited: Escalation = {
-    ...one,
+    ...rest,
     title: words.title,
     question: { ...one.question, markdown: words.markdown },
+    ...(noVisual ? { noVisualAppropriate: true as const } : {}),
   };
   return {
     file: {
@@ -556,6 +649,10 @@ export function reraiseRequest(file: TasksFile, id: number): NewEscalation {
     ...(old.step === undefined ? {} : { step: old.step }),
     ...(old.suppress === undefined ? {} : { suppress: old.suppress }),
     ...(old.agentId === undefined ? {} : { agentId: old.agentId }),
+    // Its words as they were: so is its raiser's word on a visual.
+    ...(old.noVisualAppropriate === true
+      ? { noVisualAppropriate: true as const }
+      : {}),
     // Its buttons as they were raised: a question's own, a kind's card's.
     ...(old.question.options === undefined
       ? {}

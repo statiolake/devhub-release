@@ -879,6 +879,9 @@ export class EditorController {
       anomaly: (text) => {
         this.reportRaw("拡張機能との通信で問題が起きました。", text);
       },
+      report: (notice) => {
+        this.report(notice);
+      },
       changed: () => {
         this.semantic.refresh();
         this.refreshLspInfo();

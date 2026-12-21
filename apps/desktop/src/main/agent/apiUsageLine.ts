@@ -8,15 +8,25 @@
 
 import type { ApiUsageLineWire, RegisterKeyWire } from "../../ipc/contract.js";
 import type { ApiCreditWire } from "../../ipc/tokenUsage.js";
+import { parseSecretRef } from "../../model/secretRef.js";
 
-export const DEFAULT_API_KEY_SECRET = "anthropic-api-key";
+/** Where the key is stored when `[claude] api_keys` names none DevHub stores. */
+export const DEFAULT_API_KEY = "devhub://local/anthropic-api-key";
 
-/** How to put the API key in DevHub's secret store, for this platform. */
+/**
+ * How to put the API key in DevHub's secret store, for this platform: under
+ * `apiKey` (the first of `[claude] api_keys`) when it is one of DevHub's
+ * references, else under `DEFAULT_API_KEY`.
+ */
 export function registerKey(
-	secret: string | undefined,
+	apiKey: string | undefined,
 	platform: NodeJS.Platform,
 ): RegisterKeyWire {
-	const name = secret ?? DEFAULT_API_KEY_SECRET;
+	const parsed = apiKey === undefined ? undefined : parseSecretRef(apiKey);
+	const name =
+		parsed !== undefined && !("problem" in parsed) && parsed.scheme === "devhub"
+			? parsed.uri
+			: DEFAULT_API_KEY;
 	const mac = platform === "darwin";
 	return {
 		command: mac
@@ -26,6 +36,9 @@ export function registerKey(
 		...(mac ? {} : { stdin: true }),
 		console: "Console > Settings > API keys",
 		consoleUrl: "https://platform.claude.com/settings/keys",
+		...(apiKey === undefined
+			? { setting: `api_keys = [${JSON.stringify(name)}]` }
+			: {}),
 	};
 }
 
@@ -34,7 +47,8 @@ export interface ApiLineFacts {
 	readonly apiSwitch: boolean;
 	/** Whether the API key can be read (`KeyProbe`): undefined, none named. */
 	readonly keyRegistered: boolean | undefined;
-	readonly apiKeySecret: string | undefined;
+	/** The first of `[claude] api_keys`, as written: undefined, none listed. */
+	readonly apiKey: string | undefined;
 	readonly limitUsd: number;
 	readonly credit: ApiCreditWire;
 	readonly platform: NodeJS.Platform;
@@ -47,7 +61,7 @@ export function apiUsageLine(
 	if (facts.keyRegistered !== true)
 		return {
 			kind: "no-api-key",
-			register: registerKey(facts.apiKeySecret, facts.platform),
+			register: registerKey(facts.apiKey, facts.platform),
 		};
 	if (!(facts.limitUsd > 0)) return { kind: "limit-zero" };
 	if (facts.credit.exhausted !== undefined)

@@ -2,10 +2,10 @@
 
 A Claude Agent in DevHub is one Agent with two backends:
 
-| backend             | what runs                                                                                                                                            | billed to                                                                          |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
-| **CLI** (as always) | the Claude CLI in stream-json `-p` mode, signed in to the plan                                                                                       | the plan's subscription: its 5-hour and weekly windows, then its extra usage if on |
-| **Agent SDK**       | the public [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk)'s `query()`, with the API key from DevHub's secret store | the linked Claude Console organization, as **Agent SDK usage**                     |
+| backend             | what runs                                                                                                                                   | billed to                                                                          |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| **CLI** (as always) | the Claude CLI in stream-json `-p` mode, signed in to the plan                                                                              | the plan's subscription: its 5-hour and weekly windows, then its extra usage if on |
+| **Agent SDK**       | the public [Claude Agent SDK](https://www.npmjs.com/package/@anthropic-ai/claude-agent-sdk)'s `query()`, with the API key its settings name | the linked Claude Console organization, as **Agent SDK usage**                     |
 
 Anthropic's help article on the plans' monthly API credits says they cover
 `claude -p` and the Agent SDK "when you run them yourself with an API key
@@ -41,7 +41,7 @@ of DevHub. Two ways put a session there:
   monthly limit, the bridge's fallback). The notice reads _On the API key until
   Claude's subscription resets_.
 - **The profile** (`billingVia: "profile"`): a Claude profile hands its CLI
-  a key, `secrets = { ANTHROPIC_API_KEY = "<name>" }` (or
+  a key, `secret_env = { ANTHROPIC_API_KEY = "<reference>" }` (or
   `ANTHROPIC_AUTH_TOKEN`, a gateway's token) in `[[agent_profiles]]`. Claude
   Code in `-p` mode bills that key on every turn. It is read off the profile
   the Agent was launched with (its copy, kept from the launch), by the
@@ -183,7 +183,8 @@ DevHub also starts without it.
 
 `devhub --tell secrets set|delete` tells the app at once: the key probe
 forgets its answer, "no credit left" is re-checked, and the Usage popup and
-Settings' _Registered_ redraw. A key added or removed by hand (the Keychain,
+Settings' _Registered_ redraw, and a value kept by
+`[secrets] remember_until_quit` is dropped. A key added or removed by hand (the Keychain,
 the file) is seen within the probe's 30 seconds: the probe is asked every 30
 seconds while `api_switch` is on, and a changed answer redraws.
 
@@ -313,67 +314,76 @@ While an Agent is on the SDK:
 ## Where the key is
 
 Never in `settings.toml`, the dotfiles, DevHub's state, a log, the IPC
-snapshot, an argv or the journal. The settings name the secret; the SDK
-backend's argv says only where it is (`keychain devhub.<name>`, `file
-<path>` or `env <NAME>`), and the bridge reads it once — `/usr/bin/security
-find-generic-password`, the 0600 file, or the variable — into the SDK's
-`env` option only.
+snapshot, an argv or the journal. `[claude] api_keys` names each key by a
+secret reference ([secrets.md](secrets.md)); main resolves the key at the SDK
+backend's start, writes it to a delivery file of its own (0600, in
+`~/.devhub/secrets/`, `placeSecret`), and the backend's argv says only that
+file's path (`--devhub-api-key file <path>`). The bridge reads the file once,
+deletes it, and puts the key in the SDK's `env` option only. DevHub does not
+read an API key from its own environment.
 
 **No key, no switch.** Main checks that the key can be read before it ever
-chooses the SDK backend (`KeyProbe` in `main/agent/apiKeySource.ts`): the
-Keychain item's attributes (`security find-generic-password` without `-w`,
-so no prompt and no key), the 0600 file, or the variable; the answer is kept
-30 s and never holds the key. With none readable, every choice — the weekly
-switch point, a 5-hour stop on `auto`, new sessions, a restart of an Agent
-recorded on API — stays on the subscription (its resume at the reset, or
-extra usage), and **one** notice says so with how to add the key
-(`pbpaste | devhub --tell secrets set anthropic-api-key`), not again until a
-key can be read. On `ask`, 「API で続ける」 is not offered; the question says no
-key is registered and how to add one. Settings and `devhub --tell usage` say
-whether the key is registered: yes or no.
+chooses the SDK backend (`KeyProbe` in `main/agent/apiKeySource.ts`): whether
+the store holds the reference (on macOS the Keychain item's attributes,
+`security find-generic-password` without `-w`, so no prompt and no key;
+elsewhere the 0600 file); the answer is kept 30 s and never holds the key.
+With none readable, every choice — the weekly switch point, a 5-hour stop on
+`auto`, new sessions, a restart of an Agent recorded on API — stays on the
+subscription (its resume at the reset, or extra usage), and **one** notice
+says so with how to add the key
+(`pbpaste | devhub --tell secrets set devhub://local/anthropic-api-key`), not
+again until a key can be read. On `ask`, 「API で続ける」 is not offered; the
+question says no key is registered and how to add one. Settings and
+`devhub --tell usage` say whether the key is registered: yes or no. An
+`op://` reference is not asked of 1Password ahead (that would prompt): it
+counts as readable until reading it fails in this run, and is then not
+readable until the settings change; the notice says what to check in
+1Password, and DevHub's log line of that start has 1Password's reason
+(`docs/secrets.md`, "1Password").
 
-If the bridge still cannot read the key at its launch (a race, a Keychain
-prompt denied or cancelled), it does not exit: it runs the Claude CLI in its
-place, on the same argv and so the same session (`--devhub-cli`), and writes
-an empty file (`--devhub-fallback`, `claude-backend-fallback/<agent>` in the
-user data) that main reads next round: the Agent's record goes, and the same
-one notice is raised. An Agent is never left exited by billing.
+If main cannot read the key at the backend's start (a race, a Keychain
+prompt denied), the Agent starts on the CLI instead and the same one notice
+is raised. If the bridge still cannot read its file at its launch, it does
+not exit: it runs the Claude CLI in its place, on the same argv and so the
+same session (`--devhub-cli`), and writes an empty file
+(`--devhub-fallback`, `claude-backend-fallback/<agent>` in the user data)
+that main reads next round: the Agent's record goes, and the same one notice
+is raised. An Agent is never left exited by billing.
 
 ```toml
 [claude]
 api_switch = true                        # off by default
 api_switch_weekly_percent = 80           # default 100: only an exhausted week
 api_switch_five_hour = "ask"             # the default; "auto" | "never"
-api_key_secret = "anthropic-api-key"     # or api_key_env = "DEVHUB_ANTHROPIC_API_KEY"
+api_keys = ["devhub://local/anthropic-api-key"]
 api_before_extra_usage = true            # the default
 api_monthly_limit_usd = 50               # hard limit; default 0 = never use the API
 ```
 
-Several keys, used one after another when one has no credit left:
-`[claude] api_keys = ["work", "personal"]`, each stored as
-`anthropic-api-key.<label>` ([multi-account.md](multi-account.md)).
+Several keys, used one after another when one has no credit left: list
+several references in `api_keys` ([multi-account.md](multi-account.md)).
 Several Claude subscriptions before the API key: `[claude] accounts`
 (same page).
 
-Put the key in DevHub's secret store once, piped in (never on the command
-line, never printed):
+Put the key in DevHub's store once, piped in (never on the command line,
+never printed):
 
 ```sh
-devhub --tell secrets set anthropic-api-key < api-key.txt
-devhub --tell secrets set anthropic-api-key   # elsewhere: paste, Enter, Ctrl-D
-pbpaste | devhub --tell secrets set anthropic-api-key     # macOS
-devhub --tell secrets list                                # names only
-devhub --tell secrets delete anthropic-api-key
+devhub --tell secrets set devhub://local/anthropic-api-key < api-key.txt
+devhub --tell secrets set devhub://local/anthropic-api-key   # elsewhere: paste, Enter, Ctrl-D
+pbpaste | devhub --tell secrets set devhub://local/anthropic-api-key     # macOS
+devhub --tell secrets list                                # references only
+devhub --tell secrets delete devhub://local/anthropic-api-key
 ```
 
-The store (`main/secrets/secretStore.ts`) is the login Keychain on macOS
-(service `devhub.<name>`, account `devhub`, written through `security -i` with
-the value hex-encoded on its stdin), and elsewhere one file per secret in
-`secrets/` in the directory of DevHub's state file, the directory 0700 and
-each file 0600; a file others can read is refused. Only the person runs
-`secrets`: an Agent's `devhub` is refused. `api_key_env` must be in the
-environment DevHub is started with, and may not be `ANTHROPIC_API_KEY`
-itself.
+The store is described in [secrets.md](secrets.md): the login Keychain on
+macOS, elsewhere one 0600 file per secret under DevHub's user data. Only the
+person runs `secrets`: an Agent's `devhub` is refused.
+
+**Moved to references:** `[claude] api_key_secret` and `api_key_env` are
+gone, and a label in `api_keys` is refused; each refusal names
+`devhub --tell secrets migrate`, which rewrites them
+([secrets.md](secrets.md#moving-to-references)).
 
 **Renamed:** `[claude] api_fallback` is gone (with the launch shell that put
 the key in the CLI's environment, and its `billing` file): it is
@@ -415,7 +425,9 @@ key.
 
 _(how…)_ opens a small popover: a link to the Console page where the key is
 made (platform.claude.com/settings/keys), and the command that registers it —
-on macOS `pbpaste | devhub --tell secrets set <api_key_secret>`, elsewhere
+on macOS `pbpaste | devhub --tell secrets set <reference>` (the first of
+`api_keys`, or `devhub://local/anthropic-api-key` when there is none, with
+the `api_keys` line to add), elsewhere
 the same without `pbpaste`, read from stdin (paste, Enter, Ctrl-D) — with a
 Copy button. Tab, Enter and Space reach them; Escape closes it. Nothing in it
 is ever a key.
@@ -432,7 +444,8 @@ key in the Claude Console:
 
 1. On claude.ai, **Settings > Billing > API credits**: link a Console
    organization to the plan, so the monthly credits land there.
-2. **API key** (`api_key_secret`): Console > Settings > **API keys**
+2. **API key** (`api_keys`): Console > Settings > **API keys**
    (platform.claude.com/settings/keys), in that linked organization.
-3. Store it: `pbpaste | devhub --tell secrets set anthropic-api-key`. The
+3. Store it: `pbpaste | devhub --tell secrets set devhub://local/anthropic-api-key`,
+   and name it: `api_keys = ["devhub://local/anthropic-api-key"]`. The
    value is read from stdin and never echoed.

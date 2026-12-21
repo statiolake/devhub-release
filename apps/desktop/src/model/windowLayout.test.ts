@@ -794,7 +794,7 @@ describe("the floating Sidebar", () => {
 
   it("is lifted over the content by its tier, never moved", () => {
     // Floating, it keeps its place in the order: the document lifts it
-    // (`.region[data-lifted]`, `--z-sidebar`, `window/document.css`), so
+    // (`.region[data-region="sidebar"]`, `--z-sidebar`, `window/document.css`), so
     // nothing in it is reset when it floats or lands.
     const order = kinds(
       windowRegions(

@@ -401,7 +401,7 @@ what every view and the CLI say:
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | 処理中     | `is_working()`, for a member's run                                                                                                                                                                                                                                                                                 |
 | 直接会話中 | the person talks with its member directly (`directTalk`)                                                                                                                                                                                                                                                           |
-| 確認中     | `is_working()`, for a leader turn (screening, a notice)                                                                                                                                                                                                                                                            |
+| 確認中     | `is_working()`, for a leader turn (screening, a notice), or the screener reading its escalation ("Screening: the screener, then the leader")                                                                                                                                                                       |
 | 回答待ち   | its escalation is on the board, waiting for the person, or a trouble stands on it — blocking, or separate on its own task ("困りごと"): only the master handles either                                                                                                                                             |
 | 未読       | its cards are not read from GitHub yet: nothing known holds it. Until they are, the loop passes only the person's words (an instruction to the member, an answer to the leader); DevHub's own — news for the member, a notice, a question's or a screening's turn, a nag — waits (UI: "Not read", never "Waiting") |
 | 待機       | gated, or off (the reason — a gate, a predecessor, its workflow state, a usage limit until its reset, a cleanup held at a worktree's leftovers, off — in `task show` and `task plan`)                                                                                                                              |
@@ -734,11 +734,11 @@ every agent DevHub starts reads (`/devhub`, `/devhub-terminal`,
 
 | reader | verbs |
 | --- | --- |
-| leader | `help`, `workspace open`, `workspace close`, `profile list`, `agent new`, `agent read`, `agent send`, `agent answer`, `agent forward`, `agent stop`, `agent restart`, `agent resume`, `issue actions`, `issue assign`, `browser`, `usage`, `focus`, `link`, `status`, `task new`, `task edit`, `task deadline`, `task after`, `task before`, `task deps set`, `task priority`, `task plan`, `task gate new`, `task gate pass`, `task gate wait`, `task gate edit`, `task gate remove`, `task link`, `task unlink`, `task bind`, `task unbind`, `task primary`, `task done`, `task drop`, `task cleanup`, `task show`, `task workflow enter`, `escalation new`, `trouble new`, `trouble list`, `trouble show`, `memory show`, `memory edit`, `memory forget`, `trouble separate`, `trouble resolve`, `trouble pass`, `trouble edit`, `escalation reraise`, `escalation show`, `escalation list`, `escalation edit`, `escalation screen`, `escalation withdraw` |
+| leader | `help`, `workspace open`, `workspace close`, `profile list`, `agent new`, `agent read`, `agent send`, `agent goal`, `agent answer`, `agent forward`, `agent stop`, `agent restart`, `agent resume`, `issue actions`, `issue assign`, `browser`, `usage`, `focus`, `link`, `status`, `task new`, `task edit`, `task deadline`, `task after`, `task before`, `task deps set`, `task priority`, `task plan`, `task gate new`, `task gate pass`, `task gate wait`, `task gate edit`, `task gate remove`, `task link`, `task unlink`, `task bind`, `task unbind`, `task primary`, `task done`, `task drop`, `task cleanup`, `task show`, `task workflow enter`, `escalation new`, `trouble new`, `trouble list`, `trouble show`, `memory show`, `memory edit`, `memory forget`, `trouble separate`, `trouble resolve`, `trouble pass`, `trouble edit`, `escalation reraise`, `escalation show`, `escalation list`, `escalation edit`, `escalation screen`, `escalation withdraw` |
 | gate | `help`, `agent send`, `task plan`, `task gate pass`, `task gate wait`, `task show`, `trouble new` |
 | member | `agent new`, `issue assign`, `browser`, `link`, `board`, `task edit`, `task link`, `task unlink`, `task done`, `task show`, `task workflow enter`, `escalation new`, `trouble new`, `trouble list`, `trouble show`, `trouble separate`, `trouble edit`, `escalation reraise`, `escalation show`, `escalation edit` |
-| anyone | `help`, `skill`, `workspace list`, `workspace show`, `workspace open`, `workspace close`, `profile list`, `agent list`, `agent show`, `agent new`, `agent rename`, `agent meta`, `agent read`, `agent send`, `agent interrupt`, `agent requests`, `agent answer`, `agent forward`, `agent wait`, `agent wait --any`, `agent stop`, `agent restart`, `session list`, `session meta`, `agent resume`, `group ask`, `group show`, `issue actions`, `issue assign`, `browser`, `pane`, `pane list`, `term`, `term capture`, `usage`, `usage --by`, `command list`, `run`, `focus`, `notify`, `board`, `status`, `task new`, `task deps set`, `task priority`, `task done`, `task drop`, `task show`, `task list`, `trouble new`, `trouble list`, `trouble show`, `trouble separate`, `trouble edit`, `escalation show` |
-| person | `settings check`, `workspace manage`, `agent manage`, `secrets set`, `file-sending`, `terminal-access`, `secrets list`, `secrets delete`, `extensions list`, `extensions update`, `extensions forget`, `debug keys`, `perf`, `debug cpu-profile`, `orchestrator start`, `orchestrator status`, `orchestrator stop`, `orchestrator restart`, `orchestrator mode`, `orchestrator pause`, `orchestrator resume`, `orchestrator recheck`, `orchestrator forks`, `orchestrator forks stop`, `orchestrator forks drop`, `orchestrator events`, `orchestrator emit`, `orchestrator timer list` |
+| anyone | `help`, `skill`, `workspace list`, `workspace show`, `workspace open`, `workspace close`, `profile list`, `agent list`, `agent show`, `agent new`, `agent rename`, `agent meta`, `agent read`, `agent send`, `agent interrupt`, `agent goal`, `agent requests`, `agent answer`, `agent forward`, `agent wait`, `agent wait --any`, `agent stop`, `agent restart`, `session list`, `session meta`, `agent resume`, `group ask`, `group show`, `issue actions`, `issue assign`, `browser`, `secrets exec`, `secrets askpass`, `pane`, `pane list`, `term`, `term capture`, `usage`, `usage --by`, `command list`, `run`, `focus`, `notify`, `board`, `status`, `task new`, `task deps set`, `task priority`, `task done`, `task drop`, `task show`, `task list`, `trouble new`, `trouble list`, `trouble show`, `trouble separate`, `trouble edit`, `escalation show` |
+| person | `settings check`, `workspace manage`, `agent manage`, `secrets set`, `agent-access`, `terminal-access`, `secrets list`, `secrets delete`, `secrets refs`, `secrets migrate`, `secrets logins add`, `secrets logins edit`, `secrets logins remove`, `secrets logins list`, `secrets approve`, `secrets log`, `extensions list`, `extensions update`, `extensions forget`, `debug keys`, `perf`, `debug cpu-profile`, `orchestrator start`, `orchestrator status`, `orchestrator stop`, `orchestrator restart`, `orchestrator mode`, `orchestrator pause`, `orchestrator resume`, `orchestrator recheck`, `orchestrator forks`, `orchestrator forks stop`, `orchestrator forks drop`, `orchestrator events`, `orchestrator emit`, `orchestrator timer list` |
 
 <!-- prettier-ignore-end -->
 
@@ -1596,11 +1596,13 @@ repository's `.git/worktrees/`), no Workspace is open on it and no other
 open task's agent ran there. The main checkout and a folder that is not a
 worktree are never removed (the confirm lists them as kept, with why).
 
-**Asked first** (`main/shell/taskDeletion.ts`), on the desktop: the task,
+**Asked first** (`main/shell/taskDeletion.ts`), on the desktop in the
+window's quick pick (`native-picker.md`), its キャンセル row first so
+Return as it opens deletes nothing: the task,
 the agents stopped first, each worktree removed (or kept) with its branch
 and, read from git now, its uncommitted changes and commits not pushed,
 counted. A worktree to be removed with work left in it refuses the plain
-deletion: the only button that goes on is **「変更を破棄して削除」**,
+deletion: the only row that goes on is **「変更を破棄して削除」**,
 which says how many uncommitted changes are lost and that the commits not
 pushed stay on the branch; anything else cancels. Branches are never
 deleted; the Issue and the pull requests stay on GitHub.
@@ -1681,6 +1683,7 @@ the leader").
   screened?: { at, by, reason },      # the leader released it to the board
   step?, premise?: { premiseRev, head? },   # an approval's
   suppress?: { event, subject },            # a suppress_event's (ci_failing, the pull request)
+  noVisualAppropriate?: true,               # raised with --no-visual-appropriate ("Every body shows something")
   condition?: { subject, kind, marks },     # DevHub's: what it raised it on
   cause?, answer?, withdrawn? }
 ```
@@ -1745,7 +1748,8 @@ instance.
 3. **A trouble is something wrong.** Everything DevHub got wrong, or
    that stops the work from outside it, is one: words and two buttons,
    **「再試行」** (do again what failed, and let the task go on) and
-   **「閉じる」** (close it; nothing else). Anyone may revise its words.
+   **「閉じる」** (as if it had never been raised; nothing else). Anyone
+   may revise its words.
 4. **One stands on a task**: a trouble, else a member's live request,
    else any other escalation, of one rank the older (`PRECEDENCE`). What
    is outranked goes back to its task's draft and comes back by the
@@ -1818,7 +1822,10 @@ member writes it ready for the board — it stands on its own (no pointer
 outside itself: 「前回の件」, 「先ほどの」, 「上記タスクで」), names every
 Issue or pull request by its URL, says what was done and why, the evidence
 (real output, screenshots by `--attach`, the pull request), what is needed
-now, and what the member will do once answered. An `approval` says what
+now, and what the member will do once answered. **It shows, not only
+tells**: the body carries at least one visual — a screenshot placed in it, or
+a diagram DevHub draws — so the master sees the situation at a glance
+("Pictures, attachments and links", "Every body shows something"). An `approval` says what
 the step does and what it reaches; a question about what only the master
 has (a sign-in, a credential, access) says what is needed, where (which
 machine, which command) and what goes on once done, never the secret
@@ -1832,10 +1839,14 @@ devhub --tell escalation new --task T --step S --title "…" --body - [--attach 
 devhub --tell escalation new --task T --event KIND [--pr URL] --title "…" --body -          # muting an event
 devhub --tell trouble new --title "…" --body - (--task T | --no-task) [--blocking]   # DevHub is wrong: a trouble, no draft, no screening
 devhub --tell trouble edit N [--title "…"] [--body -]           # revise a report's words, anyone
-devhub --tell escalation edit N [--title "…"] [--body -]
+devhub --tell escalation edit N [--title "…"] [--body - [--attach …] [--no-visual-appropriate]]
 devhub --tell escalation reraise N
-devhub --tell task done T --body - [--title "…"] [--agent A] [--attach …] [--link …]
+devhub --tell task done T --body - [--title "…"] [--agent A] [--attach …] [--link …] [--no-visual-appropriate]
 ```
+
+`escalation new`, `task done` (where it raises the `done` escalation) and
+`escalation edit --body` take `--no-visual-appropriate` too: see "Every body
+shows something".
 
 **What an agent raises is first the task's draft.** `escalation new`,
 `task done` and `escalation reraise` each make the task's draft (`draft`),
@@ -2326,6 +2337,23 @@ is), and a withdrawal is told to the leader (`report_withdrawn`). On a task with
 (`--agent` left out: no contact) — its answer goes to a leader turn, as
 every answer does, and the leader decides whom it concerns.
 
+**Told to raise one anew, the raiser is told every rule it would be
+refused by** (statiolake/project-items#387). Every notice that sends one
+back or withdraws it (`sent_back`, `withdrawn_moved`, `withdrawn_recheck`,
+the leader's by `report_withdrawn`) ends with what raising it anew takes,
+read from the escalation and its task (`reattachWords`): each flag it
+carried named again (`--step`, `--event`/`--pr`, a plain question's
+`--option`s, `--link`s, the leader's `--agent`), and the rules for this
+one — an `--step` or `--event` question's buttons are its kind's own, by
+rule, so it takes no `--option` (`optionsProblem`); on a task with agents
+the leader names its contact (`CONTACT_RULE`). It is appended in code, so
+a text override never drops it; `RAISE_NEW` says the same rules in
+general, from the same cards. And a raise names every rule it breaks at
+once (`problemsText`): the command line's own (`--title`, `--task`,
+`--body`, `--pr` without `--event`, `--step` with `--event`, an unknown
+event), then, with the task read, the visual, the step, the buttons and
+the contact (`OrchestratorService.raise`), so one retry is enough.
+
 ### Lifecycle
 
 ```
@@ -2774,9 +2802,11 @@ again.
   sees what nobody on the ladder could settle. A member's question nobody
   answered is a `question` escalation instead (only the master may know
   the answer). The row stays, its rungs kept, and is not told again while
-  the report stands; 「再試行」 reads it afresh and, still
-  holding, tells it from its first responder again; 「閉じる」 leaves it
-  told on the master's rung (not told again while it stands as it is).
+  the report stands; handled by either button, its rungs are cleared:
+  read afresh and, still holding, told from its first responder again.
+  「閉じる」 makes the report as if it had never been raised
+  (statiolake/project-items#392), so the event goes on as the usual flow
+  tells it; no rung of the master's is ever recorded.
   **The one row that is no event of the work is `cleanup_leftovers`**:
   the task's work is over, and what stands is DevHub's own close that it
   cannot carry out without discarding (principle 3). Its last rung is
@@ -3604,15 +3634,15 @@ alike). Like an escalation's special buttons ("The kinds") each is done
 by rule in main; nothing goes on to a leader turn, no profile run (the
 owner, #189: 「エージェントとかのトークンを使わずに閉じれる特殊アクションボタン」).
 
-| button     | what DevHub does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 「再試行」 | the report closes, and **what failed is done again**, so the task goes on: a held cleanup's (`cleanup_leftovers`) runs the cleanup again now, discarding nothing; an event nobody resolved is read again (fresh, at quiescence, like every rung) and, still holding, its ladder **starts again from the first responder**, as a new event; gone, nothing (the ladder's own re-observation, the rungs cleared). A long turn DevHub could not check (`wait_check <agent>`) is checked again at once, on the turn as it is then. A stopped member is got going again on its session (`member_stopped <agent>`, "Stopped members"). An agent's report, or one of DevHub's on a failure with nothing to run again (words never taken, a turn it could not interrupt, a contradiction in its records): the task's agent is asked, in the master's words to it, to try again from where it stopped and report again if it still fails (`#askToTryAgain`) |
-| 「閉じる」 | the report closes **quietly**, in one click, **and nothing else** (principle 1): what holds still is read by the next pass as ever. A blocking report stops holding its task, which is judged again as usual: drafts it held come back, nags and raises resume. A rule-raised report's event, still standing, is told on the master's rung (`RungTold`, `to: "master"`): its ladder is over, so it is told to nobody again while it stands as it is (other marks are another event; read false, it is gone). A stop that still reads, a cleanup still held at work left in its worktrees, or a failure of DevHub's that still holds, is reported again under a new number by the next pass. A separate report's own task closes as it does once its report is handled                                                                                                                                                                             |
+| button     | what DevHub does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| 「再試行」 | the report closes, and **what failed is done again**, so the task goes on: a held cleanup's (`cleanup_leftovers`) runs the cleanup again now, discarding nothing; an event nobody resolved is read again (fresh, at quiescence, like every rung) and, still holding, its ladder **starts again from the first responder**, as a new event; gone, nothing (the ladder's own re-observation, the rungs cleared). A long turn DevHub could not check (`wait_check <agent>`) is checked again at once, on the turn as it is then. A stopped member is got going again on its session (`member_stopped <agent>`, "Stopped members"). An agent's report, or one of DevHub's on a failure with nothing to run again (words never taken, a turn it could not interrupt, a contradiction in its records): the task's agent is asked, in the master's words to it, to try again from where it stopped and report again if it still fails (`#askToTryAgain`)                                                                                                                        |
+| 「閉じる」 | **the report as if it had never been raised** (statiolake/project-items#392: 「エスカレそのものが「出てなかった」ことにするのが「閉じる」です」), in one click: nothing more is done by rule, nobody is told (its raiser neither: what was never raised is not withdrawn), and nothing it did stays in what drives the work (principle 1): what holds still is read by the next pass as ever. A blocking report stops holding its task, which is judged again as usual: drafts it held come back, nags and raises resume. A rule-raised report's event, still standing, starts its ladder again from its first responder, as 「再試行」 starts it (its rungs cleared; nothing kept on the ledger for the master): the usual flow nudges it again, and, nobody settling it again, it climbs to the master again. A stop that still reads, a cleanup still held at work left in its worktrees, or a failure of DevHub's that still holds, is reported again under a new number by the next pass. A separate report's own task closes as it does once its report is handled |
 
 No other button is a report's own. The buttons they replace went where
-the principles put them: **「既知: 通知しない」** is 「閉じる」 on a rule-raised
-report (told on the master's rung, not told again while it stands as it
-is); a longer mute is what `suppress_event` asks the master for. **「別タスクに
+the principles put them: **「既知: 通知しない」** is gone — 「閉じる」 keeps
+nothing told (statiolake/project-items#392); not telling an event is what
+`suppress_event` asks the master for. **「別タスクに
 移す」** is `trouble separate N`, which anyone may run (below). A stop's
 **「閉じて開き直す」** is the person closing the agent, or asking the leader
 in the task's bar ("Stopped members").
@@ -5573,7 +5603,11 @@ person's place, from `[orchestrator] permissions` (a list of `devhub --tell`
 command prefixes; the settings window's Orchestrator → Permissions shows and
 edits it, and the default covers the charter's work: agents, issue assign,
 escalations (screening included), tasks, gates, decisions, the board —
-every leader command of `devhub --tell`'s usage, none it retired):
+every leader command of `devhub --tell`'s usage, none it retired). `agent
+goal` (setting another Agent's goal, which then works on its own until the
+goal is met) is not in the default: the person adds it to the list to grant
+it, and whether the default should carry it is the person's decision, left
+open; until then the leader asks the person (or sets no goal):
 
 In the person's turn, a fixed text built only from the list
 (`model/orchestratorPermissions.ts`, `grantMessage`), saying that the person
@@ -5746,7 +5780,8 @@ stays in the notification history, taken down when that saving ends.
   is sent to the main leader. 再起動 is
   Restart Session on the orchestrator agent (`orchestrator restart`): its
   CLI again with `--resume <its session>`, the same conversation. クリーン
-  再起動 asks first, since the conversation goes; then Stop Agent on it and
+  再起動 asks first (the window's quick pick, キャンセル first), since the
+  conversation goes; then Stop Agent on it and
   a new one in the same folder as the window's Start makes it, a new
   session, `devhub.init` delivered. The plan, tasks,
   escalations and gates are DevHub's and stay as they are.
@@ -6431,23 +6466,59 @@ fences are left alone.
 
 ### Attachments: screenshots from anywhere
 
-`--attach FILE[=CAPTION]` on `escalation new` (any
-number; PNG, JPEG, GIF, WebP or SVG, checked by their bytes; 10 MB each,
-25 MB a command) attaches a picture **on the machine the `devhub` command
-runs on** — an SSH host or a container as well as this Mac. The command
-reads it there and sends its bytes with the request (the `files` round trip,
-`docs/devhub-cli.md`), so nothing in the app reads another machine's disk.
-Each is copied into the escalation's folder. Name one in the body by its file
-name, `![画面](shot.png)`, and it is drawn there, where the sentence is (a
-name two attachments share is refused); those the body does not name go under
-a `## 添付` section the question ends with, each under its caption (or its
-name). `escalation show` lists them, and the question's card takes its thumbnail from it. The task view
-draws that section the way a conversation draws the pictures attached to a
-message: a row of thumbnails under the body, each with its caption under it,
-opening whole in place on a click or Return and large in the lightbox from its
-right-click menu (or Shift+F10), which also copies and saves it
-(`model/escalationAttachments.ts`; a section in any other shape is drawn as
-Markdown).
+`--attach FILE[=CAPTION]` on `escalation new`, `task done` and `escalation
+edit --body` (any number; PNG, JPEG, GIF, WebP or SVG, checked by their
+bytes; 10 MB each, 25 MB a command) attaches a picture **on the machine the
+`devhub` command runs on** — an SSH host or a container as well as this Mac.
+The command reads it there and sends its bytes with the request (the `files`
+round trip, `docs/devhub-cli.md`), so nothing in the app reads another
+machine's disk. Each is copied into the escalation's folder and **placed in
+the body by its file name**, `![画面](shot.png)`: it is drawn there, where
+the sentence is, the reference pointed at the copy (an empty alt takes the
+caption). Every attachment must be placed: one the body does not name (code
+spans and fences do not count) refuses the command before anything is
+written, naming each such file and the exact embed (`![説明](shot.png)`);
+a name two attachments share is refused too. Nothing is listed under the
+body: the task view draws an escalation's pictures only where its body
+places them, with the conversation's own picture (a click opens it large in
+the lightbox).
+
+_Escalations raised before this rule_ end with a `## 添付` section main
+wrote of the pictures the body did not name (each under its caption, then
+`![…](<copy>)`). They are not rewritten: the task view draws that section as
+the ordinary Markdown it is — the heading, each caption and its picture in
+place — so no picture of theirs is lost; only the row of thumbnails it was
+once drawn as is gone.
+
+### Every body shows something
+
+What an agent writes for the master — `escalation new`, `task done` where it
+raises the `done` escalation (not where it closes at once), and `escalation
+edit --body` — carries **at least one visual**, so the master sees the
+situation at a glance rather than reading a description of it. A visual is
+what DevHub's Markdown renderer draws as a picture (`model/figures.ts`, the
+one list the renderer's `previewKinds.ts` reads): a picture file of this Mac
+placed in the body (`![…](shot.png)`: PNG, JPEG, GIF, WebP, AVIF, SVG — an
+attachment, a local image the body names, or one already in an
+escalation's folder), or a figure block — ` ```mermaid `,
+` ```svg ` (or ` ```xml ` that is one whole `<svg>`) and
+` ```vega-lite `. A picture from the web (not drawn unless the person
+allows it), a diff, an HTML page, slides and a Markdown preview do not count.
+A body with none is refused (`OrchestratorService.raise`, `editEscalation`;
+the rule in `model/escalationVisuals.ts`, the Agent's refusal in
+`main/orchestrator/escalationRefusals.ts`) in words that say what to do: take a
+screenshot with /devhub-browser (`browser take-screenshot`), attach it with
+`--attach shot.png=説明`, place it with `![説明](shot.png)`, or write a
+figure block, and say in words what it shows.
+
+The one way out is **`--no-visual-appropriate`**, for an escalation no
+screenshot or diagram of any kind could help explain — not one whose visual
+has not been made yet. It is recorded on the escalation
+(`noVisualAppropriate`, set or cleared by an edit's new body, carried by
+`escalation reraise`) and shown to the master over the body:
+「視覚資料なし (出した側が、スクリーンショットや図では説明の助けにならないと判断)」.
+What DevHub raises itself, a forwarded question and a trouble are not held
+to the rule.
 
 **From a member.** Escalations are the members' own, so the member that
 took the screenshot attaches it to the escalation it raises:
@@ -6470,7 +6541,16 @@ into a conversation goes (`main/orchestrator/personPictures.ts`):
    `sendOrchestratorInstruction(task, text, pictures)`); from the phone
    over the web wire as `{"$bytes": …}`, as the conversation's composer
    sends them (`ipc/webWire.ts`).
-2. **The main process** checks them as `--attach` is checked (PNG, JPEG,
+   Each picture is **placed in the words** by its file name, as an
+   escalation's attachments are in its body ("Every body shows
+   something"): the composer adds `![name](name)` on a line of its own as
+   the picture is pasted, picked or dropped (a name no other picture of the
+   message has: `image-2.png`), where the person moves it and says what it
+   shows, and Remove takes the reference out with the picture
+   (`model/escalationVisuals.ts`, `withPictureReferences`).
+2. **The main process** refuses, before anything is written, a picture
+   the words do not place or two pictures of one name, naming each and how
+   to put it back (`unplacedPicturesRefusal`); then checks them as `--attach` is checked (PNG, JPEG,
    GIF or WebP by their bytes — no SVG, which an agent does not read as an
    image; 10 MB each, 25 MB a message) and writes each **once** into the
    folder of what it is about: an answer's into its escalation's folder,
@@ -6479,6 +6559,9 @@ into a conversation goes (`main/orchestrator/personPictures.ts`):
    `<userData>/devhub/tasks/<id>/instruction-<time>-<n>.<ext>`. Never over a
    file already there. A task's folder goes once the task is closed, an
    escalation's once the store lets the escalation go ("Completion").
+   The words that go point each reference at its copy
+   (`![alt](<copy path>)`, `pointReferences`), so the agent reads where
+   each picture belongs.
 3. **The record that carries the words** holds the copies' paths, and
    nothing else does: `Task.instruction`'s words (`pictures`) and the
    answer's `person.answered` event. No bytes go into
@@ -6507,8 +6590,13 @@ prompt (`permission`, `member_question` — what reaches the CLI is typed
 words only) and on 完了 to a `done` question (nothing reads them
 there); 直してほしい takes them. The composer knows
 these too: with pictures attached a press of such an option says why and sends nothing, the pictures kept. A free answer needs
-words (an option may be pressed with pictures alone); an instruction may
-be pictures alone.
+words (an option may be pressed with pictures alone: their references
+are its words); an instruction may be pictures alone.
+
+**Files dropped on the Orchestrator's page** are asked about as on an
+Agent's (`docs/page-drops.md`): their paths as they are, copied into the
+Workspace of the task whose composer takes them, or — when every file is a
+picture — attached and placed as a paste is.
 
 ### Numbers: `%12`, `!12`, `#12`
 
@@ -6991,7 +7079,13 @@ DevHub states how the orchestrator works, itself, at every start
 skill only adds domain knowledge and never restates or overrides it. Two
 roles (`charterFor`): `fork` — the leader, the main leader and every fork of it
 (one system prompt, shared for the cache) — and `gate`, the gate checker's
-short brief. The `fork` charter says:
+short brief. Each opens by naming the `devhub` command by the full path of
+`/devhub`'s launcher (`<userData>/devhub/agent-skill/bin/devhub`,
+`devhubSkillPaths(userData).cli`), as the skills do (`devhubCommandIs`), and
+says `devhub` for it below: DevHub puts no `devhub` on an Agent's PATH on
+this machine (the person's own install wins, if any), so a leader or a fork
+told only bare `devhub --tell …` ran a command it may not have
+(statiolake/project-items#383). The `fork` charter says:
 
 1. **Its role**: drive every item assigned to the person to closed or
    merged, by deciding who acts and handing it over. DevHub's loop drives
@@ -7188,7 +7282,7 @@ a chat answer.
 
 ## 推奨 — the recommended option, and why
 
-## 確認方法 — a URL to try, screenshots (--attach), PRs and Issues as full URLs, a diff summary
+## 確認方法 — a URL to try, screenshots placed where they belong (`--attach shot.png` and `![説明](shot.png)`) or a diagram, PRs and Issues as full URLs, a diff summary
 
 ## 回答の後 — what the orchestrator will have the agents do (optional)
 ```
@@ -7200,6 +7294,12 @@ devhub --tell escalation new --step merge \
     --link "https://github.com/acme/pay/pull/1234=タイムアウト延長の PR" \
     --attach out/retry.png --attach out/staging.png=staging での再試行
 ```
+
+with a body that places both where they are discussed, e.g.
+`![本番相当での再試行](retry.png)` under 確認方法 and `![](staging.png)` (its
+alt taken from the caption) beside it: an attachment the body does not place
+is refused, and so is a body with no screenshot or diagram ("Every body
+shows something").
 
 The board shows the kind's buttons (「すすめてよい」 / 「直してほしい」); the
 person can always answer in words, and the leader acts on them.

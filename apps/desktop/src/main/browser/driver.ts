@@ -26,20 +26,41 @@
  */
 
 import { containerWords } from "../../model/browserContainer.js";
-import { browserModeLabel } from "../../model/browserModes.js";
-import { type BrowserMode } from "../../model/browserModes.js";
 import {
-	fileSendingLabel,
-	type BrowserFileSending,
-} from "../../model/browserFiles.js";
+	grantsLine,
+	browserReach,
+	type AgentGrant,
+} from "../../model/browserAccess.js";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { NotTheAgentsTurn, type AskAnswer } from "./control.js";
 import type { MuxClient } from "./debuggerMux.js";
+import {
+	dialogAnswerWords,
+	dialogBlocks,
+	dialogKindWords,
+	dialogModalLine,
+	dialogWaitingRefusal,
+	type PageDialog,
+} from "./pageDialogs.js";
+import { LockedPage } from "./documentGuard.js";
+import {
+	fillLogin,
+	fillSecret,
+	listLogins,
+	screenshotRefusal,
+	type FillContext,
+} from "./loginFill.js";
 import { agentNavigable, notNavigableMessage } from "./policy.js";
 import { runBrowserScript } from "./script.js";
-import type { BrowserDownload, BrowserTab, WorkspaceBrowser } from "./types.js";
+import type { Credentials } from "../secrets/credentials.js";
+import {
+	pageOf,
+	type BrowserDownload,
+	type BrowserTab,
+	type WorkspaceBrowser,
+} from "./types.js";
 
 // ------------------------------------------------------------------ the verbs
 
@@ -134,6 +155,24 @@ export type BrowserCommand = { readonly tab?: number } & (
 	| { readonly verb: "status" }
 	| { readonly verb: "log" }
 	| { readonly verb: "cdp-endpoint" }
+	/** The page's logins, never a value (`loginFill.ts`). */
+	| { readonly verb: "logins" }
+	| {
+			/** DevHub fills a login the person approves (`loginFill.ts`). */
+			readonly verb: "fill-login";
+			readonly user?: string;
+			readonly usernameRef?: string;
+			readonly passwordRef?: string;
+			/** The one-time code of the login approved last on this tab. */
+			readonly otp: boolean;
+	  }
+	| {
+			/** A value of `[secrets] for_agents` into one field, approved. */
+			readonly verb: "fill-secret";
+			readonly ref: string;
+			readonly element?: string;
+			readonly reference: string;
+	  }
 	| {
 			/** A script against the Playwright-like API (`script.ts`). */
 			readonly verb: "run";
@@ -422,41 +461,40 @@ interface TabLog {
 		string,
 		{ method: string; url: string; status?: number }
 	>;
-	dialog?: { readonly type: string; readonly message: string };
 	readonly client: MuxClient;
 }
 
 /**
  * One Agent's CLI driver for its Workspace's browser: its current tab (the
  * one it opened or selected last, which the person moving their tab in
- * front does not change), and per tab what the page logged and fetched, and
- * a dialog that is open.
+ * front does not change), and per tab what the page logged and fetched.
  */
-/** What a mode lets an Agent reach, said in `browser status`. */
-const MODE_REACH: Readonly<Record<BrowserMode, string>> = {
-	full: "あなたのすべてのタブ。Full Session (マスターが残したサインイン) も含む",
-	secret: "あなたのシークレットコンテナだけ。Full Session には届かない",
-	off: "何もない。status と log 以外の動詞はすべて拒否",
-};
-
-/** What each ファイル送信 means for the Agent, in `browser status` (`BROWSER_FILE_SENDING`). */
-const SENDING_REACH: Readonly<Record<BrowserFileSending, string>> = {
-	ask: "マスターが一つずつ承認するか、別のファイルを選ぶ",
-	agent: "指定したとおりに送る。ワークスペースのフォルダの中からだけ",
-};
-
 /** A download as an Agent is told it: where it was saved, or why not. */
 function downloadLine(one: BrowserDownload): string {
 	switch (one.state) {
 		case "completed":
 			return `- 保存済み: ${one.path} (${String(one.received)} バイト)`;
 		case "progressing":
+			if (one.waiting === true)
+				return `- 許可待ち: ${one.path} — このサイトからのダウンロードをマスターが許可するまで何も保存されない (ブラウザのペインで聞いている。あなたは答えられない。聞かずに受け取るには「ファイルを確かめずに受け取る」の許可が要る)。答えは 'browser downloads' が伝える`;
 			return `- ダウンロード中: ${one.path} (${String(one.received)}${one.total > 0 ? ` / ${String(one.total)}` : ""} バイト) — 終わったら 'browser downloads' が伝える`;
 		case "cancelled":
 			return `- 失敗: ${one.url} — ${one.failure ?? "取り消された (ブラウザのダウンロード一覧で、マスターが、またはページが)"}。何も保存されていない`;
 		case "interrupted":
 			return `- 失敗: ${one.url} — 中断した (接続かディスクが止めた)。${one.path} は不完全`;
 	}
+}
+
+/** A dialog as an answer's data says it. */
+function dialogData(dialog: PageDialog): Record<string, unknown> {
+	return {
+		type: dialog.type,
+		message: dialog.message,
+		...(dialog.defaultText === undefined
+			? {}
+			: { defaultText: dialog.defaultText }),
+		site: dialog.site,
+	};
 }
 
 /** Why the tab's page crashed, while it shows nothing; else nothing. */
@@ -476,31 +514,51 @@ export class BrowserDriver {
 	private readonly logs = new Map<number, TabLog>();
 	private current: number | undefined;
 	private readonly gate: () => string | undefined;
-	/** What the Agents of its Workspace may do with the browser: `status` says it. */
-	private readonly mode: () => BrowserMode;
+	/** What this Agent may do with the browser (`model/browserAccess.ts`): `status` says it. */
+	private readonly grants: () => readonly AgentGrant[];
 	private readonly unsubscribe: () => void;
-	/** Whether files go to pages as the person approves each time, or as the Agent says: `status` says it. */
-	private readonly fileSending: () => BrowserFileSending;
 	/** Withdraws this Agent's `ask` waiting on the person; undefined: none. */
 	private asking: (() => void) | undefined;
 	/** The downloads whose end this Agent was told: each is said once ended. */
 	private readonly toldDownloads = new Set<number>();
 
+	/** Logins and secrets to fill, and how the person checks a grant (`loginFill.ts`). */
+	readonly secrets: DriverSecrets | undefined;
+
 	constructor(
 		browser: WorkspaceBrowser,
 		gate: () => string | undefined,
-		mode: () => BrowserMode,
-		fileSending: () => BrowserFileSending,
+		grants: () => readonly AgentGrant[],
+		secrets?: DriverSecrets,
 	) {
 		this.browser = browser;
 		this.gate = gate;
-		this.mode = mode;
-		this.fileSending = fileSending;
+		this.grants = grants;
+		this.secrets = secrets;
 		this.unsubscribe = browser.onTabClosed((tab) => {
 			this.logs.get(tab.id)?.client.close();
 			this.logs.delete(tab.id);
 			if (this.current === tab.id) this.current = undefined;
 		});
+	}
+
+	/** How a fill on `tab` is asked for by this Agent, by `road`. */
+	fillContext(
+		tab: BrowserTab,
+		caller: DriverCaller,
+		road: "cli" | "script",
+	): FillContext {
+		return {
+			tab,
+			workspaceId: this.browser.workspaceId,
+			agentId: caller.agentId,
+			agentName: caller.agentName,
+			road,
+			credentials: this.secrets?.credentials,
+			grants: this.grants,
+			toggle: this.secrets?.toggle ?? ((grant) => grant),
+			...(caller.gone === undefined ? {} : { gone: caller.gone }),
+		};
 	}
 
 	/** The tab this Agent acts on, when it has one. */
@@ -555,13 +613,6 @@ export class BrowserDriver {
 						const one = entry.network.get(String(params["requestId"]));
 						const response = params["response"] as { status: number };
 						if (one !== undefined) one.status = response.status;
-					} else if (method === "Page.javascriptDialogOpening") {
-						entry.dialog = {
-							type: String(params["type"]),
-							message: String(params["message"]),
-						};
-					} else if (method === "Page.javascriptDialogClosed") {
-						entry.dialog = undefined;
 					} else if (method === "Page.frameNavigated") {
 						const frame = params["frame"] as { parentId?: string };
 						if (frame.parentId === undefined) {
@@ -596,6 +647,8 @@ export class BrowserDriver {
 	 * (`script.ts`), which acts on the tabs it names.
 	 */
 	async prepare(tab: BrowserTab, current: boolean): Promise<void> {
+		// A tab not loaded yet is loaded first (the one gate).
+		await this.browser.ready(tab);
 		await this.log(tab);
 		if (current) this.current = tab.id;
 	}
@@ -669,16 +722,22 @@ export class BrowserDriver {
 			command.verb === "console-messages" ||
 			command.verb === "network-requests" ||
 			command.verb === "downloads" ||
+			command.verb === "logins" ||
 			(command.verb === "tabs" && command.action === "list") ||
 			(command.verb === "wait-for" && command.handedBack);
 		let tab: BrowserTab | undefined;
 		try {
 			const run = async (): Promise<DriverAnswer> => {
 				const before = new Set(this.browser.tabs().map((one) => one.id));
-				const answer = await this.dispatch(command, caller, (acted) => {
-					tab = acted;
-					this.browser.touch(acted, caller.agentId);
-				});
+				const answer = await this.untilDialog(
+					this.dispatch(command, caller, (acted) => {
+						tab = acted;
+						this.browser.touch(acted, caller.agentId);
+					}),
+					() => tab,
+					caller.agentId,
+					command.verb,
+				);
 				const opened = this.opened(before);
 				return opened === undefined
 					? answer
@@ -686,7 +745,7 @@ export class BrowserDriver {
 			};
 			const answer =
 				command.verb === "ask"
-					? await this.ask(command.text, caller.agentId, caller.gone)
+					? await this.ask(command.text, caller.gone)
 					: command.verb === "run"
 						? await control.act(describe(command), () =>
 								runBrowserScript(this, this.browser, command, caller),
@@ -716,15 +775,14 @@ export class BrowserDriver {
 	 */
 	private async ask(
 		text: string,
-		agentId: string,
 		gone: AbortSignal | undefined,
 	): Promise<DriverAnswer> {
 		const control = this.browser.control;
 		if (gone?.aborted === true)
 			throw new NotTheAgentsTurn("頼む前に、頼んだコマンドが終わった。");
-		const asked = control.ask(text, agentId);
+		const asked = control.ask(text);
 		const withdraw = () => {
-			control.withdrawAsk(agentId);
+			control.withdrawAsk();
 		};
 		gone?.addEventListener("abort", withdraw, { once: true });
 		this.asking = withdraw;
@@ -753,7 +811,7 @@ export class BrowserDriver {
 				);
 			case "switched-off":
 				throw new NotTheAgentsTurn(
-					"待っている間に、マスターがこのワークスペースのブラウザをエージェントに使わせない設定にした。",
+					"待っている間に、マスターがこのエージェントのブラウザの許可を外した (またはワークスペースが閉じられた)。",
 				);
 			case "withdrawn":
 				throw new NotTheAgentsTurn(
@@ -794,6 +852,9 @@ export class BrowserDriver {
 		}
 		const tab = this.target(command.tab);
 		acting(tab);
+		// A tab kept from the last run and not loaded yet is loaded first,
+		// and the verb acts on its page once it has come (the one gate).
+		await this.browser.ready(tab);
 		if (tab.problem?.kind === "crashed") {
 			// No renderer to send a command to: one would wait for ever.
 			// Said, with the one verb that brings it back.
@@ -805,11 +866,58 @@ export class BrowserDriver {
 				data: { reloaded: true, crashed: reason },
 			};
 		}
-		const { client, dialog } = await this.log(tab).then((log) => ({
-			client: log.client,
-			dialog: log.dialog,
-		}));
+		// A page waiting on its dialog takes nothing else: a command would
+		// wait for ever (`pageDialogs.ts`). The dialog is answered first.
+		const waiting = this.browser.dialog(tab);
+		if (command.verb === "handle-dialog") {
+			if (waiting === undefined)
+				throw new Error("このタブのページに開いているダイアログはない。");
+			const answered = this.browser.answerDialog(
+				tab,
+				command.accept,
+				command.promptText,
+				"cli",
+			);
+			return this.answer(
+				tab,
+				`${dialogKindWords(answered.type)} ${JSON.stringify(answered.message)} に${dialogAnswerWords(answered, command.accept, command.promptText)}。${answered.type === "beforeunload" && command.accept ? "1 分以内の次の移動 (同じ navigate をもう一度) は止められない。" : ""}`,
+				{ dialog: dialogData(answered), accepted: command.accept },
+			);
+		}
+		if (
+			waiting !== undefined &&
+			dialogBlocks(waiting) &&
+			command.verb !== "close"
+		)
+			throw new Error(dialogWaitingRefusal(waiting));
+		const { client } = await this.log(tab);
 		switch (command.verb) {
+			case "logins":
+				return await listLogins(this.fillContext(tab, caller, "cli"));
+			case "fill-login":
+				return this.withPage(
+					tab,
+					await fillLogin(this.fillContext(tab, caller, "cli"), {
+						...(command.user === undefined ? {} : { user: command.user }),
+						...(command.usernameRef === undefined
+							? {}
+							: { usernameNode: refNode(command.usernameRef) }),
+						...(command.passwordRef === undefined
+							? {}
+							: { passwordNode: refNode(command.passwordRef) }),
+						otp: command.otp,
+					}),
+				);
+			case "fill-secret":
+				return this.withPage(
+					tab,
+					await fillSecret(
+						this.fillContext(tab, caller, "cli"),
+						refNode(command.ref),
+						command.element,
+						command.reference,
+					),
+				);
 			case "navigate": {
 				if (!agentNavigable(command.url))
 					throw new Error(notNavigableMessage(command.url));
@@ -1075,6 +1183,12 @@ export class BrowserDriver {
 			case "take-screenshot":
 				return this.screenshot(tab, client, command, caller);
 			case "evaluate": {
+				agentScript(
+					tab,
+					command.ref === undefined
+						? "Runtime.evaluate"
+						: "Runtime.callFunctionOn",
+				);
 				const result =
 					command.ref === undefined
 						? ((await client.send("Runtime.evaluate", {
@@ -1114,21 +1228,6 @@ export class BrowserDriver {
 					message: `### Result\n${requests.length === 0 ? "(リクエストなし)" : requests.map((one) => `[${one.method}] ${one.url}${one.status === undefined ? "" : ` => [${String(one.status)}]`}`).join("\n")}`,
 					data: { requests },
 				};
-			}
-			case "handle-dialog": {
-				if (dialog === undefined)
-					throw new Error("このタブに開いているダイアログはない。");
-				await client.send("Page.handleJavaScriptDialog", {
-					accept: command.accept,
-					...(command.promptText === undefined
-						? {}
-						: { promptText: command.promptText }),
-				});
-				return this.answer(
-					tab,
-					`${command.accept ? "Accepted" : "Dismissed"} the ${dialog.type} ${JSON.stringify(dialog.message)}.`,
-					{},
-				);
 			}
 			case "file-upload": {
 				if (!caller.local)
@@ -1182,6 +1281,7 @@ export class BrowserDriver {
 				this.current = tab.id;
 				this.browser.activate(tab.id);
 				acting(tab);
+				await this.browser.ready(tab);
 				return this.tabsAnswer(
 					`タブ ${String(this.browser.tabs().indexOf(tab))} を選んだ。`,
 				);
@@ -1226,8 +1326,9 @@ export class BrowserDriver {
 		const active = this.browser.activeTab();
 		const tabs = this.browser.tabs().map((tab, index) => ({
 			index,
-			title: tab.contents.getTitle(),
-			url: tab.contents.getURL(),
+			// Listing loads nothing: one not loaded yet as it was kept.
+			...pageOf(tab),
+			...(tab.unloaded === undefined ? {} : { loaded: false as const }),
 			current: tab.id === this.current,
 			inFront: tab === active,
 			incognito: tab.incognito,
@@ -1245,7 +1346,7 @@ export class BrowserDriver {
 					: tabs
 							.map(
 								(one) =>
-									`- ${String(one.index)}:${one.current ? " (使用中)" : ""}${one.inFront ? " (前面)" : ""}${one.incognito ? ` (${containerWords(one)})` : ""}${openedWords(one)} [${one.title}] (${one.url})`,
+									`- ${String(one.index)}:${one.current ? " (使用中)" : ""}${one.inFront ? " (前面)" : ""}${one.loaded === false ? " (未読み込み: 操作すると読み込む)" : ""}${one.incognito ? ` (${containerWords(one)})` : ""}${openedWords(one)} [${one.title}] (${one.url})`,
 							)
 							.join("\n")
 			}`,
@@ -1289,20 +1390,18 @@ export class BrowserDriver {
 	private async status(): Promise<DriverAnswer> {
 		const state = this.browser.control.state();
 		const tab = this.browser.activeTab();
-		const mode = this.mode();
-		const sending = this.fileSending();
+		const grants = this.grants();
 		const holder = state.off
-			? "エージェントには使わせない設定"
+			? "あなたには許可されていない"
 			: state.holder === "person"
 				? state.ask === undefined
 					? "マスターが使っている (引き継いだ)"
 					: `マスターが使っている。あなたの頼み: ${JSON.stringify(state.ask.text)}`
 				: "あなたのもの";
 		return {
-			message: `### Result\nワークスペースのブラウザ: ${holder}。エージェントへのモードは ${browserModeLabel(mode)} (${MODE_REACH[mode]})。ページに送るファイル: ${fileSendingLabel(sending)} (${SENDING_REACH[sending]})。タブ ${String(this.browser.tabs().length)} 個${tab === undefined ? "" : `、前面: [${tab.contents.getTitle()}] (${tab.contents.getURL()})`}。CDP 接続 ${String(state.connections)} 本。`,
+			message: `### Result\nワークスペースのブラウザ: ${holder}。あなたへの許可: ${grantsLine(grants)} (届くもの: ${browserReach(grants)})。ページに送るファイル: ${grants.includes("send_files") ? "確かめずに送られる (ワークスペースのフォルダの中からだけ)" : "マスターが一つずつ確かめるか、別のファイルを選ぶ"}。ページからのダウンロード: ${grants.includes("receive_files") ? "マスターに聞かずにワークスペースの .devhub/downloads に保存される" : "サイトごとにマスターが許可してから保存される"}。ログイン情報の入力: ${grants.includes("fill_logins") ? "頼める (browser logins で候補を見て fill-login。入力のたびにマスターが承認する)" : "許可されていない (頼むには「ログイン情報を入力する」の許可が要る)"}。タブ ${String(this.browser.tabs().length)} 個${tab === undefined ? "" : `、前面: [${pageOf(tab).title}] (${pageOf(tab).url})${tab.unloaded === undefined ? "" : " (未読み込み)"}`}。CDP 接続 ${String(state.connections)} 本。`,
 			data: {
-				mode,
-				fileSending: sending,
+				grants,
 				holder: state.off ? "off" : state.holder,
 				...(state.ask === undefined ? {} : { ask: state.ask.text }),
 				tabs: this.browser.tabs().length,
@@ -1337,6 +1436,7 @@ export class BrowserDriver {
 					received: one.received,
 					total: one.total,
 					...(one.failure === undefined ? {} : { failure: one.failure }),
+					...(one.waiting === true ? { waiting: true } : {}),
 				})),
 			},
 		};
@@ -1372,29 +1472,97 @@ export class BrowserDriver {
 		};
 	}
 
+	/**
+	 * A verb's answer, or — when the page opens a dialog while it runs (a
+	 * click on a button that calls `confirm`) — the dialog. The page waits
+	 * on it and the verb with it (Chromium answers nothing while a dialog
+	 * blocks its page), so the Agent is told now, and answers it with
+	 * `handle-dialog`; the verb finishes once the page goes on.
+	 */
+	private async untilDialog(
+		work: Promise<DriverAnswer>,
+		acted: () => BrowserTab | undefined,
+		agentId: string,
+		verb: string,
+	): Promise<DriverAnswer> {
+		let off: () => void = () => undefined;
+		const opened = new Promise<{ tab: BrowserTab; dialog: PageDialog }>(
+			(resolve) => {
+				off = this.browser.onDialog((tab, dialog) => {
+					if (!dialogBlocks(dialog)) return;
+					if (tab.id === acted()?.id || dialog.agentId === agentId)
+						resolve({ tab, dialog });
+				});
+			},
+		);
+		try {
+			const first = await Promise.race([
+				work.then((answer) => ({ answer }) as const),
+				opened.then((open) => ({ open }) as const),
+			]);
+			if ("answer" in first) return first.answer;
+			// What the verb comes to after the answer is no one's to hear.
+			work.catch(() => undefined);
+			const { tab, dialog } = first.open;
+			return {
+				message: [
+					`### Result
+${verb} の途中で、ページがダイアログを開いた。ページはその答えを待って止まっていて、${verb} の結果はまだない。答えたあと、スナップショットで確かめる。`,
+					pageState(tab),
+					`### Modal state\n${dialogModalLine(dialog)}`,
+				].join("\n\n"),
+				data: {
+					dialog: dialogData(dialog),
+					tab: this.browser.tabs().indexOf(tab),
+					url: tab.contents.getURL(),
+					title: tab.contents.getTitle(),
+				},
+			};
+		} finally {
+			off();
+		}
+	}
+
 	/** The verb's result, then the page as it is now: Playwright MCP's answer. */
+	/** A fill's outcome, with the page as every acting verb's answer says it. */
+	private withPage(
+		tab: BrowserTab,
+		outcome: {
+			readonly message: string;
+			readonly data: Record<string, unknown>;
+		},
+	): Promise<DriverAnswer> {
+		return this.answer(
+			tab,
+			outcome.message.replace(/^### Result\n/u, ""),
+			outcome.data,
+		);
+	}
+
 	private async answer(
 		tab: BrowserTab,
 		result: string | undefined,
 		data: Record<string, unknown>,
 	): Promise<DriverAnswer> {
-		const log = await this.log(tab);
-		const snapshot = await this.snapshot(log.client).catch(
-			(failure: unknown) =>
-				`(スナップショットなし: ${failure instanceof Error ? failure.message : String(failure)})`,
-		);
-		const dialog = log.dialog;
+		// A page waiting on its dialog draws and answers nothing: no
+		// snapshot is asked of it, which would wait for ever.
+		const dialog = this.browser.dialog(tab);
+		const snapshot =
+			dialog !== undefined && dialogBlocks(dialog)
+				? "(スナップショットなし: ページはダイアログの答えを待って止まっている)"
+				: await this.log(tab)
+						.then((log) => this.snapshot(log.client))
+						.catch(
+							(failure: unknown) =>
+								`(スナップショットなし: ${failure instanceof Error ? failure.message : String(failure)})`,
+						);
 		const chooser = this.browser.fileChooser(tab);
 		const modal = [
-			...(dialog === undefined
-				? []
-				: [
-						`- [${dialog.type} ダイアログ]: ${JSON.stringify(dialog.message)} — 'devhub --tell browser handle-dialog --accept' (または --dismiss)`,
-					]),
+			...(dialog === undefined ? [] : [dialogModalLine(dialog)]),
 			...(chooser === undefined
 				? []
 				: [
-						`- [ファイル選択]: ページが${chooser.multiple ? "複数のファイル" : "ファイル"}を求めているが、ダイアログは出ていない — 'devhub --tell browser file-upload --path F' で送る${chooser.multiple ? " (ファイルごとに --path)" : ""}。${this.fileSending() === "ask" ? "マスターの承認後に送られる" : "ワークスペースのフォルダの中からだけ"}`,
+						`- [ファイル選択]: ページが${chooser.multiple ? "複数のファイル" : "ファイル"}を求めているが、ダイアログは出ていない — 'devhub --tell browser file-upload --path F' で送る${chooser.multiple ? " (ファイルごとに --path)" : ""}。${this.grants().includes("send_files") ? "ワークスペースのフォルダの中からだけ" : "マスターの承認後に送られる"}`,
 					]),
 		];
 		const news = this.downloadNews();
@@ -1409,6 +1577,7 @@ export class BrowserDriver {
 			].join("\n\n"),
 			data: {
 				...data,
+				...(dialog === undefined ? {} : { dialog: dialogData(dialog) }),
 				...(chooser === undefined
 					? {}
 					: { fileChooser: { multiple: chooser.multiple } }),
@@ -1561,6 +1730,8 @@ export class BrowserDriver {
 		command: Extract<BrowserCommand, { verb: "take-screenshot" }>,
 		caller: DriverCaller,
 	): Promise<DriverAnswer> {
+		const shown = await screenshotRefusal(tab);
+		if (shown !== undefined) throw new NotTheAgentsTurn(shown);
 		let clip: Record<string, number> | undefined;
 		if (command.ref !== undefined) {
 			const node = await this.node(client, command.ref);
@@ -1656,6 +1827,12 @@ function openedWords(one: {
 /** What the log says a verb acted on: an element, a URL, a key. Never typed text. */
 function auditTarget(command: BrowserCommand): { target?: string } {
 	switch (command.verb) {
+		case "fill-login":
+			return command.user === undefined ? {} : { target: command.user };
+		case "fill-secret":
+			return {
+				target: `${command.reference} → ${command.element ?? command.ref}`,
+			};
 		case "navigate":
 			return { target: command.url };
 		case "click":
@@ -1701,7 +1878,34 @@ export function describe(command: BrowserCommand): string {
 			return `${command.filename} を動かしている`;
 		case "file-upload":
 			return "ページにファイルを送っている";
+		case "fill-login":
+		case "fill-secret":
+			return "ログイン情報の入力の承認を待っている";
 		default:
 			return command.verb;
 	}
+}
+
+/** What a driver needs to fill a login: the credentials, and the words of a grant's command. */
+export interface DriverSecrets {
+	readonly credentials: Credentials | undefined;
+	readonly toggle: (grant: AgentGrant) => string;
+}
+
+/**
+ * The Agent's own JavaScript, about to run in `tab`'s page (`browser
+ * evaluate`, a script's `page.evaluate`): refused on a page DevHub filled a
+ * secret into, and remembered as touching its document
+ * (`documentGuard.ts`).
+ */
+export function agentScript(tab: BrowserTab, method: string): void {
+	try {
+		tab.mux.guard.agentCommand(method);
+	} catch (failure: unknown) {
+		if (failure instanceof LockedPage)
+			throw new NotTheAgentsTurn(failure.message);
+		throw failure;
+	}
+	// Its document is counted from now: a navigation after this is heard.
+	void tab.mux.watchDocuments().catch(() => undefined);
 }

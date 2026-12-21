@@ -71,7 +71,7 @@ describe("RESTART_SCRIPT", () => {
 		writeFileSync(join(directory, "pid.start"), `${startOf(host.pid ?? 0)}\n`);
 		writeFileSync(join(directory, "cli"), `${String(cli.pid)}\n`);
 		writeFileSync(join(directory, "cli.start"), `${startOf(cli.pid ?? 0)}\n`);
-		writeFileSync(join(directory, "version"), "3\n");
+		writeFileSync(join(directory, "version"), "4\n");
 		// What a restart that failed half-way left, readable by anyone.
 		for (const name of ["again.new", "again.mark"]) {
 			writeFileSync(join(directory, name), "stale\n");
@@ -107,7 +107,7 @@ describe("RESTART_SCRIPT", () => {
 		// itself started at another time.
 		writeFileSync(join(directory, "cli"), `${String(other.pid)}\n`);
 		writeFileSync(join(directory, "cli.start"), "an earlier start\n");
-		writeFileSync(join(directory, "version"), "3\n");
+		writeFileSync(join(directory, "version"), "4\n");
 		const result = spawnSync(
 			"/bin/sh",
 			["-c", RESTART_SCRIPT, "restart", directory],

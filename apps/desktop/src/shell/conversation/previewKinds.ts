@@ -9,6 +9,9 @@
  * and its contents (`![](chart.svg)`). The order of `PREVIEW_KINDS` is the
  * order they are tried in, so a more particular kind (a Marp deck is
  * Markdown with `marp: true` in its front matter) comes before the general one.
+ * The kinds drawn as a picture (an image, an SVG, Mermaid, Vega-Lite) take
+ * their facts from `model/figures.ts`, which the escalation's rule that it
+ * shows rather than only tells reads too.
  *
  * What a kind looks like drawn is not here: this module is only the facts,
  * so that the detection can be tested and read without React. `Preview.tsx`
@@ -18,7 +21,7 @@
  * always its source, see `Markdown.tsx`).
  */
 
-import { diagramKindOf } from "./diagramSvg";
+import { FIGURE_KINDS } from "../../model/figures";
 import { isPatch } from "./patch";
 
 export type PreviewKindId =
@@ -81,27 +84,18 @@ const hasText = (code: string) => code.trim() !== "";
 
 export const PREVIEW_KINDS: readonly PreviewKind[] = [
   {
-    id: "image",
-    languages: [],
-    extensions: [".png", ".jpg", ".jpeg", ".gif", ".webp", ".avif"],
-    accepts: () => true,
+    ...FIGURE_KINDS.image,
     showLabel: "画像を表示",
     defaultView: "preview",
     binary: true,
   },
   {
-    id: "svg",
-    languages: ["svg", "xml"],
-    extensions: [".svg"],
-    accepts: (code) => diagramKindOf("svg", code) === "svg",
+    ...FIGURE_KINDS.svg,
     showLabel: "画像を表示",
     defaultView: "preview",
   },
   {
-    id: "mermaid",
-    languages: ["mermaid"],
-    extensions: [".mmd", ".mermaid"],
-    accepts: hasText,
+    ...FIGURE_KINDS.mermaid,
     showLabel: "図を表示",
     defaultView: "preview",
   },
@@ -114,10 +108,7 @@ export const PREVIEW_KINDS: readonly PreviewKind[] = [
     defaultView: "preview",
   },
   {
-    id: "vega-lite",
-    languages: ["vega-lite", "vegalite", "vl"],
-    extensions: [".vl.json", ".vega-lite.json"],
-    accepts: hasText,
+    ...FIGURE_KINDS["vega-lite"],
     showLabel: "グラフを表示",
     defaultView: "preview",
   },

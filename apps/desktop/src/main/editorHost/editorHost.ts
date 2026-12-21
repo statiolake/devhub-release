@@ -73,6 +73,7 @@ import {
 	EditorFiles,
 	plainReason,
 	type FileChange,
+	type FilesAct,
 	type FilesRuntime,
 	type TreeRuntime,
 } from "./files.js";
@@ -89,6 +90,7 @@ import {
 	readEmbedFile,
 } from "../agent/conversation/embedFiles.js";
 import { isQuitting } from "../shell/lifecycle.js";
+import { privacyRefusals } from "../shell/privacyRefusals.js";
 import type { Notice } from "../shell/noticeBoard.js";
 import type { RegionInstance } from "../shell/regionInstances.js";
 
@@ -832,6 +834,7 @@ export class EditorHost {
 			prepareDevhubFolder(workspace.root);
 			await workspace.runtime.makeDirectory(folder);
 		} catch (error: unknown) {
+			privacyRefusals.saw("drop", error, folder);
 			return refused(
 				`${DROPPED_FILES} を作れません: ${plainReason(failureText(error))}`,
 			);
@@ -842,6 +845,9 @@ export class EditorHost {
 				local: true,
 				pollMs: workspace.runtime.cadence.repositoryPollMs,
 				onChange: () => undefined,
+				accessFailed: (_act, failure, path) => {
+					privacyRefusals.saw("drop", failure, path);
+				},
 			},
 		);
 		return files.treeOp({
@@ -1163,8 +1169,18 @@ export class EditorHost {
 						contents.send(CHANNELS.editorDirectoryChanged, change);
 				},
 				// The Trash is this Mac's: a Workspace elsewhere has none to offer.
+				// So are macOS's privacy settings (`privacyRefusals.ts`).
 				...(workspace.machine === "local"
-					? { trash: (path: string) => this.ports.trash(path) }
+					? {
+							trash: (path: string) => this.ports.trash(path),
+							accessFailed: (act: FilesAct, failure: unknown, path: string) => {
+								privacyRefusals.saw(
+									act === "file" ? "editor" : "file_tree",
+									failure,
+									path,
+								);
+							},
+						}
 					: {}),
 			}),
 			toolchain: new EditorFiles<FilesRuntime>(

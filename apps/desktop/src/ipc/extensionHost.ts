@@ -1008,6 +1008,22 @@ export interface LspCancel {
 
 // Interfaces merge: these rows join `host/*`'s in the tables above.
 
+/**
+ * How long a host waits for main's `host/configuration`: a delivery of a
+ * part's extension over ssh included. Until it has it, a host cannot say
+ * its servers, so the page's `lsp/servers` waits as long
+ * (`LSP_SERVERS_TIMEOUT_MS`).
+ */
+export const HOST_CONFIGURATION_TIMEOUT_MS = 10 * 60_000;
+
+/**
+ * How long the page waits for a host's `lsp/servers`: the host's own wait
+ * for its configuration, then a minute for its answer. A host still being
+ * readied is waited for, not reported; only one that failed or never
+ * answered is.
+ */
+export const LSP_SERVERS_TIMEOUT_MS = HOST_CONFIGURATION_TIMEOUT_MS + 60_000;
+
 export interface RpcMethods {
 	/** The page to a host: the servers it runs for this page, now. */
 	"lsp/servers": { readonly params: null; readonly result: LspServers };

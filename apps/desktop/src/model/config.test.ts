@@ -1,4 +1,4 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { lstat, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
@@ -15,6 +15,8 @@ import {
   isSafeTmuxArgument,
   isValidSocketName,
   parseConfig,
+  parseConfigText,
+  readConfig,
   withoutReservedProfile,
   customThemesOf,
   themeSelectionOf,
@@ -22,6 +24,7 @@ import {
   profilePresentation,
   REFUSED_KEYS,
   retiredKeySentences,
+  secretReferencesOf,
 } from "./config.js";
 import {
   ORCHESTRATOR_LAUNCH_ID,
@@ -91,7 +94,7 @@ describe("parsing", () => {
     ).toBe("claude.api_fallback");
   });
 
-  it("reads [claude] accounts (Claude profiles) and api_keys (labels), empty by default", () => {
+  it("reads [claude] accounts (Claude profiles) and api_keys (secret references), empty by default", () => {
     expect(defaultConfig().claude.accounts).toEqual([]);
     expect(defaultConfig().claude.api_keys).toEqual([]);
     const profiles = `
@@ -113,10 +116,13 @@ display_name = "Codex"
 kind = "codex"
 `;
     const config = parseConfig(
-      `version = 1\n[claude]\naccounts = ["claude-a", "claude-b"]\napi_keys = ["work", "personal"]\n${profiles}`,
+      `version = 1\n[claude]\naccounts = ["claude-a", "claude-b"]\napi_keys = ["devhub://work/anthropic-api-key", "op://Private/Anthropic/credential"]\n${profiles}`,
     );
     expect(config.claude.accounts).toEqual(["claude-a", "claude-b"]);
-    expect(config.claude.api_keys).toEqual(["work", "personal"]);
+    expect(config.claude.api_keys).toEqual([
+      "devhub://work/anthropic-api-key",
+      "op://Private/Anthropic/credential",
+    ]);
     const toml = configToToml(config);
     expect(toml).toContain('accounts = [ "claude-a", "claude-b" ]');
     expect(parseConfig(toml).claude).toEqual(config.claude);
@@ -127,13 +133,233 @@ kind = "codex"
       ['accounts = ["codex"]', "claude.accounts"],
       ['accounts = ["claude-a", "claude-a"]', "claude.accounts"],
       ['accounts = "claude-a"', "claude.accounts"],
-      ['api_keys = ["Work"]', "claude.api_keys"],
-      ['api_keys = ["a.b"]', "claude.api_keys"],
-      ['api_keys = ["w", "w"]', "claude.api_keys"],
+      ['api_keys = ["work"]', "claude.api_keys[0]"],
+      ['api_keys = ["devhub://Work/k"]', "claude.api_keys[0]"],
+      ['api_keys = ["devhub://w/a/b"]', "claude.api_keys[0]"],
+      ['api_keys = ["op://Private"]', "claude.api_keys[0]"],
+      ['api_keys = ["devhub://w/k", "devhub://w/k"]', "claude.api_keys"],
     ] as const)
       expect(
         pathOf(() => parseConfig(`version = 1\n[claude]\n${bad}\n${profiles}`)),
       ).toBe(path);
+  });
+
+  it("refuses a label as an API key, saying to run migrate", () => {
+    const said = refusalOf('version = 1\n[claude]\napi_keys = ["work"]\n');
+    expect(said?.code).toBe("invalid_secret_reference");
+    // The person's words name the window's command, not the CLI.
+    expect(said?.hint).toContain(
+      "コマンドラインの「シークレットを参照に移す」",
+    );
+    expect(said?.hint).not.toContain("devhub --tell");
+  });
+
+  it("refuses api_key_secret, api_key_env and a profile's secrets, each saying what to write and naming migrate", () => {
+    for (const [text, key] of [
+      [
+        'version = 1\n[claude]\napi_key_secret = "anthropic-api-key"\n',
+        "api_key_secret",
+      ],
+      ['version = 1\n[claude]\napi_key_env = "DEVHUB_KEY"\n', "api_key_env"],
+      [
+        'version = 1\n[[agent_profiles]]\nid = "c"\ndisplay_name = "C"\nkind = "cursor"\nsecrets = { CURSOR_API_KEY = "cursor-api-key" }\n',
+        "secrets",
+      ],
+    ] as const) {
+      const said = refusalOf(text);
+      expect(said?.code).toBe("retired_key");
+      expect(said?.path).toContain(key);
+      expect(said?.hint).toMatch(/api_keys|secret_env/u);
+      expect(said?.hint).toContain("devhub://local/<名前>");
+    }
+  });
+
+  it("reads [[ssh.keys]], writes it back, and refuses an entry that is not one", () => {
+    expect(defaultConfig().ssh).toEqual({ keys: [] });
+    const config = parseConfig(
+      'version = 1\n[[ssh.keys]]\nkey = "devhub://ssh/deploy"\nhosts = ["build.example.com"]\n\n[[ssh.keys]]\nfile = "~/.ssh/id_ed25519"\npassphrase = "op://Private/ssh-key/password"\n',
+    );
+    expect(config.ssh.keys).toEqual([
+      { key: "devhub://ssh/deploy", hosts: ["build.example.com"] },
+      {
+        file: "~/.ssh/id_ed25519",
+        passphrase: "op://Private/ssh-key/password",
+      },
+    ]);
+    expect(parseConfig(configToToml(config)).ssh).toEqual(config.ssh);
+    expect(configToToml(defaultConfig())).not.toContain("[[ssh.keys]]");
+    for (const [entry, path, code] of [
+      [
+        'key = "devhub://ssh/a"\nfile = "~/.ssh/a"',
+        "ssh.keys[0]",
+        "invalid_ssh",
+      ],
+      ["hosts = []", "ssh.keys[0]", "invalid_ssh"],
+      ['key = "deploy"', "ssh.keys[0].key", "invalid_secret_reference"],
+      ['file = ".ssh/id"', "ssh.keys[0].file", "invalid_ssh"],
+      [
+        'file = "~/.ssh/id"\nhosts = ["a.example.com"]',
+        "ssh.keys[0].hosts",
+        "invalid_ssh",
+      ],
+      [
+        'key = "devhub://ssh/a"\nhosts = ["alice@a.example.com"]',
+        "ssh.keys[0].hosts[0]",
+        "invalid_ssh",
+      ],
+      [
+        'key = "devhub://ssh/a"\nhosts = []',
+        "ssh.keys[0].hosts",
+        "invalid_ssh",
+      ],
+    ] as const) {
+      const text = `version = 1\n[[ssh.keys]]\n${entry}\n`;
+      expect(
+        pathOf(() => parseConfig(text)),
+        entry,
+      ).toBe(path);
+      expect(
+        codeOf(() => parseConfig(text)),
+        entry,
+      ).toBe(code);
+    }
+    expect(
+      codeOf(() =>
+        parseConfig(
+          'version = 1\n[[ssh.keys]]\nkey = "devhub://ssh/a"\nnope = 1\n',
+        ),
+      ),
+    ).toBe("unknown_key");
+  });
+
+  it("reads [ssh] agent beside the keys, writes it back, and refuses what is not a socket's path", () => {
+    expect(defaultConfig().ssh.agent).toBeUndefined();
+    const socket =
+      "~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock";
+    const config = parseConfig(
+      `version = 1\n[ssh]\nagent = ${JSON.stringify(socket)}\n`,
+    );
+    expect(config.ssh).toEqual({ agent: socket, keys: [] });
+    expect(parseConfig(configToToml(config)).ssh).toEqual(config.ssh);
+    const both = parseConfig(
+      `version = 1\n[ssh]\nagent = "/run/user/1000/agent.sock"\n\n[[ssh.keys]]\nkey = "devhub://ssh/deploy"\n`,
+    );
+    expect(both.ssh).toEqual({
+      agent: "/run/user/1000/agent.sock",
+      keys: [{ key: "devhub://ssh/deploy" }],
+    });
+    expect(parseConfig(configToToml(both)).ssh).toEqual(both.ssh);
+    expect(configToToml(defaultConfig())).not.toMatch(/^\[ssh\]/mu);
+    for (const value of ['"agent.sock"', '"$SSH_AUTH_SOCK"', '"~"', '""']) {
+      const text = `version = 1\n[ssh]\nagent = ${value}\n`;
+      expect(
+        pathOf(() => parseConfig(text)),
+        value,
+      ).toBe("ssh.agent");
+      expect(
+        codeOf(() => parseConfig(text)),
+        value,
+      ).toBe("invalid_ssh");
+    }
+    expect(codeOf(() => parseConfig("version = 1\n[ssh]\nagent = 1\n"))).toBe(
+      "invalid_type",
+    );
+    // One place for each way in: no method or password key per host.
+    expect(
+      codeOf(() => parseConfig('version = 1\n[ssh]\nmethod = "password"\n')),
+    ).toBe("unknown_key");
+  });
+
+  it("reads [secrets], writes it back, and refuses what is not a reference or a source", () => {
+    expect(defaultConfig().secrets).toEqual({
+      for_agents: [],
+      remember_until_quit: [],
+      agent_access: [],
+    });
+    const config = parseConfig(
+      'version = 1\n[secrets]\nfor_agents = ["devhub://local/github-token"]\nremember_until_quit = ["devhub://work", "op://Private"]\n',
+    );
+    expect(config.secrets).toEqual({
+      for_agents: ["devhub://local/github-token"],
+      remember_until_quit: ["devhub://work", "op://Private"],
+      agent_access: [],
+    });
+    expect(parseConfig(configToToml(config)).secrets).toEqual(config.secrets);
+    expect(configToToml(defaultConfig())).not.toContain("[secrets]");
+    expect(
+      pathOf(() =>
+        parseConfig('version = 1\n[secrets]\nfor_agents = ["github-token"]\n'),
+      ),
+    ).toBe("secrets.for_agents[0]");
+    expect(
+      codeOf(() =>
+        parseConfig(
+          'version = 1\n[secrets]\nremember_until_quit = ["devhub://work/k"]\n',
+        ),
+      ),
+    ).toBe("invalid_secret_reference");
+    expect(
+      codeOf(() => parseConfig("version = 1\n[secrets]\nnope = 1\n")),
+    ).toBe("unknown_key");
+  });
+
+  it("reads [credentials] sources, writes it back only when changed, and refuses what is not a source", () => {
+    expect(defaultConfig().credentials).toEqual({ sources: ["devhub://web"] });
+    expect(configToToml(defaultConfig())).not.toContain("[credentials]");
+    const config = parseConfig(
+      'version = 1\n[credentials]\nsources = ["devhub://web", "devhub://staging"]\n',
+    );
+    expect(config.credentials.sources).toEqual([
+      "devhub://web",
+      "devhub://staging",
+    ]);
+    expect(parseConfig(configToToml(config)).credentials).toEqual(
+      config.credentials,
+    );
+    expect(
+      pathOf(() =>
+        parseConfig(
+          'version = 1\n[credentials]\nsources = ["devhub://web/admin"]\n',
+        ),
+      ),
+    ).toBe("credentials.sources[0]");
+    expect(
+      codeOf(() => parseConfig("version = 1\n[credentials]\nnope = 1\n")),
+    ).toBe("unknown_key");
+  });
+
+  it("lists every reference the settings make, with each place that names it", () => {
+    const config = parseConfig(
+      [
+        "version = 1",
+        "[claude]",
+        'api_keys = ["devhub://work/anthropic-api-key"]',
+        "[secrets]",
+        'for_agents = ["devhub://local/github-token"]',
+        "[orchestrator]",
+        'secret_env = { GH_TOKEN = "devhub://local/github-token" }',
+        "[[agent_profiles]]",
+        'id = "c"',
+        'display_name = "C"',
+        'kind = "cursor"',
+        'secret_env = { CURSOR_API_KEY = "op://Private/Cursor/credential" }',
+        "",
+      ].join("\n"),
+    );
+    expect(secretReferencesOf(config)).toEqual([
+      {
+        ref: "devhub://work/anthropic-api-key",
+        paths: ["claude.api_keys[0]"],
+      },
+      {
+        ref: "op://Private/Cursor/credential",
+        paths: ["agent_profiles[0].secret_env.CURSOR_API_KEY"],
+      },
+      {
+        ref: "devhub://local/github-token",
+        paths: ["orchestrator.secret_env.GH_TOKEN", "secrets.for_agents[0]"],
+      },
+    ]);
   });
 
   it("refuses neovim_terminal_overlay, a key of the removed Neovim editor", () => {
@@ -1305,7 +1531,7 @@ kind = "codex"
 
   describe("extensions", () => {
     const text =
-      'version = 1\n[extensions."statiolake/docker.devhub"]\nversion = "v1.2.0"\nenabled = false\nsecrets = { token = "docker-hub-token" }\n[extensions."statiolake/docker.devhub".hosts]\n"build-box" = ["clipboard.read"]\n"build-box/toolchain" = []\n';
+      'version = 1\n[extensions."statiolake/docker.devhub"]\nversion = "v1.2.0"\nenabled = false\nsecrets = { token = "devhub://local/docker-hub-token" }\n[extensions."statiolake/docker.devhub".hosts]\n"build-box" = ["clipboard.read"]\n"build-box/toolchain" = []\n';
     const code = (body: string) =>
       codeOf(() => parseConfig(`version = 1\n[extensions."o/r"]\n${body}\n`));
 
@@ -1319,7 +1545,7 @@ kind = "codex"
       expect(config.extensions["statiolake/docker.devhub"]).toEqual({
         version: "v1.2.0",
         enabled: false,
-        secrets: { token: "docker-hub-token" },
+        secrets: { token: "devhub://local/docker-hub-token" },
         hosts: { "build-box": ["clipboard.read"], "build-box/toolchain": [] },
       });
       expect(parseConfig(configToToml(config))).toEqual(config);
@@ -1353,6 +1579,7 @@ kind = "codex"
         "Claude",
         "Context",
         "GUI",
+        "API",
         "Workflows",
       ]);
       for (const pattern of Object.keys(REFUSED_KEYS)) {
@@ -1396,7 +1623,7 @@ kind = "codex"
       );
       expect(code('version = "v1"\nsecrets = { t = 1 }')).toBe("invalid_type");
       expect(code('version = "v1"\nsecrets = { t = "Not A Name" }')).toBe(
-        "invalid_extension",
+        "invalid_secret_reference",
       );
       expect(code('version = "v1"\n[extensions."o/r".hosts]\nh = "x"')).toBe(
         "invalid_type",
@@ -1657,33 +1884,52 @@ kind = "codex"
         "",
       ].join("\n");
 
-    it("are each variable's name in the secret store, and come back as written", () => {
+    it("are each variable's secret reference, and come back as written", () => {
       const config = parseConfig(
         profile(
-          'secrets = { CURSOR_API_KEY = "cursor-api-key" }',
+          'secret_env = { CURSOR_API_KEY = "devhub://local/cursor-api-key" }',
           'env = { CURSOR_MODE = "x" }',
         ),
       );
       const [cursor] = config.agentProfiles;
-      expect(cursor?.secrets).toEqual({ CURSOR_API_KEY: "cursor-api-key" });
+      expect(cursor?.secret_env).toEqual({
+        CURSOR_API_KEY: "devhub://local/cursor-api-key",
+      });
       expect(parseConfig(configToToml(config))).toEqual(config);
       // None: not written, so a profile without stays as it was.
       const none = parseConfig(profile());
-      expect(none.agentProfiles[0]).not.toHaveProperty("secrets");
-      expect(configToToml(none)).not.toContain("secrets");
+      expect(none.agentProfiles[0]).not.toHaveProperty("secret_env");
+      expect(configToToml(none)).not.toContain("secret_env");
     });
 
-    it("refuse a name the store would not hold, and a variable that is in env too", () => {
-      expect(
-        codeOf(() =>
-          parseConfig(profile('secrets = { CURSOR_API_KEY = "Not A Name" }')),
+    it("take a 1Password reference as written", () => {
+      const config = parseConfig(
+        profile(
+          'secret_env = { CURSOR_API_KEY = "op://Private/Cursor Key/section/credential" }',
         ),
-      ).toBe("invalid_profile_secret");
+      );
+      expect(config.agentProfiles[0]?.secret_env).toEqual({
+        CURSOR_API_KEY: "op://Private/Cursor Key/section/credential",
+      });
+    });
+
+    it("refuse what is not a reference, and a variable that is in env too", () => {
+      for (const bad of [
+        "cursor-api-key",
+        "Not A Name",
+        "devhub://local",
+        "op://v/i",
+      ])
+        expect(
+          codeOf(() =>
+            parseConfig(profile(`secret_env = { CURSOR_API_KEY = "${bad}" }`)),
+          ),
+        ).toBe("invalid_secret_reference");
       expect(
         codeOf(() =>
           parseConfig(
             profile(
-              'secrets = { CURSOR_CREDENTIAL = "cursor-api-key" }',
+              'secret_env = { CURSOR_CREDENTIAL = "devhub://local/cursor-api-key" }',
               'env = { CURSOR_CREDENTIAL = "x" }',
             ),
           ),
@@ -1691,12 +1937,27 @@ kind = "codex"
       ).toBe("invalid_profile_secret");
       expect(
         codeOf(() =>
-          parseConfig(profile('secrets = { "not a name" = "cursor-api-key" }')),
+          parseConfig(
+            profile('secret_env = { "not a name" = "devhub://local/k" }'),
+          ),
         ),
       ).toBe("invalid_environment_key");
       expect(
-        codeOf(() => parseConfig(profile("secrets = { CURSOR_API_KEY = 1 }"))),
+        codeOf(() =>
+          parseConfig(profile("secret_env = { CURSOR_API_KEY = 1 }")),
+        ),
       ).toBe("invalid_type");
+    });
+
+    it("take a devhub:// text in env as the text it is", () => {
+      const config = parseConfig(
+        profile(
+          'env = { CURSOR_MODE = "devhub://local/not-a-reference-here" }',
+        ),
+      );
+      expect(config.agentProfiles[0]?.env).toEqual({
+        CURSOR_MODE: "devhub://local/not-a-reference-here",
+      });
     });
 
     it.each([
@@ -2619,13 +2880,17 @@ describe("store", () => {
     });
   });
 
-  it("keeps the last good config and records the diagnostic when the file breaks", async () => {
+  it("keeps the last good config and records the diagnostic when the file does not parse", async () => {
     const store = new ConfigStore(paths);
     const good = await store.load();
-    await writeFile(path, "version = 1\nnonsense = true\n");
+    await writeFile(path, "version = 1\n[general\n");
     await expect(store.reload()).rejects.toBeInstanceOf(ConfigError);
     expect(store.current()).toEqual(good);
-    expect(store.lastDiagnostic()?.code).toBe("unknown_key");
+    expect(store.lastDiagnostic()?.code).toBe("parse");
+    // Where the parser found the heading still open: the end of the file.
+    expect(store.lastDiagnostic()?.location).toEqual({ line: 3, column: 0 });
+    // Never written over.
+    expect(await readFile(path, "utf8")).toBe("version = 1\n[general\n");
   });
 
   /**
@@ -2634,10 +2899,78 @@ describe("store", () => {
    * DevHub was unconfigured.
    */
   it("records the diagnostic when the file is already broken at load", async () => {
-    await writeFile(path, "version = 1\nnonsense = true\n");
+    await writeFile(path, "version = 1\n[general\n");
     const store = new ConfigStore(paths);
     await expect(store.load()).rejects.toBeInstanceOf(ConfigError);
-    expect(store.lastDiagnostic()?.code).toBe("unknown_key");
+    expect(store.lastDiagnostic()?.code).toBe("parse");
+    expect(await readFile(path, "utf8")).toBe("version = 1\n[general\n");
+  });
+
+  it("adopts an edit with an unknown key without it, the problem kept with that revision", async () => {
+    const store = new ConfigStore(paths);
+    await store.load();
+    const text =
+      "version = 1\nnonsense = true\n[appearance]\nterminal_font_size = 15\n";
+    await writeFile(path, text);
+    const outcome = await store.reload();
+    expect(outcome.kind).toBe("applied");
+    if (outcome.kind !== "applied") return;
+    expect(outcome.loaded.config.appearance.terminalFontSize).toBe(15);
+    expect(outcome.loaded.problems).toEqual([
+      { code: "unknown_key", path: "nonsense" },
+    ]);
+    expect(store.lastDiagnostic()).toBeUndefined();
+    // The watcher's next read: the same bytes, the problem still theirs.
+    expect((await store.reload()).kind).toBe("unchanged");
+    expect(store.current()?.problems).toHaveLength(1);
+  });
+
+  it("refuses every write while entries of the file are left out, naming the first, and leaves the file as written", async () => {
+    const text =
+      'version = 1\nnonsense = true\n[voice]\nmodel = "huge"\n[appearance]\nterminal_font_size = 15\n';
+    await writeFile(path, text);
+    const store = new ConfigStore(paths);
+    const loaded = await store.load();
+    expect(loaded.problems.map((one) => one.path)).toEqual([
+      "nonsense",
+      "voice.model",
+    ]);
+    const failure = await store
+      .save(loaded.revision, {
+        ...loaded.config,
+        appearance: { ...loaded.config.appearance, terminalFontSize: 16 },
+      })
+      .then(
+        () => undefined,
+        (error: unknown) => error,
+      );
+    expect(failure).toBeInstanceOf(ConfigError);
+    expect((failure as ConfigError).diagnostic).toMatchObject({
+      code: "unknown_key",
+      path: "nonsense",
+    });
+    expect((failure as ConfigError).diagnostic.hint).toContain(
+      "書くとその項目が消えます",
+    );
+    await expect(
+      store.resetScope(loaded.revision, ["appearance"]),
+    ).rejects.toBeInstanceOf(ConfigError);
+    expect(() => store.checkWritable()).toThrow(ConfigError);
+    expect(await readFile(path, "utf8")).toBe(text);
+  });
+
+  it("writes no defaults through a link whose target is not there", async () => {
+    await symlink(join(directory, "unmounted", "settings.toml"), path);
+    const store = new ConfigStore(paths);
+    await expect(store.load()).rejects.toBeInstanceOf(ConfigError);
+    expect((await lstat(path)).isSymbolicLink()).toBe(true);
+    // Once the target is there, it is read as it is.
+    await mkdir(join(directory, "unmounted"));
+    await writeFile(
+      join(directory, "unmounted", "settings.toml"),
+      "version = 1\n[appearance]\nterminal_font_size = 15\n",
+    );
+    expect((await store.load()).config.appearance.terminalFontSize).toBe(15);
   });
 
   it("refuses a save over a file that changed underneath it", async () => {
@@ -3391,25 +3724,207 @@ describe("going on after a usage limit, as [agents] says", () => {
   });
 });
 
-describe("[browser]", () => {
-  it("defaults to OFF: Agents get nothing until the person says", () => {
-    expect(parseConfig(MINIMAL).browser).toEqual({ mode: "off" });
+describe("[secrets] agent_access", () => {
+  it("defaults to no grant: an Agent may not ask to hand secrets to programs until the person says", () => {
+    expect(parseConfig(MINIMAL).secrets.agent_access).toEqual([]);
   });
 
-  it("reads and writes the mode", () => {
-    const config = parseConfig('version = 1\n[browser]\nmode = "full"\n');
-    expect(config.browser).toEqual({ mode: "full" });
-    expect(configToToml(config)).toContain('mode = "full"');
+  it("reads and writes the grants beside the browser's, each once", () => {
+    const config = parseConfig(
+      'version = 1\n[secrets]\nagent_access = ["secrets_for_programs", "secrets_for_programs"]\n',
+    );
+    expect(config.secrets.agent_access).toEqual(["secrets_for_programs"]);
+    expect(configToToml(config)).toContain(
+      'agent_access = [ "secrets_for_programs" ]',
+    );
+    expect(parseConfig(configToToml(config)).secrets).toEqual(config.secrets);
   });
 
-  it("refuses a mode it does not know, and the old two switches", () => {
-    expect(
-      codeOf(() => parseConfig('version = 1\n[browser]\nmode = "all"\n')),
-    ).toBe("invalid_type");
+  it("refuses a browser grant there, and one it does not know", () => {
+    for (const grant of ["private", "fill_logins", "all"])
+      expect(
+        pathOf(() =>
+          parseConfig(`version = 1\n[secrets]\nagent_access = ["${grant}"]\n`),
+        ),
+      ).toBe("secrets.agent_access");
     expect(
       codeOf(() =>
-        parseConfig("version = 1\n[browser]\nsecret_containers = true\n"),
+        parseConfig("version = 1\n[secrets]\nagent_access = true\n"),
       ),
+    ).toBe("invalid_type");
+  });
+});
+
+describe("[browser]", () => {
+  it("defaults to no grant: Agents get nothing until the person says", () => {
+    expect(parseConfig(MINIMAL).browser).toEqual({ agentAccess: [] });
+  });
+
+  it("reads and writes the grants, in their own order, each once", () => {
+    const config = parseConfig(
+      'version = 1\n[browser]\nagent_access = ["send_files", "private", "private"]\n',
+    );
+    expect(config.browser).toEqual({ agentAccess: ["private", "send_files"] });
+    expect(configToToml(config)).toContain(
+      'agent_access = [ "private", "send_files" ]',
+    );
+  });
+
+  it("refuses a grant it does not know, and the old mode", () => {
+    expect(
+      codeOf(() =>
+        parseConfig('version = 1\n[browser]\nagent_access = ["all"]\n'),
+      ),
+    ).toBe("invalid_type");
+    expect(
+      codeOf(() => parseConfig('version = 1\n[browser]\nmode = "full"\n')),
     ).not.toBe(undefined);
+  });
+});
+
+/**
+ * A file read entry by entry (#393): an entry DevHub cannot use costs that
+ * entry, said with its key and why; every other entry applies.
+ */
+describe("readConfig", () => {
+  function read(text: string) {
+    return readConfig(parseConfigText(text));
+  }
+
+  it("takes every other key beside an unknown one, a wrong type and a bad value", () => {
+    const { config, problems } = read(
+      [
+        "version = 1",
+        "colour = 1",
+        "[general]",
+        'notify_sound = "yes"',
+        "notify_on_idle = false",
+        "[appearance]",
+        "terminal_font_size = 99",
+        "terminal_line_height = 1.5",
+        "[runtimes]",
+        'git = "/opt/tools/git"',
+        "",
+      ].join("\n"),
+    );
+    expect(problems).toEqual([
+      { code: "unknown_key", path: "colour" },
+      { code: "invalid_type", path: "general.notify_sound" },
+      { code: "invalid_appearance", path: "appearance.terminal_font_size" },
+    ]);
+    expect(config.general.notify_on_idle).toBe(false);
+    expect(config.general.notify_sound).toBe(
+      defaultConfig().general.notify_sound,
+    );
+    expect(config.appearance.terminalLineHeight).toBe(1.5);
+    expect(config.appearance.terminalFontSize).toBe(
+      defaultConfig().appearance.terminalFontSize,
+    );
+    expect(config.runtimes.git).toBe("/opt/tools/git");
+  });
+
+  it("never checks the machine: a program not on PATH and a key file not there are kept as written", () => {
+    const { config, problems } = read(
+      [
+        "version = 1",
+        "[runtimes]",
+        'shell = "/nowhere/bin/zsh"',
+        'git = "a-git-on-no-path"',
+        "[[ssh.keys]]",
+        'file = "~/.ssh/not-there"',
+        "",
+      ].join("\n"),
+    );
+    expect(problems).toEqual([]);
+    expect(config.runtimes.shell).toBe("/nowhere/bin/zsh");
+    expect(config.runtimes.git).toBe("a-git-on-no-path");
+    expect(config.ssh.keys).toEqual([{ file: "~/.ssh/not-there" }]);
+  });
+
+  it("leaves a list out whole for a bad value in it, said at the value", () => {
+    const { config, problems } = read(
+      'version = 1\n[runtimes]\ntmux_args = ["-u", "-x"]\ntmux_socket_name = "mine"\n',
+    );
+    expect(problems).toEqual([
+      {
+        code: "forbidden_tmux_argument",
+        path: "runtimes.tmux_args[1]",
+        entry: "runtimes.tmux_args",
+      },
+    ]);
+    expect(config.runtimes.tmux_args).toEqual([]);
+    expect(config.runtimes.tmux_socket_name).toBe("mine");
+  });
+
+  it("holds the secrets settings to the same rule: each bad entry left out, the rest in", () => {
+    const { config, problems } = read(
+      [
+        "version = 1",
+        "[secrets]",
+        'for_agents = ["github-token"]',
+        'remember_until_quit = ["devhub://work"]',
+        "[[ssh.keys]]",
+        'key = "not a reference"',
+        "[[ssh.keys]]",
+        'key = "devhub://ssh/deploy"',
+        'hosts = ["build.example.com"]',
+        "[orchestrator]",
+        'secret_env = { "1BAD" = "devhub://local/x" }',
+        "[[agent_profiles]]",
+        'id = "codex"',
+        'display_name = "Codex"',
+        'kind = "codex"',
+        'secret_env = { OPENAI_API_KEY = "plain" }',
+        "[[agent_profiles]]",
+        'id = "other"',
+        'display_name = "Other"',
+        'kind = "codex"',
+        'secret_env = { OPENAI_API_KEY = "devhub://local/openai" }',
+        "",
+      ].join("\n"),
+    );
+    expect(problems.map(({ path, entry }) => entry ?? path)).toEqual(
+      expect.arrayContaining([
+        "secrets.for_agents",
+        "ssh.keys[0]",
+        "orchestrator.secret_env",
+        "agent_profiles[0]",
+      ]),
+    );
+    expect(problems).toHaveLength(4);
+    expect(config.secrets.for_agents).toEqual([]);
+    expect(config.secrets.remember_until_quit).toEqual(["devhub://work"]);
+    expect(config.ssh.keys).toEqual([
+      { key: "devhub://ssh/deploy", hosts: ["build.example.com"] },
+    ]);
+    expect(config.agentProfiles.map((one) => one.id)).toEqual(["other"]);
+    expect(config.agentProfiles[0]?.secret_env).toEqual({
+      OPENAI_API_KEY: "devhub://local/openai",
+    });
+  });
+
+  it("finds a key with a dot in its name", () => {
+    const { config, problems } = read(
+      'version = 1\n[extensions."me/tool.js"]\nversion = "v 1"\n[extensions."me/other"]\nversion = "v1"\n',
+    );
+    // `version` cannot be done without: the extension is left out whole,
+    // said once, at the key that was wrong.
+    expect(problems).toEqual([
+      {
+        code: "invalid_extension",
+        path: "extensions.me/tool.js.version",
+        entry: "extensions.me/tool.js",
+      },
+    ]);
+    expect(Object.keys(config.extensions)).toEqual(["me/other"]);
+  });
+
+  it("refuses the whole file only for what is no entry's: a schema version it does not know", () => {
+    expect(() =>
+      read("version = 99\n[general]\nnotify_sound = false\n"),
+    ).toThrow(ConfigError);
+    expect(() => read("[general]\nnotify_sound = false\n")).toThrow(
+      ConfigError,
+    );
   });
 });

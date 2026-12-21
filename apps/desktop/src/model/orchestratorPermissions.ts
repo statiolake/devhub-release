@@ -37,6 +37,10 @@ export const DEFAULT_ORCHESTRATOR_PERMISSIONS: readonly string[] = [
   "agent forward",
   "agent answer",
   "agent interrupt",
+  // Not `agent goal`: a goal keeps another Agent working on its own until it
+  // is met. Granted only where the person lists it; whether the default
+  // carries it is theirs to decide (`docs/orchestrator.md`, "The person's
+  // permission").
   "agent read",
   "agent wait",
   "agent requests",

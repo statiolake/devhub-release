@@ -16,7 +16,7 @@
  * the ones made from its Settings window.
  */
 
-import { copyFileSync, existsSync, mkdirSync } from "node:fs";
+import { copyFileSync, existsSync, lstatSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { CONFIG_FILE_NAME, retiredConfigFiles } from "../model/config.js";
 import type { ProfileLocations } from "../model/profile.js";
@@ -41,8 +41,18 @@ export type SeedOutcome =
 			notRead: readonly string[];
 	  };
 
+/**
+ * Whether the profile has settings of its own: a file, or a link to one even
+ * while its target is not there (a dotfiles folder not mounted yet), which
+ * a copy would replace for good.
+ */
 function hasSettings(directory: string): boolean {
-	return existsSync(join(directory, CONFIG_FILE_NAME));
+	try {
+		lstatSync(join(directory, CONFIG_FILE_NAME));
+		return true;
+	} catch {
+		return false;
+	}
 }
 
 /**

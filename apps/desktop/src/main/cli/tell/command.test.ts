@@ -594,6 +594,27 @@ describe("devhub --tell's arguments", () => {
 			verb: "agent-interrupt",
 			agent: "a1",
 		});
+		// A goal: its objective is text, like every verb's; pause, resume
+		// and clear are words of their own and take none.
+		expect(
+			told("agent", "goal", "a1", "--text", "-", "--budget", "50000"),
+		).toEqual({
+			verb: "agent-goal",
+			agent: "a1",
+			action: "set",
+			text: "-",
+			budget: 50000,
+		});
+		expect(told("agent", "goal", "a1", "clear")).toEqual({
+			verb: "agent-goal",
+			agent: "a1",
+			action: "clear",
+		});
+		expect(refusal("agent", "goal", "a1")).toContain("--text");
+		expect(refusal("agent", "goal", "a1", "pause", "--text", "x")).toContain(
+			"pause",
+		);
+		expect(refusal("agent", "goal", "a1", "ship", "it")).toContain("--text");
 		expect(told("agent", "requests", "a1")).toEqual({
 			verb: "agent-requests",
 			agent: "a1",
@@ -1447,13 +1468,25 @@ describe("devhub --tell task", () => {
 		expect(told(...raise("--event", "no_progress"))).toMatchObject({
 			kind: "suppress_event",
 		});
-		// The first button of an approval or a mute acts by rule: no own buttons.
-		expect(refusal(...raise("--step", "publish", "--option", "a"))).toMatch(
-			/^--option はただの問いのボタンです/u,
-		);
+		// An approval's or a mute's buttons are by rule: --option on one is
+		// passed on, and DevHub refuses it together with what else needs the
+		// task, such as the contact (statiolake/project-items#387).
 		expect(
-			refusal(...raise("--event", "no_progress", "--option", "a")),
-		).toMatch(/^--option はただの問いのボタンです/u);
+			told(...raise("--event", "no_progress", "--option", "a")),
+		).toMatchObject({ kind: "suppress_event", options: ["a"] });
+		// What the command line shows is named at once.
+		expect(
+			refusal(
+				"escalation",
+				"new",
+				"--task",
+				"2",
+				"--pr",
+				"https://example.com",
+			),
+		).toMatch(
+			/^直すことが 3 つあります.*\n1\. --title を付けてください。\n2\. --pr は --event で止める通知の pull request です.*\n3\. --body を付けてください/su,
+		);
 		for (const kind of ["proceed", "question", "done", "approval"])
 			expect(refusal(...raise("--kind", kind)), kind).toMatch(
 				/^--kind は escalation new からなくなりました。.*種類を名前で選びません/u,
@@ -1834,6 +1867,162 @@ describe("where sessions are looked up", () => {
 			]),
 		).toMatchObject({
 			command: { verb: "agent-resume", workspace: "/src/tools" },
+		});
+	});
+});
+
+describe("agent-access", () => {
+	it("reads an Agent and each grant to check or uncheck", () => {
+		expect(told("agent-access", "alice")).toEqual({
+			verb: "agent-access",
+			agent: "alice",
+			set: [],
+		});
+		expect(
+			told("agent-access", "a1", "private=on", "full_session=off"),
+		).toEqual({
+			verb: "agent-access",
+			agent: "a1",
+			set: [
+				{ grant: "private", on: true },
+				{ grant: "full_session", on: false },
+			],
+		});
+	});
+
+	it("refuses no Agent, an unknown grant and a word that is not on or off", () => {
+		expect(refusal("agent-access")).toMatch(/<agent>/u);
+		expect(refusal("agent-access", "a1", "full=on")).toMatch(/full_session/u);
+		expect(refusal("agent-access", "a1", "private=yes")).toMatch(/<grant>=on/u);
+	});
+});
+
+describe("secrets exec", () => {
+	it("reads each --env and --stdin reference, and the program's argv after -- word for word", () => {
+		expect(
+			told(
+				"secrets",
+				"exec",
+				"--env",
+				"GITHUB_TOKEN=devhub://local/github-token",
+				"--stdin",
+				"devhub://local/api-header",
+				"--",
+				"curl",
+				"-sS",
+				"-H",
+				"@-",
+				"--help",
+				"https://api.example.com/",
+			),
+		).toEqual({
+			verb: "secrets-exec",
+			env: [{ name: "GITHUB_TOKEN", ref: "devhub://local/github-token" }],
+			stdin: "devhub://local/api-header",
+			argv: ["curl", "-sS", "-H", "@-", "--help", "https://api.example.com/"],
+		});
+	});
+
+	it("refuses no --, no program, no secret, a malformed --env, a variable twice and a word before --", () => {
+		expect(
+			refusal("secrets", "exec", "--env", "A=devhub://x/y", "curl"),
+		).toMatch(/-- のあと/u);
+		expect(refusal("secrets", "exec", "--env", "A=devhub://x/y", "--")).toMatch(
+			/プログラムを書いて/u,
+		);
+		expect(refusal("secrets", "exec", "--", "curl")).toMatch(
+			/--env <VAR>=<参照> か --stdin <参照>/u,
+		);
+		expect(
+			refusal("secrets", "exec", "--env", "1A=devhub://x/y", "--", "curl"),
+		).toMatch(/--env <VAR>=<参照>/u);
+		expect(refusal("secrets", "exec", "--env", "TOKEN", "--", "curl")).toMatch(
+			/--env <VAR>=<参照>/u,
+		);
+		expect(
+			refusal(
+				"secrets",
+				"exec",
+				"--env",
+				"A=devhub://x/y",
+				"--env",
+				"A=devhub://x/z",
+				"--",
+				"curl",
+			),
+		).toMatch(/2 回/u);
+		expect(
+			refusal("secrets", "exec", "curl", "--env", "A=devhub://x/y", "--", "x"),
+		).toMatch(/-- の前には書けません/u);
+	});
+
+	it("is in the usage", () => {
+		expect(TELL_USAGE).toContain(
+			"\n  secrets exec [--env <VAR>=<reference>]...",
+		);
+	});
+});
+
+describe("secrets askpass", () => {
+	it("reads ssh's one prompt, and DevHub's own ssh's --own --host", () => {
+		expect(
+			told("secrets", "askpass", "--", "alice@build.example.com's password: "),
+		).toEqual({
+			verb: "secrets-askpass",
+			prompt: "alice@build.example.com's password: ",
+			own: false,
+		});
+		// ssh runs it with the prompt alone, no `--`.
+		expect(
+			told(
+				"secrets",
+				"askpass",
+				"Enter passphrase for key '/home/user/.ssh/id': ",
+			),
+		).toEqual({
+			verb: "secrets-askpass",
+			prompt: "Enter passphrase for key '/home/user/.ssh/id': ",
+			own: false,
+		});
+		expect(
+			told(
+				"secrets",
+				"askpass",
+				"--own",
+				"--host",
+				"build",
+				"--",
+				"--looks like a flag",
+			),
+		).toEqual({
+			verb: "secrets-askpass",
+			prompt: "--looks like a flag",
+			own: true,
+			host: "build",
+		});
+	});
+
+	it("refuses no prompt, two, and --host without --own", () => {
+		expect(refusal("secrets", "askpass")).toMatch(/問いを 1 つ取ります/u);
+		expect(refusal("secrets", "askpass", "--", "a", "b")).toMatch(
+			/問いを 1 つ取ります/u,
+		);
+		expect(refusal("secrets", "askpass", "--host", "build", "--", "a")).toMatch(
+			/--own と一緒に/u,
+		);
+	});
+
+	it("is in the usage", () => {
+		expect(TELL_USAGE).toContain("\n  secrets askpass [--] <prompt>");
+	});
+});
+
+describe("agent-access for the grant beside the browser's", () => {
+	it("checks or unchecks secrets_for_programs as it does a browser grant", () => {
+		expect(told("agent-access", "a1", "secrets_for_programs=on")).toEqual({
+			verb: "agent-access",
+			agent: "a1",
+			set: [{ grant: "secrets_for_programs", on: true }],
 		});
 	});
 });

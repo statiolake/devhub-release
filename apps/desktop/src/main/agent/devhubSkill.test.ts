@@ -2,7 +2,7 @@ import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { GUI_AGENT_INSTRUCTIONS } from "./conversation/linkInstructions.js";
+import { guiAgentInstructions } from "./conversation/linkInstructions.js";
 import { parseTellArguments } from "../cli/tell/command.js";
 import {
 	DEVHUB_SKILLS,
@@ -136,40 +136,54 @@ describe("the /devhub skill", () => {
 			expect(text).not.toMatch(/tmux/iu);
 	});
 
-	it("says how to use the browser: Playwright MCP's verbs, no waiting of its own, off until switched on", () => {
+	it("says how to use the browser: a deliverable's screenshots first, Playwright MCP's verbs, no waiting of its own, only with this Agent's grants", () => {
 		expect(devhubSkillText(skill.cli)).not.toContain("browser snapshot");
 		const text = browserSkillText(skill.cli);
 		expect(text).toContain("name: devhub-browser");
 		// DevHub's own browser for every look at a page (#326): never a
 		// Playwright or puppeteer of the agent's own, with the shortest road
-		// to a screenshot first.
+		// to a screenshot first, and a finished deliverable's screenshots the
+		// first use named.
 		expect(text).toContain(
 			"**Web ページやローカルの開発サーバーを見る・スクリーンショットを撮るには、これを使う。**",
 		);
 		expect(text).toContain("Playwright や puppeteer を入れない");
 		expect(text).toMatch(
-			/description: .*スクリーンショット.*ローカルの開発サーバー.*Playwright や puppeteer を入れたり/u,
+			/description: 成果物のスクリーンショットを撮りたいとき.*ローカルの開発サーバー.*Playwright・puppeteer・ヘッドレスブラウザを入れたり使ったり/u,
 		);
+		expect(text).toContain(
+			"**成果物のスクリーンショットを撮りたいとき** (いちばんよく使う)",
+		);
+		// `run` and the CDP endpoint are never leave to install Playwright.
+		expect(text).toContain("Playwright を入れるのではない");
+		expect(text).toContain(
+			"Playwright を入れたり自前のブラウザを起動したりはしない",
+		);
+		expect(text).not.toContain("Playwright スクリプトの実行");
 		expect(text).toContain("devhub --tell browser wait-for --load");
 		expect(text).toContain("devhub --tell browser take-screenshot --full-page");
 		expect(text).toContain(
 			"(`python3 -m http.server 8000 --directory <folder>`、バックグラウンドで)",
 		);
+		expect(
+			DEVHUB_SKILLS["devhub-browser"]!.when.startsWith(
+				"成果物のスクリーンショットを撮りたいとき",
+			),
+		).toBe(true);
 		expect(DEVHUB_SKILLS["devhub-browser"]!.when).toContain(
-			"スクリーンショット",
-		);
-		expect(DEVHUB_SKILLS["devhub-browser"]!.when).toContain(
-			"Playwright や puppeteer を入れたり",
+			"Playwright・puppeteer・ヘッドレスブラウザを入れたり使ったり",
 		);
 		expect(codexDevhubInstructions(skill)).toContain(
-			"Playwright や puppeteer を入れたり",
+			"Playwright・puppeteer・ヘッドレスブラウザを入れたり使ったり",
 		);
 		expect(text).toContain("devhub --tell browser snapshot");
 		expect(text).toContain("**ひとりでには待たない。**");
 		expect(text).toContain(
-			"マスターがあなたのワークスペースで有効にするまで、エージェントには使えない",
+			"**使えるのは、マスターがあなた (このエージェント) に許可したときだけ。**",
 		);
-		expect(text).toContain("モードはワークスペースごと");
+		expect(text).toContain("許可はエージェントごと");
+		expect(text).toContain("[browser] agent_access");
+		expect(text).not.toContain("Secret Only");
 		expect(text).toContain("自前のブラウザに逃げない");
 		expect(text).not.toContain("\\`");
 		expect(text).toContain("browser ask");
@@ -178,18 +192,26 @@ describe("the /devhub skill", () => {
 		expect(text).toContain("devhub --tell browser run sign-in.js");
 		expect(text).toContain("**ここでもひとりでには待たない:**");
 		expect(text).toContain("DevHub のブラウザでは使えない");
+		// Logins: filled by DevHub, chosen by user id, never typed by the Agent.
+		expect(text).toContain("「ログイン情報を入力する」");
+		expect(text).toContain("devhub --tell browser logins");
+		expect(text).toContain("fill-login --user");
+		expect(text).toContain("fill-login --otp");
+		expect(text).toContain("browser fill-secret --ref eN");
+		expect(text).toContain("page.fillLogin");
+		expect(text).toContain("パスワードを自分で入力しない");
 	});
 
 	it("sends a member and a /devhub reader to DevHub's browser for a page, never a Playwright of their own", () => {
 		const member = memberSkillText(skill.cli);
 		expect(member).toContain(
-			"Web ページやローカルの開発サーバーを見る・スクリーンショットを撮るのはそこで",
+			"**成果物のスクリーンショットを撮りたいとき:** 見た目のある成果物 (UI や Web ページの変更) が完成したら、報告にスクリーンショットを添える。",
 		);
 		expect(member).toContain(
-			"Playwright や puppeteer、自分で書いたブラウザのスクリプトでは見ない",
+			"Playwright・puppeteer・ヘッドレスブラウザ、自分で書いたブラウザのスクリプトは使わない",
 		);
 		expect(devhubSkillText(skill.cli)).toContain(
-			"ブラウザは /devhub-browser (Web ページやローカルの開発サーバーを見る・スクリーンショットを撮る。自前の Playwright や puppeteer は使わない)",
+			"ブラウザは /devhub-browser (成果物のスクリーンショットを撮る、Web ページやローカルの開発サーバーを見る・試す。Playwright・puppeteer・ヘッドレスブラウザは使わない)",
 		);
 	});
 
@@ -207,9 +229,11 @@ describe("the /devhub skill", () => {
 
 	it("tells a Codex GUI Agent how to link files, with the skill's pointer or without it", () => {
 		expect(codexGuiInstructions(skill)).toBe(
-			`${codexDevhubInstructions(skill)}\n\n${GUI_AGENT_INSTRUCTIONS}`,
+			`${codexDevhubInstructions(skill)}\n\n${guiAgentInstructions(skill.cli)}`,
 		);
-		expect(codexGuiInstructions(undefined)).toBe(GUI_AGENT_INSTRUCTIONS);
+		expect(codexGuiInstructions(undefined)).toBe(
+			guiAgentInstructions(undefined),
+		);
 	});
 
 	it("writes the skill and an executable launcher", () => {
@@ -255,6 +279,42 @@ function shellWords(line: string): string[] {
 		words.push(match[1] ?? match[2]!);
 	return words;
 }
+
+describe("the /devhub skill's secrets for programs", () => {
+	const text = devhubSkillText("/x/devhub");
+
+	it("says ssh's prompts and signatures are DevHub's, approved each time", () => {
+		expect(text).toContain("## SSH (パスワード、鍵)");
+		expect(text).toContain("devhub --tell secrets askpass");
+		expect(text).toContain("SSH_ASKPASS_REQUIRE=force");
+		expect(text).toContain("ssh://<ホスト>");
+		expect(text).toContain("[[ssh.keys]]");
+		expect(text).toContain("これらの変数を変えたり消したりしない");
+		expect(text).toContain("Host key verification failed.");
+		expect(text).toContain("鍵のパスフレーズには答えない");
+		expect(text).toContain("パスワードの承認は覚えられず");
+		expect(text).toContain("DevHub のエージェントは DevHub の鍵を見せない");
+	});
+
+	it("hands a token to a program through secrets exec, never through an argv", () => {
+		expect(text).toContain("## シークレットの要るコマンド");
+		expect(text).toContain(
+			"devhub --tell secrets exec --env GITHUB_TOKEN=devhub://local/github-token -- gh api user",
+		);
+		expect(text).toContain("-H @-");
+		expect(text).toContain("[secrets] for_agents");
+		expect(text).toContain("値は引数に入れない");
+		expect(text).toContain("実行のたびにマスターが承認する");
+	});
+
+	it("says what a refusal means and how the grant is asked for", () => {
+		expect(text).toContain(
+			"「コマンドと SSH にシークレットを渡す」の許可が要る",
+		);
+		expect(text).toContain("値を別の方法で手に入れようとしない");
+		expect(text).not.toContain("\\`");
+	});
+});
 
 describe("the /devhub skill's examples", () => {
 	/** Every example line, `devhub --tell ...`, with its comment and [optional] parts gone. */

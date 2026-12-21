@@ -1,11 +1,10 @@
 # The product build: package `main` every night, test the packaged app, and
-# publish it as a release of its own. The per-push CI (ci.yml) only asks
+# publish it as a release of its own. CI (ci.yml) only asks
 # whether a change is broken; everything that makes a DevHub someone downloads
 # — the speech recogniser, the zip, the release — is built here. See
 # docs/ci.md.
 #
-#   Tools ──┐
-#   Decide ─┴─> Build: DevHub.app ──> Test: packaged app ──> Publish: nightly release
+#   Decide ──> Tools ──> Build: DevHub.app ──> Test: packaged app ──> Publish: nightly release
 #
 # 18:00 UTC is 03:00 the next morning in JST, so the build that runs is the one
 # for the day's work. A scheduled run first asks scripts/nightly-build-needed.sh
@@ -29,13 +28,12 @@
 # that day), and marked the repository's latest. Its one asset has the same
 # name every night, `DevHub-darwin-arm64.zip`, so
 # `<repository>/releases/latest/download/DevHub-darwin-arm64.zip` is always
-# the newest nightly. The tools releases are prereleases and never latest.
+# the newest nightly. It is the only release the repository publishes.
 #
-# The tmux, bash and OpenSSH the app bundles come from the tools release
-# `tools-<toolsVersion>` (scripts/build_tools.py), which the Tools job
-# (tools.yml) publishes first when it is not published yet. It runs whatever
-# Decide says, and the nightly is never cancelled, so a tools build a newer
-# push cancelled in CI is finished here.
+# The tmux, bash and OpenSSH the app bundles are built in this same run by
+# the Tools job (tools.yml, scripts/build_tools.py), or taken from the
+# Actions cache when their inputs are unchanged since an earlier run, and
+# go into the zip with everything else: no other release is made or read.
 name: Nightly
 
 on:
@@ -55,16 +53,8 @@ concurrency:
 
 env:
   CI: "true"
-  # `build:binaries` downloads the tools release, through `gh` when an
-  # anonymous download is refused.
-  GH_TOKEN: ${{ github.token }}
 
 jobs:
-  tools:
-    name: Tools
-    if: endsWith(github.repository, '-release')
-    uses: ./.github/workflows/tools.yml
-
   # A minute of a Linux runner to decide whether to spend the macOS ones.
   decide:
     name: "Decide: anything new to package?"
@@ -96,6 +86,13 @@ jobs:
             exit 0
           fi
           scripts/nightly-build-needed.sh "$GITHUB_SHA"
+
+  # The tools the app bundles, built for this run (tools.yml).
+  tools:
+    name: Tools
+    needs: decide
+    if: needs.decide.outputs.needed == 'true'
+    uses: ./.github/workflows/tools.yml
 
   # ---------------------------------------------------------------------------
   # The app: built, then tested as the packaged thing people download, then
@@ -143,6 +140,15 @@ jobs:
           path: ~/.cache/devhub/whisper/bin
           key: whisper-bin-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/build_whisper.py') }}
           restore-keys: whisper-bin-${{ runner.os }}-${{ runner.arch }}-
+
+      # The tools the Tools job built, where build:binaries' build_tools.py
+      # finds them, so it builds nothing (tools.yml).
+      - name: Collect the tools
+        uses: actions/download-artifact@v4
+        with:
+          pattern: tools-*
+          merge-multiple: true
+          path: ~/.cache/devhub/tools
 
       # The same entry point a developer runs on their own Mac, so there is one
       # build to keep working rather than a local one and a CI one. It repeats

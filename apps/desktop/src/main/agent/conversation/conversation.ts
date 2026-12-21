@@ -123,12 +123,21 @@
  * ready. It falls asleep at the first of:
  *
  * - DevHub's own compaction before the cache expires (`CacheKeeper`) has
- *   ended: little cache is lost, the compacted conversation was never
- *   cached, and a new CLI rebuilds its system prompt (date, git status)
- *   anyway.
+ *   ended: the step before sleep for a large context, which is left small
+ *   for the next message to cache again.
+ * - Its prompt cache has gone cold (`Usage.promptCache.expiresAt`, Claude's
+ *   main conversation), whatever the context's size: from then on the next
+ *   message writes the whole prefix again whether the CLI was kept up or not,
+ *   so keeping it up buys nothing. A cache already cold when it became
+ *   restful (it was waiting on the person, or at work in the background) puts
+ *   it to sleep at once; the one it was put to sleep with does not again
+ *   (`#sleptWith`: woken for something that took no turn, it waits out the
+ *   limit below).
  * - It has been restful for `sleepIdleAfterSeconds` (`[agents]
  *   sleep_idle_after_seconds`), whatever the CLI, the context's size or the
- *   cache: the rule that bounds how long an idle CLI holds its memory. Idle
+ *   cache: the rule that bounds how long an idle CLI holds its memory, and
+ *   the only one for a CLI that reports no cache (Codex, OpenCode). 0 turns
+ *   sleeping off altogether: neither of the above either. Idle
  *   since is the moment it became restful, which DevHub records on the host,
  *   by the host's clock, with the journal offset it became restful at
  *   (`markIdle`). A DevHub attaching again replays the journal to that
@@ -278,10 +287,11 @@ const IDLE_RECHECK_MS = 60_000;
 
 /**
  * Why a host is started in the place of one that could start its CLI again
- * itself: the CLI is another profile's, whose environment it does not have.
+ * itself: the environment the CLI is to start in now is not the running
+ * host's (`hostStart.ts`).
  */
 export const FRESH_HOST_WHY =
-	"the Agent was switched to another profile, whose environment the running host does not have";
+	"the environment the CLI is to start in is not the running host's: the Agent was switched to another profile or account, or the host was started by an earlier DevHub, whose environment (its PATH among it) is not this one's";
 
 /** What the host runs while the CLI sleeps: reads nothing, waits to be stopped. */
 const SLEEPER: RestartedCli = { file: "sleep", args: ["2147483647"] };
@@ -355,8 +365,9 @@ export function hostOn(
 		write: (line, afterOffset) => link.write(line, afterOffset),
 		restart: async (session, mark) => {
 			const cli = await cliOn(session);
-			// Another profile's environment: never in place, where the host
-			// keeps the one it was started with (`RestartedCli.freshHost`).
+			// Another environment (another profile's, account's or DevHub's):
+			// never in place, where the host keeps the one it was started
+			// with (`RestartedCli.freshHost`).
 			if (cli.freshHost === true) {
 				await replace(cli, mark, FRESH_HOST_WHY);
 				return;
@@ -608,6 +619,11 @@ export class AgentConversation {
 	readonly #markingIdle = new Set<Promise<void>>();
 	/** Attaching again: when, and what the host said of how long the Agent had sat. */
 	#found: { readonly at: number; readonly activity: LastActivity } | undefined;
+	/**
+	 * The prompt cache's end (`expiresAt`) the CLI last fell asleep with, read
+	 * at the sleep mark: that end puts it to sleep only once (`#sleepDue`).
+	 */
+	#sleptWith: number | undefined;
 	/** This idle period's sleep could not be done (`releaseFailure`); it is not tried again until the next. */
 	#sleepFailure: string | undefined;
 	/**
@@ -1059,11 +1075,13 @@ export class AgentConversation {
 
 	/**
 	 * DevHub's compaction ended: the CLI is put to sleep if nothing at all is
-	 * going on (`#restful`). Else it stays up.
+	 * going on (`#restful`) and sleeping is on (`sleepIdleAfterSeconds`).
+	 * Else it stays up.
 	 */
 	#sleepIfRestful(): void {
 		if (this.#compacted !== "ended") return;
 		this.#compacted = undefined;
+		if (this.#cacheKeeping().sleepIdleAfterSeconds <= 0) return;
 		this.#fallAsleep();
 	}
 
@@ -1187,7 +1205,7 @@ export class AgentConversation {
 			this.#idleTimerDisarm();
 			return;
 		}
-		const at = this.#idleSince + seconds * 1000;
+		const at = this.#sleepDue(this.#idleSince, seconds);
 		if (this.#idleTimer?.at === at) return;
 		this.#idleTimerDisarm();
 		// Never armed for longer than a minute: a timer does not count the time
@@ -1201,6 +1219,22 @@ export class AgentConversation {
 				else this.#fallAsleep();
 			}),
 		};
+	}
+
+	/**
+	 * When the restful CLI falls asleep: `seconds` after it became idle, or
+	 * sooner, when the prompt cache it holds goes cold (`Usage.promptCache`,
+	 * Claude's main conversation; Codex and OpenCode report none): past that,
+	 * the next message writes the whole prefix again whether the CLI was kept
+	 * up or not. Already cold, it is due at once. Not a cache it was put to
+	 * sleep with (`#sleptWith`): woken for something that took no turn, it
+	 * waits out the limit.
+	 */
+	#sleepDue(idleSince: number, seconds: number): number {
+		const limit = idleSince + seconds * 1000;
+		const cold = this.#transcript.usage?.promptCache?.expiresAt;
+		if (cold === undefined || cold === this.#sleptWith) return limit;
+		return Math.min(limit, cold);
 	}
 
 	/**
@@ -1833,6 +1867,7 @@ export class AgentConversation {
 					// it is, is judged now (`#watchIdle`).
 					this.#watchIdle();
 					if (asleep) {
+						this.#sleptWith = this.#transcript.usage?.promptCache?.expiresAt;
 						this.#fell?.resolve();
 						this.#idleSince = undefined;
 						this.#idleTimerDisarm();

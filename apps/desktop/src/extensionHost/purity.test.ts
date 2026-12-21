@@ -22,7 +22,7 @@
 
 import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import ts from "typescript";
 import { describe, expect, it } from "vitest";
@@ -50,6 +50,8 @@ const SHARED = [
   "model/settingLayers.ts",
   // A menu's path as running text (「設定 ▸ 信頼」): no import.
   "model/menuPath.ts",
+  // The masking of secret values, main's and the broker's: no import.
+  "model/redactions.ts",
 ].map((file) => join(SRC, file));
 /**
  * `@devhub/api` (`packages/extension-api/`): its types, and the std modules
@@ -179,11 +181,18 @@ describe("the extension host's purity", () => {
         "vscode-languageserver-protocol",
         "vscode-languageserver-types",
       ]);
-      for (const module of modules) {
-        expect(module).toMatch(
-          /^src\/(?:extensionHost\/|ipc\/(?:extensionHost|frames|extensionBroker|extensionManifest)\.ts$|model\/(?:keyNotation|workspaceSettings|settingsProblems|settingLayers)\.ts$|main\/runtime\/pathMap\.ts$)/u,
-        );
-      }
+      // The host's own modules, and those it may share (the lists above).
+      const allowed = new Set(
+        [...SHARED, ...MAIN_PURE].map(
+          (file) => `src/${relative(SRC, file).split(sep).join("/")}`,
+        ),
+      );
+      expect(
+        modules.filter(
+          (module) =>
+            !module!.startsWith("src/extensionHost/") && !allowed.has(module!),
+        ),
+      ).toEqual([]);
     } finally {
       rmSync(out, { recursive: true, force: true });
     }

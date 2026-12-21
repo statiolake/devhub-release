@@ -34,7 +34,7 @@ export function toDomainProfile(
 		new Map(Object.entries(profile.env)),
 		profilePresentation(profile),
 		chosenModel,
-		new Map(Object.entries(profile.secrets ?? {})),
+		new Map(Object.entries(profile.secret_env ?? {})),
 		profile.bare === true,
 	);
 }

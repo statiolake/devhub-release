@@ -84,7 +84,11 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
     source: "shell/agents/OrchestratorScreen.tsx",
     presses: { row: 5, view: 3, content: 1 },
   },
-  { source: "shell/agents/SmartButtons.tsx", presses: { view: 1, row: 1 } },
+  { source: "shell/agents/SmartButtons.tsx", presses: { view: 1 } },
+  // A checked row runs its caller's `toggle`: the auto actions' (the
+  // pressed Agent's, a row), an Agent's browser grants (each its command
+  // in the window, `browser_access_*`).
+  { source: "shell/components/CheckMenu.tsx", presses: { primitive: 1 } },
   { source: "shell/components/PlaceChip.tsx", presses: { primitive: 1 } },
   { source: "shell/components/shell/Dialog.tsx", presses: { answer: 1 } },
   { source: "shell/components/shell/Picker.tsx", presses: { answer: 1 } },
@@ -122,6 +126,9 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
   { source: "shell/conversation/FieldDictation.tsx", presses: { answer: 3 } },
   { source: "shell/conversation/FileEmbed.tsx", presses: { content: 1 } },
   { source: "shell/conversation/FindBar.tsx", presses: { answer: 4 } },
+  // The goal's card: pause, resume or clear the goal it shows, the request
+  // the composer's `/goal` line makes (`model/goal.ts`).
+  { source: "shell/conversation/GoalBar.tsx", presses: { row: 1 } },
   { source: "shell/conversation/Lightbox.tsx", presses: { view: 3 } },
   { source: "shell/conversation/Markdown.tsx", presses: { content: 1 } },
   { source: "shell/conversation/MarpPreview.tsx", presses: { view: 4 } },
@@ -154,22 +161,21 @@ export const PRESSES: readonly PressesOutsideCommands[] = [
     // Its acts on its page are its commands (`browser_*`, and 引き継ぐ /
     // 返す `browser_take_over`); what is left is its strip's tabs (shown,
     // closed, the overflow's next), the + menu and a group's fold, a
-    // site's question, a comment's words, its send and its removal, and
-    // its icon button.
+    // site's question, a page's dialog, a comment's words, its send and its
+    // removal, and its icon button.
     source: "shell/pageHost/BrowserPage.tsx",
     runs: ["run", "then"],
-    presses: { row: 3, view: 2, answer: 6, primitive: 1 },
+    presses: { row: 3, view: 2, answer: 7, primitive: 1 },
   },
   { source: "shell/pageHost/GroupPage.tsx", presses: { row: 3, answer: 5 } },
   // A pane's presses are `pane` lines (`act`, `paneCommands.ts`).
   { source: "shell/pane/PaneApp.tsx", runs: ["act"], presses: {} },
   { source: "shell/pane/PaneHandle.tsx", runs: ["act"], presses: {} },
   { source: "shell/picker/ChordHelp.tsx", presses: { answer: 1 } },
-  { source: "shell/picker/CookieImport.tsx", presses: { answer: 3 } },
   { source: "shell/picker/TrustReview.tsx", presses: { answer: 2 } },
   // An item's exclusive choices run its `choose`, which is each choice's
-  // command (`terminal_access_*`, `browser_access_*`,
-  // `browser_file_sending_*`, `orchestrator_<mode>`), and its press.
+  // command (`terminal_access_*`, `orchestrator_<mode>`), its checks their
+  // `toggle` (`browser_access_*`), and its press.
   { source: "shell/statusBar/StatusBar.tsx", presses: { primitive: 2 } },
   { source: "shell/toasts/NoticeParts.tsx", presses: { row: 2 } },
   { source: "shell/tooltip/TooltipApp.tsx", presses: { content: 4, view: 1 } },

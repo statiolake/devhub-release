@@ -9,8 +9,9 @@
  * visible (`document.visibilityState`, which a minimised or covered window
  * loses), one at a time, about every two seconds; a hidden window costs
  * nothing. What main keeps is the last snapshot it answered with, because a
- * kill is allowed only for a process that snapshot offered it for, and only
- * while that pid still runs the same command line — a pid reused in between is
+ * kill (asked in the window itself, never in a native box) is allowed
+ * only for a process that snapshot offered it for, and only while that pid
+ * still runs the same command line — a pid reused in between is
  * somebody else's process.
  *
  * Everything else a row can do is the host's: Sleep is the workbench
@@ -24,7 +25,6 @@ import { supervisePage } from "./pageRecovery.js";
 import { isQuitting } from "./lifecycle.js";
 import { WINDOW_TITLES } from "../../ipc/windowTitles.js";
 import {
-	formatBytes,
 	TASK_MANAGER_CHANNELS,
 	type TaskRevealWire,
 	type TaskRowWire,
@@ -137,13 +137,14 @@ function findRow(
 }
 
 /**
- * Kill one process, after asking.
+ * Kill one process the person confirmed in the window (its own dialog,
+ * `TaskManagerApp`'s `KillQuestion`).
  *
  * Only a row the last snapshot offered Kill on — never DevHub's own core
  * processes, which no row offers it for — and only while the pid runs the
  * command line that row showed. SIGTERM, to that one process.
  */
-export async function killFromTaskManager(pid: number): Promise<boolean> {
+export async function killFromTaskManager(pid: number): Promise<void> {
 	const taskManager = requireHost();
 	const row = last === undefined ? undefined : findRow(last.rows, pid);
 	if (!row?.actions.includes("kill")) {
@@ -151,28 +152,14 @@ export async function killFromTaskManager(pid: number): Promise<boolean> {
 			`process ${String(pid)} is not one the Task Manager may end`,
 		);
 	}
-	const question: Electron.MessageBoxOptions = {
-		type: "warning",
-		message: `「${row.label}」を終了しますか？`,
-		detail: `Process ${String(pid)}, ${formatBytes(row.memoryBytes)}${row.processCount > 1 ? `, with ${String(row.processCount - 1)} more under it` : ""}. It is sent SIGTERM, and whatever it was doing is lost.\n\n${row.detail ?? ""}`,
-		buttons: ["End Process", "Cancel"],
-		defaultId: 1,
-		cancelId: 1,
-	};
-	const { response } =
-		window && !window.isDestroyed()
-			? await electron.dialog.showMessageBox(window, question)
-			: await electron.dialog.showMessageBox(question);
-	if (response !== 0) return false;
 	const now = await taskManager.commandOf(pid);
-	if (now === undefined) return true;
+	if (now === undefined) return;
 	if (row.detail !== undefined && !row.detail.endsWith(now)) {
 		throw new Error(
 			`process ${String(pid)} is running something else now, and was left alone`,
 		);
 	}
 	taskManager.signal(pid);
-	return true;
 }
 
 function registerIpc(): void {

@@ -8,6 +8,8 @@
 
 import { beforeAll, describe, expect, it } from "vitest";
 import {
+  RPC_ERRORS,
+  RpcError,
   RpcPeer,
   type DocChange,
   type DocOpen,
@@ -27,9 +29,11 @@ import { monaco } from "../monaco/load";
 import {
   HOVER_SEPARATOR,
   PageHosts,
+  serversUnsaid,
   type HostDocument,
   type HostsStatus,
 } from "./hosts";
+import type { EditorNotice } from "./notices";
 
 beforeAll(monacoUnderJsdom);
 
@@ -103,6 +107,8 @@ class FakeHost {
   /** What the page told it of the LSP trace (`lsp/trace/level`), in order. */
   readonly traceLevels: unknown[] = [];
   answer: (request: LspRequest) => JsonValue | Promise<JsonValue> = () => null;
+  /** Set: `lsp/servers` fails with these words, as a host whose configuration failed. */
+  refuse: string | undefined;
 
   constructor(
     channel: RpcChannel,
@@ -114,7 +120,10 @@ class FakeHost {
         throw new Error(text);
       },
     });
-    this.rpc.handle("lsp/servers", () => ({ servers: this.servers }));
+    this.rpc.handle("lsp/servers", () => {
+      if (this.refuse !== undefined) throw new Error(this.refuse);
+      return { servers: this.servers };
+    });
     this.rpc.handle("lsp/request", (request) => {
       this.requests.push(request);
       return this.answer(request);
@@ -215,6 +224,7 @@ const rust = (name = "rust-analyzer"): LspServerInfo => ({
 
 function setup() {
   const said: string[] = [];
+  const reported: EditorNotice[] = [];
   const told: unknown[] = [];
   const messages: string[] = [];
   let reconnects = 0;
@@ -223,6 +233,7 @@ function setup() {
       reconnects += 1;
     },
     anomaly: (text) => said.push(text),
+    report: (notice) => reported.push(notice),
     changed: () => undefined,
     ui: () => undefined,
     servers: {
@@ -251,6 +262,7 @@ function setup() {
     hosts,
     attach,
     said,
+    reported,
     messages,
     told,
     reconnects: () => reconnects,
@@ -1042,6 +1054,45 @@ describe("messages that cross a close", () => {
     expect(said).toEqual([
       "the machine+toolchain host of このワークスペース named document 99, which the page never opened there",
     ]);
+  });
+});
+
+describe("a host that will not say its servers", () => {
+  it("is said whole, in Japanese, once; its own words are only technical; :lsp info says it while it holds", async () => {
+    const { hosts, attach, said, reported } = setup();
+    const host = attach(["machine", "toolchain"], [rust()]);
+    host.refuse = "拡張はまだ動いていません。少ししてからやり直してください。";
+    await settle();
+    await settle();
+    expect(said).toEqual([]);
+    expect(reported).toEqual([
+      {
+        summary: "このワークスペースでは言語サーバーが動いていません。",
+        detail:
+          "拡張機能のホストが DevHub から言語サーバーの設定を受け取れなかったため、補完や定義へのジャンプは使えません。DevHub を再起動すると、ホストを起動し直してもう一度受け取ります。",
+        technical:
+          "the machine+toolchain host of このワークスペース: lsp/servers failed: 拡張はまだ動いていません。少ししてからやり直してください。",
+      },
+    ]);
+    expect(hosts.view(1, "rust").problems).toEqual([
+      "machine+toolchain: このワークスペースでは言語サーバーが動いていません。",
+    ]);
+  });
+
+  it("says a host that never answered by how long it was waited for", () => {
+    const notice = serversUnsaid(
+      "the toolchain host of このワークスペース",
+      new RpcError({
+        code: RPC_ERRORS.timedOut,
+        message: "did not answer lsp/servers in 660000 ms",
+      }),
+    );
+    expect(notice.detail).toBe(
+      "拡張機能のホストが 11 分待っても言語サーバーを知らせなかったため、補完や定義へのジャンプは使えません。DevHub を再起動すると、ホストを起動し直してもう一度用意します。",
+    );
+    expect(notice.technical).toBe(
+      "the toolchain host of このワークスペース: lsp/servers failed: did not answer lsp/servers in 660000 ms",
+    );
   });
 });
 

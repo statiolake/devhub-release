@@ -1,7 +1,7 @@
 /**
  * The OpenSSH client inside DevHub: OpenSSH at the version `product.json`
- * pins (`opensshVersion`), built by `scripts/build_openssh.py` for DevHub's
- * tools release and unpacked into `out/openssh` by
+ * pins (`opensshVersion`), built by `scripts/build_openssh.py` with DevHub's
+ * other tools (`scripts/build_tools.py`) and unpacked into `out/openssh` by
  * `scripts/fetch-binaries.mjs` at build time — `apps/desktop/out/openssh` in
  * a checkout, `Contents/Resources/app/out/openssh` in the packaged app, where
  * packaging signs it (`scripts/package-nightly.py`).
@@ -16,32 +16,26 @@
  *     out/openssh/licenses/{openssh,libressl,zlib}.txt
  */
 
+import { readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { devhubProduct, type DevhubProduct } from "../product.js";
 import { APP_ROOT } from "../shell/appRoot.js";
 
-/** The first tools release that holds OpenSSH (`scripts/build_openssh.py`). */
-export const OPENSSH_SINCE_TOOLS = 4;
-
 /**
- * The tools release this build bundles: `toolsDownloadVersion`, or
- * `toolsVersion` when `product.json` states none (`scripts/fetch-binaries.mjs`).
+ * Which build of DevHub's tools that client came from: the key
+ * `scripts/build_tools.py` names it by, as the app build recorded it in
+ * `out/host-tools/manifest.json` (`toolsKey`), or "" when that file is not
+ * there. One OpenSSH version can be built again with other options, and
+ * the key tells the two builds apart (`controlStamp`).
  */
-export function bundledToolsRelease(
-	product: DevhubProduct = devhubProduct(),
-): string {
-	return product.toolsDownloadVersion ?? product.toolsVersion ?? "";
-}
-
-/**
- * Whether `product.json` declares a tools release with OpenSSH in it. A
- * build that bundles an earlier one has no ssh, and its SSH Workspaces fail
- * with `bundledSshMissing`'s reason; nothing looks for another ssh.
- */
-export function bundlesOpenssh(
-	product: DevhubProduct = devhubProduct(),
-): boolean {
-	return Number(bundledToolsRelease(product)) >= OPENSSH_SINCE_TOOLS;
+export function bundledSshBuild(appRoot = APP_ROOT): string {
+	try {
+		const manifest = JSON.parse(
+			readFileSync(join(appRoot, "out", "host-tools", "manifest.json"), "utf8"),
+		) as { readonly toolsKey?: unknown };
+		return typeof manifest.toolsKey === "string" ? manifest.toolsKey : "";
+	} catch {
+		return "";
+	}
 }
 
 /** The directory the tarball is unpacked into: `bin/`, `libexec/`, `licenses/`. */
@@ -77,25 +71,12 @@ export function sshHelperEnvironment(
 }
 
 /** What a build without one is told. */
-export function bundledSshMissing(
-	sshPath: string,
-	product: DevhubProduct = devhubProduct(),
-): string {
-	const lead =
-		`This build of DevHub has no ssh (${sshPath} is missing), and SSH ` +
-		"Workspaces run DevHub's own OpenSSH, never one from the PATH.";
-	if (!bundlesOpenssh(product)) {
-		const release = bundledToolsRelease(product);
-		return (
-			`${lead} It was built with DevHub's tools-${release}, which has no ` +
-			`OpenSSH: that comes in tools-${String(OPENSSH_SINCE_TOOLS)}, and ` +
-			"SSH Workspaces cannot run until a build bundles it. Local " +
-			"Workspaces are unaffected."
-		);
-	}
+export function bundledSshMissing(sshPath: string): string {
 	return (
-		`${lead} A packaged DevHub carries one; in a checkout, ` +
-		"`pnpm --filter @devhub/desktop build:binaries` fetches it."
+		`This build of DevHub has no ssh (${sshPath} is missing), and SSH ` +
+		"Workspaces run DevHub's own OpenSSH, never one from the PATH. A " +
+		"packaged DevHub carries one; in a checkout, " +
+		"`pnpm --filter @devhub/desktop build:binaries` builds it."
 	);
 }
 

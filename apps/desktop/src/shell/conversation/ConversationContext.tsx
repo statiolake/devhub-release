@@ -28,6 +28,7 @@ import type {
 import type { EmbedFileWire, FileRange } from "../../ipc/conversation";
 import type { VoiceApi } from "../../ipc/voice";
 import type { BrowserOpener } from "../../model/fileOpeners";
+import type { GoalRequest } from "../../model/goal";
 import type { OpenFileIn } from "./linkMenu";
 import type {
   EntryId,
@@ -104,6 +105,12 @@ export interface ConversationActions {
    * `stoppable` is true. It leaves the list when the CLI says it has ended.
    */
   readonly stopTask: (task: string) => Promise<void>;
+  /**
+   * Ask the Agent's CLI to set, pause, resume or clear its goal, at once
+   * (`model/goal.ts`). The goal as the CLI then holds it arrives as
+   * `Transcript.goal`.
+   */
+  readonly goal: (request: GoalRequest) => Promise<void>;
   /**
    * Move what the turn waits on to the background, one of
    * `Transcript.foregroundTasks`' calls or, with none named, all of it.

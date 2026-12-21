@@ -13,7 +13,9 @@
  * put its results into the new list.
  */
 
+import { privacyRefusals } from "./privacyRefusals.js";
 import { spawn } from "node:child_process";
+import { childEnvironment } from "./loginEnvironment.js";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -208,10 +210,15 @@ export function startWorkspacePicker(
 	};
 }
 
+/**
+ * Whether a folder a source names (its root, today's folder) is one. One
+ * macOS refuses is said besides (`privacyRefusals.ts`): the person named it.
+ */
 async function isDirectory(path: string): Promise<boolean> {
 	try {
 		return (await stat(path)).isDirectory();
-	} catch {
+	} catch (error: unknown) {
+		privacyRefusals.saw("workspace_picker", error, path);
 		return false;
 	}
 }
@@ -290,9 +297,14 @@ async function walkFilesystemSource(
 		let entries;
 		try {
 			entries = await readdir(directory, { withFileTypes: true });
-		} catch {
+		} catch (error: unknown) {
 			// One unreadable directory does not end the walk; the source's own
-			// error count already says the result is partial.
+			// error count already says the result is partial. The root macOS
+			// refuses is said (`privacyRefusals.ts`): the person named it. A
+			// guarded folder the walk only passes through on its way is not
+			// theirs to be told about.
+			if (directory === root)
+				privacyRefusals.saw("workspace_picker", error, directory);
 			return;
 		}
 		for (const entry of entries) {
@@ -328,7 +340,12 @@ function runCommandSource(
 			reject(new Error(`workspace source has no command: ${source.id}`));
 			return;
 		}
-		const child = spawn(command, args, { stdio: ["ignore", "pipe", "pipe"] });
+		// The person's own command (`ghq list`, a `gh` query): run in their
+		// login environment, as everything DevHub starts is (`childEnvironment`).
+		const child = spawn(command, args, {
+			env: childEnvironment(),
+			stdio: ["ignore", "pipe", "pipe"],
+		});
 		let stdout = "";
 		let settled = false;
 		const kill = () => {

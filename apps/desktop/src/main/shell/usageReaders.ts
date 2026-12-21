@@ -9,16 +9,13 @@
  * reader must never load or start one. With several profiles of a kind, the
  * first is the one read; the others are assumed to share its account.
  *
- * **One process per CLI, kept between readings.** The reader starts the CLI,
- * does the handshake, and asks again at each reading on the same process: a
- * start of `claude -p` costs about 0.5–0.7 s of CPU, a `get_usage` on a
- * running one next to nothing, and an idle one about 0.1–0.2% of a core but
- * about 180 MB resident (claude 2.1.336, Linux) — per reader, so each
- * `[claude] accounts` reader keeps one too. Claude's reader starts no MCP
- * server (`CLAUDE_USAGE_FLAGS`), so none is held with it. The process is let go when the next reading is far
- * off (over `KEEP_OPEN_MS`: DevHub quiet, a backoff), when an attempt fails,
- * and when the readers stop. One that ended between two readings is said in
- * the log and started again.
+ * **A process per reading.** Each attempt starts the CLI, does the
+ * handshake, reads once and stops it, however the attempt ends (a reading, no
+ * reading, a failure, the timeout, the readers stopping). Nothing is kept
+ * between readings: a start of `claude -p` costs about 0.5–0.7 s of CPU, which
+ * is taken over keeping an idle one at about 180 MB resident per reader
+ * (claude 2.1.336, Linux). Claude's reader starts no MCP server
+ * (`CLAUDE_USAGE_FLAGS`).
  *
  * - **Claude**: `claude -p` in stream-json (`CLAUDE_USAGE_FLAGS`), sent the
  *   control requests `initialize` and then `get_usage` — the SDK's
@@ -48,8 +45,8 @@
  *   extra usage. A reader given no `agentReadAt` (a `[claude] accounts`
  *   reader, whose account no Agent's report names) never skips.
  * - **Nobody looking.** While DevHub is quiet (`activity`: no window shown, or
- *   the machine idle or locked) the wait is at least `QUIET_INTERVAL_MS`, and
- *   the process is let go. `wake()` — a window shown or focused, the machine
+ *   the machine idle or locked) the wait is at least `QUIET_INTERVAL_MS`.
+ *   `wake()` — a window shown or focused, the machine
  *   back — ends such a wait: the reading is taken at once if the usual cadence
  *   has passed since the last attempt, and otherwise when it has.
  *
@@ -237,11 +234,6 @@ export interface UsageSource {
 	read(): Promise<UsageReading | undefined>;
 	/** Stop its process. Idempotent. */
 	close(): void;
-	/**
-	 * Aborted once it can answer nothing more: its process ended, or said
-	 * something that could not be read. The reason says which.
-	 */
-	readonly ended: AbortSignal;
 }
 
 /**
@@ -319,10 +311,6 @@ export class ClaudeUsageSource implements UsageSource {
 
 	close(): void {
 		this.child.kill();
-	}
-
-	get ended(): AbortSignal {
-		return this.#pending.ended;
 	}
 
 	async open(): Promise<void> {
@@ -406,10 +394,6 @@ export class CodexUsageSource implements UsageSource {
 
 	close(): void {
 		this.child.kill();
-	}
-
-	get ended(): AbortSignal {
-		return this.#pending.ended;
 	}
 
 	async open(): Promise<void> {
@@ -631,9 +615,6 @@ export type UsageActivity = "active" | "quiet";
 /** The shortest wait while DevHub is quiet (no window shown, the machine idle). */
 export const QUIET_INTERVAL_MS = 10 * 60_000;
 
-/** A wait longer than this lets the reader's process go; it is started again after. */
-export const KEEP_OPEN_MS = 2 * 60_000;
-
 /** The longest a reader skips for live Agents, since its own last attempt. */
 export const AGENT_SKIP_MAX_MS = 10 * 60_000;
 
@@ -707,7 +688,7 @@ export interface UsageReaders {
  */
 export function startUsageReaders(deps: UsageReadersDeps): UsageReaders {
 	const stopped = new AbortController();
-	/** The processes alive now, at most one per CLI. */
+	/** The processes alive now: an attempt's, at most one per CLI. */
 	const live = new Set<UsageSource>();
 	/** The waits a `wake()` may end: each reader's current one. */
 	const wakers = new Set<AbortController>();
@@ -726,96 +707,60 @@ export function startUsageReaders(deps: UsageReadersDeps): UsageReaders {
 			log(`[devhub] usage reader ${cli}: ${line}`);
 		};
 		let program: string | undefined;
-		/** The open process, kept between readings. */
-		let source: UsageSource | undefined;
-		const letGo = () => {
-			if (source === undefined) return;
-			live.delete(source);
-			source.close();
-			source = undefined;
-		};
-		// One reading, on the kept process or a new one; every step of it
-		// under the one timeout. A failure lets the process go.
+		// One reading on a process of its own, started for it and stopped
+		// once it is over, however it ends; every step of it under the one
+		// timeout.
 		const attempt = async (signal: AbortSignal): Promise<Outcome> => {
-			if (source?.ended.aborted === true) {
-				say(
-					`its process ended between readings (${failureText(source.ended.reason)}); starting another`,
+			if (program === undefined) {
+				const resolved = await deps.runtime.resolveProgram(
+					profile.command,
+					deps.searchPath,
 				);
-				letGo();
+				if (resolved.kind === "unavailable") return { kind: "not_found" };
+				program = resolved.value;
 			}
-			if (source === undefined) {
-				if (program === undefined) {
-					const resolved = await deps.runtime.resolveProgram(
-						profile.command,
-						deps.searchPath,
-					);
-					if (resolved.kind === "unavailable") return { kind: "not_found" };
-					program = resolved.value;
-				}
-				let started;
-				try {
-					started = await profileProcess(
-						processProfileOf(profile),
-						localRuntime,
-					);
-				} catch (failure) {
-					// Said once, standing, by the settings' own notice
-					// (`profile-plaintext:<id>`): here it is only why there is
-					// no reading, not a failure to say again.
-					if (failure instanceof PlaintextSecretRefused)
-						return { kind: "none", why: failure.message };
-					throw failure;
-				}
-				const env = { ...(await deps.runtime.environment()), ...started.env };
-				const home = await deps.runtime.home();
-				if (signal.aborted) throw signal.reason;
-				if (stopped.signal.aborted) return { kind: "none", why: "stopped" };
-				const child = deps.spawn(
-					usageCommand(cli, program, env, started.secrets),
-					home,
-				);
-				const opened =
-					cli === "claude"
-						? new ClaudeUsageSource(child)
-						: new CodexUsageSource(child, deps.clientVersion);
-				source = opened;
-				live.add(opened);
-				const abandon = () => {
-					if (source === opened) letGo();
-				};
-				signal.addEventListener("abort", abandon, { once: true });
-				try {
-					await opened.open();
-				} catch (failure) {
-					abandon();
-					throw failure;
-				} finally {
-					signal.removeEventListener("abort", abandon);
-				}
-			}
-			const asked = source;
-			const abandon = () => {
-				if (source === asked) letGo();
-			};
-			signal.addEventListener("abort", abandon, { once: true });
+			let started;
 			try {
-				const reading = await asked.read();
+				started = await profileProcess(processProfileOf(profile), localRuntime);
+			} catch (failure) {
+				// Said once, standing, by the settings' own notice
+				// (`profile-plaintext:<id>`): here it is only why there is
+				// no reading, not a failure to say again.
+				if (failure instanceof PlaintextSecretRefused)
+					return { kind: "none", why: failure.message };
+				throw failure;
+			}
+			const env = { ...(await deps.runtime.environment()), ...started.env };
+			const home = await deps.runtime.home();
+			if (signal.aborted) throw signal.reason;
+			if (stopped.signal.aborted) return { kind: "none", why: "stopped" };
+			const child = deps.spawn(
+				usageCommand(cli, program, env, started.secrets),
+				home,
+			);
+			const source =
+				cli === "claude"
+					? new ClaudeUsageSource(child)
+					: new CodexUsageSource(child, deps.clientVersion);
+			live.add(source);
+			const end = () => {
+				live.delete(source);
+				source.close();
+			};
+			signal.addEventListener("abort", end, { once: true });
+			try {
+				await source.open();
+				const reading = await source.read();
 				return reading === undefined
 					? { kind: "none", why: NO_READING[cli] }
 					: { kind: "read", reading };
-			} catch (failure) {
-				abandon();
-				throw failure;
 			} finally {
-				signal.removeEventListener("abort", abandon);
+				signal.removeEventListener("abort", end);
+				end();
 			}
 		};
-		/**
-		 * Wait `ms`, or until `wake()`; whether it was woken. The process is
-		 * let go first when the wait is long.
-		 */
+		/** Wait `ms`, or until `wake()`; whether it was woken. */
 		const pause = async (ms: number): Promise<boolean> => {
-			if (ms > KEEP_OPEN_MS) letGo();
 			const waking = new AbortController();
 			const stop = () => {
 				waking.abort();
@@ -954,13 +899,11 @@ export function startUsageReaders(deps: UsageReadersDeps): UsageReaders {
 				}
 			}
 		};
-		void loop()
-			.catch((failure: unknown) => {
-				// Nothing above throws; if it ever does, the log says the reader
-				// ended rather than it going quiet.
-				say(`stopped reading: ${failureText(failure)}`);
-			})
-			.finally(letGo);
+		void loop().catch((failure: unknown) => {
+			// Nothing above throws; if it ever does, the log says the reader
+			// ended rather than it going quiet.
+			say(`stopped reading: ${failureText(failure)}`);
+		});
 	}
 	return {
 		stop() {

@@ -18,7 +18,7 @@ VS Code の日本語表示と同じく、**名前として働く語は英語の�
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
 | 製品名・固有名詞       | DevHub、Claude、Claude Code、Codex、GitHub、tmux、Issue、PR、CI、Vim                                                                                |
 | DevHub の機能名        | Orchestrator、Scratch、Awake（Awake on / Awake off）、Smart Buttons、Agent Action、Token Manager、Task Manager、Notification History、Dev Container |
-| モード                 | Orchestrator の Full / Saving / Off、ブラウザの Full / Secret Only / Off、Full Session、GUI / TUI                                                   |
+| モード                 | Orchestrator の Full / Saving / Off、Full Session、GUI / TUI                                                                                        |
 | モデル・トークンの用語 | Context、Effort（low / medium / high / xhigh / max）、Compact、Auto-compact、Prompt cache、Extra usage、Advisor、モデル名                           |
 | 識別子として働く設定値 | purpose（quick_text、screener、gate_checker）、コマンド ID、`settings.toml` のキーと値、イベント名（`gate.check` など）                             |
 

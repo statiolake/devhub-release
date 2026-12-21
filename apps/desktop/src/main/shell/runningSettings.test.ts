@@ -8,7 +8,9 @@
  */
 
 import {
+	lstatSync,
 	mkdirSync,
+	readFileSync,
 	realpathSync,
 	renameSync,
 	symlinkSync,
@@ -32,7 +34,16 @@ import { RunningSettings, settingsPaths } from "./runningSettings.js";
 
 const VERSION = `version = ${String(CONFIG_SCHEMA_VERSION)}`;
 const GOOD = `${VERSION}\n[appearance]\nterminal_font_size = 15\n`;
-const BROKEN = `${VERSION}\n[appearance]\nmode = "dusk"\n`;
+/** One entry DevHub does not take (`mode`), beside one it does. */
+const PARTLY = `${VERSION}\n[appearance]\nterminal_font_size = 14\nmode = "dusk"\n`;
+/** Not TOML at all. */
+const BROKEN = `${VERSION}\n[appearance\nterminal_font_size = 14\n`;
+const RULES =
+	"DevHub はこれらだけを使わず、ファイルのほかの設定で動作しています。ファイルは書き換えません。規則は設定ウィンドウで確かめられます。";
+
+function escaped(text: string): string {
+	return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
 
 let directory: string;
 let file: string;
@@ -71,8 +82,144 @@ function heard(settings: RunningSettings): {
 	return { accepted, refused };
 }
 
-describe("a settings file DevHub cannot use at launch", () => {
-	it("is the defaults and one notice naming the file, the key and the reason", async () => {
+describe("a settings file with an entry DevHub cannot use", () => {
+	it("is every other entry, and one notice naming the key and why", async () => {
+		write(PARTLY);
+		const settings = await opened();
+		expect(settings.config.appearance.terminalFontSize).toBe(14);
+		expect(settings.config.appearance.mode).toBe(
+			defaultConfig().appearance.mode,
+		);
+		const notice = settings.launchRefusal;
+		expect(notice?.code).toBe("settings_refused");
+		expect(notice?.summary).toBe(
+			"DevHub の設定ファイルに使えない項目があります。",
+		);
+		expect(notice?.detail).toBe(
+			`${file}: appearance.mode を読み取れませんでした（DevHub が受け付けない値です）。${RULES}`,
+		);
+		// The refusal's code is the program's word: never in the sentence.
+		expect(notice?.detail).not.toContain("invalid_appearance");
+		expect(notice?.actions).toEqual(["open_settings"]);
+		expect(settings.refusal).toBe(notice?.detail);
+		expect(settings.leftOut().map((one) => one.path)).toEqual([
+			"appearance.mode",
+		]);
+	});
+
+	it("leaves a profile with a wrong key out whole, and the rest of the profiles in", async () => {
+		write(
+			[
+				VERSION,
+				"[[agent_profiles]]",
+				'id = "first"',
+				'display_name = "First"',
+				'kind = "codex"',
+				"colour = 3",
+				"[[agent_profiles]]",
+				'id = "second"',
+				'display_name = "Second"',
+				'kind = "codex"',
+				"[[agent_profiles]]",
+				'id = "third"',
+				'display_name = "Third"',
+				'kind = "codex"',
+				"args = [1]",
+				"",
+			].join("\n"),
+		);
+		const settings = await opened();
+		expect(settings.config.agentProfiles.map((one) => one.id)).toEqual([
+			"second",
+		]);
+		// Numbered as the file numbers them, though the first went before.
+		expect(
+			settings
+				.leftOut()
+				.map(({ code, path, entry }) => ({ code, path, entry })),
+		).toEqual([
+			{
+				code: "unknown_key",
+				path: "agent_profiles[0].colour",
+				entry: "agent_profiles[0]",
+			},
+			{
+				code: "invalid_type",
+				path: "agent_profiles[2].args",
+				entry: "agent_profiles[2]",
+			},
+		]);
+		expect(settings.launchRefusal?.detail).toContain(
+			"agent_profiles[0].colour を読み取れませんでした（DevHub が知らないキーです）。agent_profiles[0] ごと使いません。",
+		);
+	});
+
+	it("says retired keys in Japanese, a sentence per fact, each key once, and takes the rest", async () => {
+		write(
+			`${VERSION}\n[extensions."me/a"]\nversion = "v1"\npage = "side"\n[extensions."me/b"]\nversion = "v1"\npage = "on_demand"\n`,
+		);
+		const settings = await opened();
+		expect(settings.launchRefusal?.detail).toBe(
+			`${file}: extensions."me/a".page、extensions."me/b".page は使われなくなりました。拡張機能のページは、残したり隠したりするタブではなく、ペーンになりました。\`show_page:<owner/repo>\` でフォーカス中のペーンの右に開き、そのペーンと一緒に閉じます。これらのキーは削除してください。${RULES}`,
+		);
+		expect(Object.keys(settings.config.extensions)).toEqual(["me/a", "me/b"]);
+	});
+
+	it("is said once while it stands, and is over once the file is fixed", async () => {
+		write(PARTLY);
+		const settings = await opened();
+		const { accepted, refused } = heard(settings);
+		await settings.check();
+		await settings.check();
+		// The launch already said it.
+		expect(refused).toEqual([]);
+
+		write(GOOD);
+		await settings.check();
+		expect(accepted.map(({ from }) => from)).toEqual(["file"]);
+		expect(settings.config.appearance.terminalFontSize).toBe(15);
+		expect(settings.refusal).toBeUndefined();
+		expect(settings.leftOut()).toEqual([]);
+	});
+
+	it("is said once when an edit leaves an entry out, after the rest is accepted", async () => {
+		write(GOOD);
+		const settings = await opened();
+		const { accepted, refused } = heard(settings);
+		write(PARTLY);
+		await settings.check();
+		await settings.check();
+		expect(accepted).toHaveLength(1);
+		expect(accepted[0]?.config.appearance.terminalFontSize).toBe(14);
+		expect(refused).toHaveLength(1);
+		expect(refused[0]?.detail).toContain(
+			"appearance.mode を読み取れませんでした",
+		);
+		// Another edit that leaves the same entry out: not said again.
+		write(PARTLY.replace("14", "16"));
+		await settings.check();
+		expect(accepted).toHaveLength(2);
+		expect(refused).toHaveLength(1);
+		expect(settings.config.appearance.terminalFontSize).toBe(16);
+	});
+
+	it("is never written over: a save is refused, naming the entry, and the file stays as written", async () => {
+		write(PARTLY);
+		const settings = await opened();
+		const loaded = settings.editing();
+		await expect(
+			settings.save(loaded.revision, {
+				...loaded.config,
+				appearance: { ...loaded.config.appearance, terminalFontSize: 18 },
+			}),
+		).rejects.toThrow(ConfigError);
+		expect(() => settings.checkWritable()).toThrow(ConfigError);
+		expect(readFileSync(file, "utf8")).toBe(PARTLY);
+	});
+});
+
+describe("a settings file DevHub cannot read at launch", () => {
+	it("is the defaults and one notice naming the file, the line and what DevHub runs on", async () => {
 		write(BROKEN);
 		const settings = await opened();
 		expect(settings.config).toEqual(defaultConfig());
@@ -83,20 +230,12 @@ describe("a settings file DevHub cannot use at launch", () => {
 		);
 		expect(notice?.detail).toMatch(
 			new RegExp(
-				`^${file.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: appearance を読み取れませんでした.*ファイルが直るまで、DevHub はデフォルトで動作します。$`,
+				`^${escaped(file)}: ファイルを読み取れませんでした（\\d+ 行目、\\d+ 列目）。ファイルが直るまで、DevHub はデフォルトで動作します。$`,
 			),
 		);
 		expect(notice?.actions).toEqual(["open_settings"]);
-	});
-
-	it("says retired keys in Japanese, a sentence per fact, each key once", async () => {
-		write(
-			`${VERSION}\n[extensions."me/a"]\nversion = "v1"\npage = "side"\n[extensions."me/b"]\nversion = "v1"\npage = "on_demand"\n`,
-		);
-		const notice = (await opened()).launchRefusal;
-		expect(notice?.detail).toBe(
-			`${file}: extensions."me/a".page、extensions."me/b".page は使われなくなりました。拡張機能のページは、残したり隠したりするタブではなく、ペーンになりました。\`show_page:<owner/repo>\` でフォーカス中のペーンの右に開き、そのペーンと一緒に閉じます。これらのキーは削除してください。ファイルが直るまで、DevHub はデフォルトで動作します。`,
-		);
+		// Not written: the file stays as the person wrote it.
+		expect(readFileSync(file, "utf8")).toBe(BROKEN);
 	});
 
 	it("is said once while it stays broken, and is over once the file is fixed", async () => {
@@ -119,16 +258,14 @@ describe("a settings file DevHub cannot use at launch", () => {
 		write(BROKEN);
 		const settings = await opened();
 		expect(settings.refusal).toBe(settings.launchRefusal?.detail);
-		expect(settings.refusal).toContain("appearance を読み取れませんでした");
-		// The refusal's code is the program's word: never in the sentence.
-		expect(settings.refusal).not.toContain("invalid_appearance");
+		expect(settings.refusal).toContain("ファイルを読み取れませんでした");
 		write(GOOD);
 		await settings.check();
 		expect(settings.refusal).toBeUndefined();
 		write(BROKEN);
 		await settings.check();
 		expect(settings.refusal).toMatch(
-			/appearance を読み取れませんでした.*DevHub は最後に受け付けた設定で動作し続けています。$/,
+			/ファイルを読み取れませんでした.*DevHub は最後に受け付けた設定で動作し続けています。$/,
 		);
 	});
 
@@ -136,7 +273,19 @@ describe("a settings file DevHub cannot use at launch", () => {
 		write(BROKEN);
 		const settings = await opened();
 		expect(() => settings.editing()).toThrow(ConfigError);
-		expect(settings.diagnostic()?.path).toBe("appearance");
+		expect(settings.diagnostic()?.code).toBe("parse");
+		expect(settings.diagnostic()?.location?.line).toBeGreaterThan(0);
+	});
+
+	it("does not write the defaults through a link whose target is not there", async () => {
+		const target = join(directory, "dotfiles", "settings.toml");
+		symlinkSync(target, file);
+		const settings = await opened();
+		expect(settings.config).toEqual(defaultConfig());
+		expect(settings.launchRefusal?.detail).toContain(
+			"リンク先のファイルがないため読み取れませんでした",
+		);
+		expect(lstatSync(file).isSymbolicLink()).toBe(true);
 	});
 
 	it("names the file when the load failed for a reason the store did not name", async () => {
@@ -153,7 +302,7 @@ describe("a settings file DevHub cannot use at launch", () => {
 	});
 });
 
-describe("a settings file edited into one DevHub cannot use", () => {
+describe("a settings file edited into one DevHub cannot read", () => {
 	it("keeps the last accepted settings and is said once, as the last accepted settings", async () => {
 		write(GOOD);
 		const settings = await opened();
@@ -166,7 +315,7 @@ describe("a settings file edited into one DevHub cannot use", () => {
 		expect(accepted).toEqual([]);
 		expect(refused).toHaveLength(1);
 		expect(refused[0]?.detail).toMatch(
-			/appearance を読み取れませんでした.*DevHub は最後に受け付けた設定で動作し続けています。$/,
+			/ファイルを読み取れませんでした.*DevHub は最後に受け付けた設定で動作し続けています。$/,
 		);
 		expect(settings.config.appearance.terminalFontSize).toBe(15);
 

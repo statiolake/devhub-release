@@ -4,8 +4,9 @@
  * of its own), which tab is in front, its control (who has it) and its log
  * (`docs/browser.md`). Shared by the Workspace's Agents, as its terminal is.
  *
- * A tab's page runs sandboxed and isolated, with no preload and no DevHub
- * channel: it is somebody else's document. Its zoom is its own
+ * A tab's page runs sandboxed and isolated, with no DevHub channel: it is
+ * somebody else's document. Its one preload of DevHub's gives it back
+ * Chromium's own `prompt` and nothing else (`preload/tabPage.ts`). Its zoom is its own
  * (`zoom.ts`), set on its contents. It is throttled when no one sees it,
  * except while an Agent works on it (`agentHold.ts`): an Agent drives a tab
  * the person is not looking at — another tab, the terminal's tab, another
@@ -23,6 +24,15 @@
  * the first page loads crashed a page (measured when tabs were `<webview>`
  * guests, kept until measured otherwise). That is bounded by `FIRST_PAGE_MS`.
  * The window's document starting over leaves every tab as it was.
+ *
+ * The tabs kept from the last run are made at once as the browser is made
+ * (`reopen`), each in its place in the strip under its id, but loaded not
+ * yet (`BrowserTab.unloaded`, #389): a page restored at start is not a
+ * page the person asked for now, and one that loads acts (a web client
+ * tells its desktop app to open). Each loads once it is shown — the tab on
+ * screen in a pane (`BrowserHost.relay`) — or an Agent reaches it
+ * (`ready`, the one gate), whichever comes first; a link of the person's
+ * to its page loads it too (`openOrActivate`).
  *
  * A tab lives in a container. Container 0 is the full session (DevHub's kept
  * profile). Containers 1, 2, 3 … are secret: each an in-memory profile of its
@@ -46,8 +56,27 @@ import { applyHolds, operatedTabs } from "./agentHold.js";
 import { AuditLog } from "./audit.js";
 import { AgentCursor } from "./agentCursor.js";
 import { CommentPins } from "./commentPins.js";
-import { BrowserControl } from "./control.js";
+import {
+	type AgentControl,
+	BrowserControl,
+	NotTheAgentsTurn,
+} from "./control.js";
+import {
+	usesBrowser,
+	type AgentGrant,
+	type BrowserGrant,
+} from "../../model/browserAccess.js";
 import { DebuggerMux } from "./debuggerMux.js";
+import {
+	dialogAnswererWords,
+	dialogAnswerWords,
+	dialogAuditTarget,
+	dialogBlocks,
+	dialogSite,
+	pageDialogType,
+	type DialogAnswerer,
+	type PageDialog,
+} from "./pageDialogs.js";
 import { pageNavigable } from "./session.js";
 import { linkTabAction, type ReusableTab } from "./tabReuse.js";
 import type {
@@ -82,7 +111,7 @@ export interface WorkspaceBrowserOptions {
 	readonly workspaceId: string;
 	/**
 	 * The id its first new tab takes: past the ids of the tabs kept from the
-	 * last run, which are opened again with theirs.
+	 * last run, which are made again with theirs.
 	 */
 	readonly firstId?: number;
 	readonly profile: BrowserProfile;
@@ -98,11 +127,11 @@ export interface WorkspaceBrowserOptions {
 	readonly pages: {
 		make(partition: string): Electron.WebContents;
 		end(contents: Electron.WebContents): void;
+		/** What a popup's window is made with: a tab's page's preferences (`TabViews.preferences`). */
+		preferences(): Electron.WebPreferences;
 	};
 	/** The link under the pointer in a tab's page: where it leads, `""` when none. */
 	targetUrl?(tab: BrowserTab, url: string): void;
-	/** Whether Agents' access is on (the mode is not OFF) as this browser is made. */
-	readonly agentsOn: boolean;
 	/**
 	 * Something the pane draws moved: a tab, a title, a load, who has it,
 	 * which tab is in front or what is in its page's place.
@@ -170,6 +199,22 @@ export interface WorkspaceBrowserOptions {
 	zoomStep(tab: BrowserTab, step: BrowserZoomStep): void;
 	/** Files between pages and this Mac, as the person allows (`BrowserHost`). */
 	readonly files: BrowserFilePorts;
+	/** A page's dialogs, asked of the person in the pane (`pageDialogs.ts`). */
+	readonly dialogs: PageDialogPorts;
+}
+
+/** What a browser needs of the host for a page's dialogs. */
+export interface PageDialogPorts {
+	/**
+	 * Ask the person, in the pane's question float, the dialog a tab's
+	 * page opened; `answer` is what their answer does. What this returns
+	 * withdraws the question: the dialog was answered elsewhere, or went.
+	 */
+	ask(
+		tab: BrowserTab,
+		dialog: PageDialog,
+		answer: (accept: boolean, text: string | undefined) => void,
+	): () => void;
 }
 
 /** Files an Agent names for a page, to be approved (`BrowserFilePorts.approve`). */
@@ -230,6 +275,34 @@ interface Tab extends BrowserTab {
 	 * whatever its first load does (#370).
 	 */
 	awaitingFirstPage?: true;
+	/**
+	 * The person or its Agent said to leave a page that asked to stay
+	 * (`beforeunload`): its next ask is not heeded, once.
+	 */
+	leaving?: true;
+}
+
+/**
+ * How long a 離れる answer lets a page's next ask to stay go unheeded: the
+ * leave repeated, or made again by whoever answered.
+ */
+const LEAVE_MS = 60_000;
+
+/** A dialog a tab's page holds open, and how it is answered or let go. */
+interface OpenDialog {
+	readonly dialog: PageDialog;
+	/** Answer the page: once, whoever answers first. */
+	readonly settle: (accept: boolean, text: string | undefined) => void;
+	/** Take the person's question down. */
+	readonly withdraw: () => void;
+}
+
+/** What Electron's `-run-dialog` says of a dialog (`lib/browser/api/web-contents.ts`). */
+interface RunDialogInfo {
+	readonly frame?: { readonly url?: unknown } | null;
+	readonly dialogType?: unknown;
+	readonly messageText?: unknown;
+	readonly defaultPromptText?: unknown;
 }
 
 /**
@@ -270,8 +343,12 @@ interface TabPlan {
 	/** Where in the strip it goes: its index there, when it had one. */
 	readonly at?: number;
 	readonly disposition: TabDisposition;
-	/** A tab kept from the last run, opened again under its id (`reopen`). */
-	readonly kept?: boolean;
+	/**
+	 * A tab kept from the last run, made again under its id (`reopen`): its
+	 * page as it was kept, not loaded until it is shown or an Agent reaches
+	 * it (`BrowserTab.unloaded`).
+	 */
+	readonly kept?: { readonly url: string; readonly title: string };
 	/** The page it is made for, loaded in it once it is a tab. */
 	readonly first?: {
 		readonly url: string;
@@ -281,13 +358,12 @@ interface TabPlan {
 
 /**
  * When an opened tab is handed back: once its page has loaded (`loaded`,
- * what an Agent's verb waits for); once its first page has committed, when
- * Agents have it too (`committed`, the tabs kept from the last run, opened
- * again one after another); or as soon as it is a tab (`shown`: a tab the
- * person opened is in front at once, with the address it is loading, and
- * draws its page as it comes; a page that fails is its problem all the same).
+ * what an Agent's verb waits for), or as soon as it is a tab (`shown`: a
+ * tab the person opened is in front at once, with the address it is
+ * loading, and draws its page as it comes; a page that fails is its
+ * problem all the same).
  */
-export type OpenedWhen = "loaded" | "committed" | "shown";
+export type OpenedWhen = "loaded" | "shown";
 
 /** A tab just made, and its first page: committed (or ended without), and loaded. */
 interface Made {
@@ -302,7 +378,7 @@ interface Made {
  */
 export const FIRST_PAGE_MS = 15_000;
 
-export class WorkspaceBrowserImpl implements WorkspaceBrowser {
+export class WorkspaceBrowserImpl implements Omit<WorkspaceBrowser, "control"> {
 	readonly workspaceId: string;
 	readonly control: BrowserControl;
 	readonly audit: AuditLog;
@@ -316,19 +392,22 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	private nextDownload = 1;
 	/** The file chooser each tab's page holds open for an Agent, by tab. */
 	private readonly choosers = new Map<number, BrowserFileChooser>();
+	/** The dialog each tab's page holds open, by tab (`pageDialogs.ts`). */
+	private readonly dialogs = new Map<number, OpenDialog>();
+	private readonly dialogListeners = new Set<
+		(tab: BrowserTab, dialog: PageDialog) => void
+	>();
+	private nextDialog = 1;
 
 	constructor(options: WorkspaceBrowserOptions) {
 		this.workspaceId = options.workspaceId;
 		this.nextId = options.firstId ?? 1;
 		this.audit = options.audit;
 		this.options = options;
-		this.control = new BrowserControl(
-			() => {
-				options.changed();
-				this.cursor.sync();
-			},
-			{ on: options.agentsOn },
-		);
+		this.control = new BrowserControl(() => {
+			options.changed();
+			this.cursor.sync();
+		});
 		this.cursor = new AgentCursor({
 			driving: (tab) => [...this.operated().keys()].some((one) => one === tab),
 			output: (cursor, glide) =>
@@ -375,17 +454,6 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		return this.active;
 	}
 
-	/**
-	 * The tabs of the last run not opened again yet (`reopen`): each id and
-	 * the page it is for. A place in the layout showing one keeps it
-	 * (`BrowserHost.tabPages`).
-	 */
-	comingBack(): readonly { readonly id: number; readonly url?: string }[] {
-		return this.coming.filter(
-			(one) => !this.tabList.some((tab) => tab.id === one.id),
-		);
-	}
-
 	onTabAdded(listener: (tab: BrowserTab) => void): () => void {
 		this.added.add(listener);
 		return () => this.added.delete(listener);
@@ -397,67 +465,33 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	}
 
 	/**
-	 * The tabs of the last run still to come as they are opened again
-	 * (`reopen`), by id and address. Nothing else waits
-	 * for them: a link clicked meanwhile — from the Orchestrator's screen,
-	 * the first thing that makes this Workspace's browser — opens at once,
-	 * not after every kept tab's page has committed one after another (a few
-	 * seconds with a handful of tabs). A link to a page one of them shows
-	 * waits for it and is that tab (`openOrActivate`); a kept tab
-	 * goes to its own place in the strip (`at`), so one opened meanwhile
-	 * stays after them; and the tab in front when DevHub last ran comes to
-	 * the front only if nothing else was brought there meanwhile.
-	 */
-	private coming: readonly { readonly id: number; readonly url: string }[] = [];
-
-	/**
-	 * Open again the tabs this browser had when DevHub last ran, on the full
+	 * Make again the tabs this browser had when DevHub last ran, on the full
 	 * session, in their order and under their ids, the one in front in
-	 * front. A page that fails is a tab with its problem, as any.
+	 * front — at once, and none of them loaded (`BrowserTab.unloaded`):
+	 * each loads once it is shown or an Agent reaches it (`ready`). A link
+	 * clicked as the browser is made (from the Orchestrator's screen) opens
+	 * after them, and a link to a page one of them is for is that tab
+	 * (`openOrActivate`).
 	 */
 	reopen(kept: {
 		readonly urls: readonly string[];
 		readonly ids: readonly number[];
+		readonly titles?: readonly string[];
 		readonly front: number;
-	}): Promise<void> {
-		const ids = new Set(kept.ids);
-		const broughtBefore = this.brought;
-		this.coming = kept.urls.map((url, index) => ({
-			id: kept.ids[index]!,
-			url,
-		}));
-		const done = (async () => {
-			const opened: BrowserTab[] = [];
-			try {
-				for (const [index, url] of kept.urls.entries()) {
-					opened.push(
-						await this.open(url, {
-							container: FULL_SESSION,
-							disposition: "background",
-							id: kept.ids[index]!,
-							at: index,
-							until: "committed",
-						}),
-					);
-					this.coming = this.coming.slice(1);
-					this.arrived();
-				}
-			} finally {
-				this.coming = [];
-				// Whoever waits for a kept tab (`whenTab`) hears it is not coming.
-				this.arrived();
-			}
-			const front = opened[kept.front];
-			// Unless a tab was brought forward meanwhile: one opened (a
-			// link), or a kept one a link showed or the person chose.
-			if (
-				front !== undefined &&
-				(this.active === undefined ||
-					(ids.has(this.active.id) && this.brought === broughtBefore))
-			)
-				this.activate(front.id);
-		})();
-		return done;
+	}): void {
+		const made = kept.urls.map(
+			(url, index) =>
+				this.make({
+					container: FULL_SESSION,
+					disposition: "background",
+					id: kept.ids[index]!,
+					at: index,
+					url,
+					kept: { url, title: kept.titles?.[index] ?? "" },
+				}).tab,
+		);
+		const front = made[kept.front];
+		if (front !== undefined) this.activate(front.id);
 	}
 
 	/**
@@ -487,24 +521,16 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			readonly incognito?: boolean;
 			readonly container?: number;
 			readonly named?: string;
-			/** The id it had when DevHub last ran: a pane showing it shows it again. */
-			readonly id?: number;
-			/** Its place in the strip, when it had one (`reopen`). */
-			readonly at?: number;
 			readonly until?: OpenedWhen;
 		} = {},
 	): Promise<BrowserTab> {
-		const { tab, committed, loaded } = await this.make({
+		const { tab, loaded } = this.make({
 			container: this.containerFor(options),
 			disposition: options.disposition ?? "foreground",
 			person: options.person === true,
 			url,
-			...(options.id === undefined ? {} : { id: options.id }),
-			...(options.at === undefined ? {} : { at: options.at }),
 		});
-		const until = options.until ?? "loaded";
-		if (until === "loaded") await loaded;
-		else if (until === "committed") await committed;
+		if ((options.until ?? "loaded") === "loaded") await loaded;
 		return tab;
 	}
 
@@ -520,18 +546,23 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		url: string,
 		options?: Electron.LoadURLOptions,
 	): Promise<void> {
+		// Not loaded yet: this is its first page, loaded as any first page is.
+		if (tab.unloaded !== undefined)
+			return this.wake(tab, {
+				url,
+				...(options === undefined ? {} : { options }),
+			});
 		tab.requested = url;
 		this.zoomTo(tab, url);
 		return tab.contents.loadURL(url, options).catch(() => undefined);
 	}
 
 	/**
-	 * Every tab this browser has or is about to have, by the page it is
-	 * for: the tabs in the strip (the page shown, or the one asked for
-	 * before its first page commits), and those kept from the last run and
-	 * still to come. What a tab is for is known from the moment it is
-	 * decided, not once Chromium has loaded it: a link to it finds it all
-	 * the same.
+	 * Every tab this browser has, by the page it is for: the page shown,
+	 * the one asked for before its first page commits, or the one kept from
+	 * the last run while it is not loaded. What a tab is for is known from
+	 * the moment it is decided, not once Chromium has loaded it: a link to
+	 * it finds it all the same.
 	 */
 	private knownTabs(): ReusableTab[] {
 		const known: ReusableTab[] = [];
@@ -541,44 +572,17 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		};
 		for (const tab of this.tabList)
 			if (tab.popupWindow === undefined && !tab.contents.isDestroyed())
-				add(tab.id, tab.container, shownOrAsked(tab));
-		for (const one of this.coming) add(one.id, FULL_SESSION, one.url);
+				add(tab.id, tab.container, tab.unloaded?.url ?? shownOrAsked(tab));
 		return known;
-	}
-
-	/** Who waits for a tab not in the strip yet (`whenTab`). */
-	private readonly arrivals = new Set<() => void>();
-
-	/** A tab came, or one that was to come will not: whoever waits looks again. */
-	private arrived(): void {
-		for (const check of [...this.arrivals]) check();
-	}
-
-	/**
-	 * Tab `id` once it is in the strip; undefined as soon as it is no
-	 * longer to come (it could not be made, or it closed).
-	 */
-	private whenTab(id: number): Promise<Tab | undefined> {
-		return new Promise((resolve) => {
-			const check = (): void => {
-				const tab = this.tabList.find((one) => one.id === id);
-				if (tab === undefined && this.knownTabs().some((one) => one.id === id))
-					return;
-				this.arrivals.delete(check);
-				resolve(tab);
-			};
-			this.arrivals.add(check);
-			check();
-		});
 	}
 
 	/**
 	 * A link clicked in DevHub (`docs/browser.md`): the tab of `container`
-	 * already for its page — in the strip, or still to come (`knownTabs`) —
-	 * brought forward for the person, to the link's fragment when it names
-	 * another; else a new tab in front (`linkTabAction`, the one rule). A
-	 * tab whose page failed is loaded again as it comes forward: the person
-	 * asked for the page.
+	 * already for its page (`knownTabs`) brought forward for the person, to
+	 * the link's fragment when it names another; else a new tab in front
+	 * (`linkTabAction`, the one rule). A tab whose page failed is loaded
+	 * again as it comes forward, and one not loaded yet is loaded: the
+	 * person asked for the page.
 	 */
 	async openOrActivate(url: string, container: number): Promise<BrowserTab> {
 		const action = linkTabAction(
@@ -593,18 +597,22 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		// image.
 		if (action.kind === "open")
 			return this.openTab(url, { container, person: true, until: "shown" });
-		const tab = await this.whenTab(action.id);
-		// One still to come that could not be made: the page in a tab of its own.
+		const tab = this.tabList.find((one) => one.id === action.id);
+		// Gone meanwhile: the page in a tab of its own.
 		if (tab === undefined)
 			return this.openTab(url, { container, person: true, until: "shown" });
 		this.activate(tab.id);
 		this.options.cameForward(tab);
 		if (action.navigate !== undefined) {
 			void this.load(tab, action.navigate);
-		} else if (tab.problem !== undefined || url.startsWith("file:"))
+		} else if (
+			tab.unloaded !== undefined ||
+			tab.problem !== undefined ||
+			url.startsWith("file:")
+		)
 			// A local file is shown as it is now: the Agent that wrote it may
 			// have written it again since.
-			tab.contents.reload();
+			this.reload(tab);
 		return tab;
 	}
 
@@ -710,7 +718,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	 * `incognito`, else the one the tab in front is in (unless it is a folder's
 	 * local files'), else the full session.
 	 * The person may open any of them; an Agent's view (`AgentBrowser`) holds
-	 * back the full session unless the mode is Full.
+	 * back the full session unless it is granted フルセッション.
 	 */
 	private containerFor(options: {
 		readonly incognito?: boolean;
@@ -735,8 +743,9 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 
 	/**
 	 * Make a tab: decide it, make its page (`tabViews.ts`) and put it in the
-	 * strip, then load the page it is for. `id` is given when a tab is
-	 * opened again as it was when DevHub last ran.
+	 * strip, then load the page it is for. `id`, `at` and `kept` are given
+	 * when a tab is made again as it was when DevHub last ran (`reopen`):
+	 * then nothing is loaded in it (`BrowserTab.unloaded`).
 	 */
 	private make(how: {
 		readonly container: number;
@@ -756,7 +765,9 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		 */
 		readonly url?: string;
 		readonly options?: Electron.LoadURLOptions;
-	}): Promise<Made> {
+		/** Kept from the last run: its page as kept, not loaded. */
+		readonly kept?: { readonly url: string; readonly title: string };
+	}): Made {
 		const profile =
 			how.container === FULL_SESSION
 				? this.options.profile
@@ -777,8 +788,8 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			...(how.opener === undefined ? {} : { openerId: how.opener.id }),
 			...(how.at === undefined ? {} : { at: how.at }),
 			disposition: how.disposition,
-			...(how.id === undefined ? {} : { kept: true }),
-			...(how.url === undefined
+			...(how.kept === undefined ? {} : { kept: how.kept }),
+			...(how.url === undefined || how.kept !== undefined
 				? {}
 				: {
 						first: {
@@ -795,7 +806,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 				: { tab, ...this.loadFirst(tab, plan.first) };
 		if (how.disposition === "foreground" && how.person === true)
 			this.options.cameForward(tab);
-		return Promise.resolve(made);
+		return made;
 	}
 
 	/**
@@ -804,6 +815,8 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	 * the address it is loading, with no title yet.
 	 */
 	shownPage(tab: BrowserTab): { readonly url: string; readonly title: string } {
+		// Not loaded yet: the page as it was kept.
+		if (tab.unloaded !== undefined) return tab.unloaded;
 		if (tab.contents.isDestroyed()) return { url: "", title: "" };
 		const url = tab.contents.getURL();
 		const own = this.tabList.find((one) => one === tab);
@@ -900,7 +913,9 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	 * A page made for a tab becomes that tab, the person's: in the strip, in
 	 * front when made so. One made for a page (`first`) waits for it
 	 * (`awaitingFirstPage`) and is handed to Agents once it comes
-	 * (`loadFirst`); any other is theirs at once.
+	 * (`loadFirst`); one kept from the last run is listed to them as it was
+	 * kept, and is handed to their listeners (a CDP connection's targets)
+	 * once its page has come (`wake`); any other is theirs at once.
 	 */
 	private adopt(pending: TabPlan, contents: Electron.WebContents): Tab {
 		const opener = this.tabList.find((one) => one.id === pending.openerId);
@@ -928,13 +943,13 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			this.active = tab;
 			this.placeOverlay();
 		}
-		if (pending.first !== undefined) {
+		if (pending.kept !== undefined) tab.unloaded = pending.kept;
+		else if (pending.first !== undefined) {
 			tab.requested = pending.first.url;
-			if (pending.kept !== true) tab.awaitingFirstPage = true;
+			tab.awaitingFirstPage = true;
 		} else for (const listener of [...this.added]) listener(tab);
 		this.applyZoom(tab);
 		this.options.changed();
-		this.arrived();
 		return tab;
 	}
 
@@ -991,6 +1006,32 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		// A chooser is of the page that opened it.
 		contents.on("did-navigate", () => {
 			if (this.choosers.delete(tab.id)) this.options.changed();
+			// A page that asked to stay has gone after all.
+			delete tab.leaving;
+			const open = this.dialogs.get(tab.id);
+			if (open !== undefined && !dialogBlocks(open.dialog))
+				this.dialogGone(tab, "ページが移動した");
+		});
+		// A page's dialogs are DevHub's questions, never a native box
+		// (`pageDialogs.ts`): Electron raises each as `-run-dialog`, whose
+		// own listener shows one, so the tab's page has DevHub's alone.
+		const events = contents as unknown as NodeJS.EventEmitter;
+		events.removeAllListeners("-run-dialog");
+		events.on(
+			"-run-dialog",
+			(info: RunDialogInfo, callback: (ok: boolean, text: string) => void) => {
+				this.dialogOpened(tab, info, callback);
+			},
+		);
+		// Chromium let a dialog go (its page navigated or closed): the
+		// question goes with it, unanswered.
+		events.on("-cancel-dialogs", () => {
+			const open = this.dialogs.get(tab.id);
+			if (open !== undefined && dialogBlocks(open.dialog))
+				this.dialogGone(tab, "ページが移動したか閉じた");
+		});
+		contents.on("will-prevent-unload", (event) => {
+			this.wantsToStay(tab, event);
 		});
 		// A page an Agent operates is a page in front (`agentHold.ts`); a
 		// popup comes in operated when its opener is.
@@ -1011,6 +1052,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 						this.options.popupParent(),
 						details.features,
 						tab.mux.agentInputActive() || this.operatorOf(tab) !== undefined,
+						this.options.pages.preferences(),
 					),
 				};
 			}
@@ -1018,26 +1060,28 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 			// the opener's container, where its disposition puts it. The
 			// person's click (no Agent acting in the page) is theirs: in
 			// front, it comes forward at its pane as any tab they open.
-			void this.make({
-				container: tab.container,
-				opener: tab,
-				disposition,
-				person: !(
-					tab.mux.agentInputActive() || this.operatorOf(tab) !== undefined
-				),
-				url,
-				options: {
-					httpReferrer: {
-						url: details.referrer.url,
-						policy: details.referrer.policy,
+			try {
+				this.make({
+					container: tab.container,
+					opener: tab,
+					disposition,
+					person: !(
+						tab.mux.agentInputActive() || this.operatorOf(tab) !== undefined
+					),
+					url,
+					options: {
+						httpReferrer: {
+							url: details.referrer.url,
+							policy: details.referrer.policy,
+						},
 					},
-				},
-			}).catch((error: unknown) => {
+				});
+			} catch (error: unknown) {
 				// Said, not hidden: the link's tab did not open.
 				console.error(
 					`[devhub] browser: a page's link did not open its tab: ${String(error)}`,
 				);
-			});
+			}
 			return { action: "deny" };
 		});
 		// A popup's window: a tab of this browser, held to the same roads.
@@ -1313,17 +1357,75 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		const tab = this.tabList.find((one) => one.id === id);
 		// A popup's window is never in the page's place.
 		if (tab === undefined || tab.popupWindow !== undefined) return;
-		// Brought forward, even where it was already: the tab a link names
-		// stays in front of what `reopen` would bring there.
-		this.brought += 1;
 		if (tab === this.active) return;
 		this.active = tab;
 		this.placeOverlay();
 		this.options.changed();
 	}
 
-	/** How many times a tab was brought forward (`activate`), in front already or not: `reopen` reads it. */
-	private brought = 0;
+	/** The tabs being loaded for the first time after the last run (`wake`), and when that load ends. */
+	private readonly waking = new Map<Tab, Promise<void>>();
+
+	/**
+	 * Load a tab kept from the last run (`BrowserTab.unloaded`): its kept
+	 * page, or `first` when a road sent it elsewhere first (the person's
+	 * address, a link's fragment). Loaded as any tab's first page is
+	 * (`loadFirst`): handed to Agents' listeners once that page has
+	 * committed. Settled once it has loaded (or failed, or timed out); at
+	 * once for a tab that is loaded.
+	 */
+	private wake(
+		tab: Tab,
+		first?: {
+			readonly url: string;
+			readonly options?: Electron.LoadURLOptions;
+		},
+	): Promise<void> {
+		const unloaded = tab.unloaded;
+		if (unloaded === undefined)
+			return this.waking.get(tab) ?? Promise.resolve();
+		delete tab.unloaded;
+		const page = first ?? { url: unloaded.url };
+		tab.requested = page.url;
+		this.zoomTo(tab, page.url);
+		const done = this.loadFirst(tab, page).loaded.finally(() => {
+			this.waking.delete(tab);
+		});
+		this.waking.set(tab, done);
+		// Its page is in the area's place now, with what is drawn over it.
+		if (tab === this.active) this.placeOverlay();
+		this.options.changed();
+		return done;
+	}
+
+	/**
+	 * The one gate of an Agent's road to a tab's page (`WorkspaceBrowser.ready`):
+	 * a tab not loaded yet is loaded, and this waits for it.
+	 */
+	ready(tab: BrowserTab): Promise<void> {
+		const own = this.tabList.find((one) => one === tab);
+		return own === undefined ? Promise.resolve() : this.wake(own);
+	}
+
+	/**
+	 * A tab shown: the tab on screen in a pane (`BrowserHost.relay`). One
+	 * not loaded yet is loaded now.
+	 */
+	shown(tab: BrowserTab): void {
+		void this.ready(tab);
+	}
+
+	/** The person's address, entered in a tab's toolbar. */
+	navigate(tab: BrowserTab, url: string): void {
+		const own = this.tabList.find((one) => one === tab);
+		if (own !== undefined) void this.load(own, url);
+	}
+
+	/** Reload a tab's page: one not loaded yet is loaded. */
+	reload(tab: BrowserTab): void {
+		if (tab.unloaded !== undefined) this.shown(tab);
+		else if (!tab.contents.isDestroyed()) tab.contents.reload();
+	}
 
 	/**
 	 * What is drawn over the page follows the tab whose page is shown, and
@@ -1371,6 +1473,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		this.cursor.forget(tab);
 		this.pins.forget(tab);
 		this.choosers.delete(tab.id);
+		this.dialogGone(tab, "タブが閉じた");
 		tab.mux.dispose();
 		applyHolds(this.tabList, this.operated(), [tab]);
 		const wasActive = this.active === tab;
@@ -1389,9 +1492,7 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 
 	/** End every tab: its Workspace was closed. */
 	dispose(): void {
-		this.control.switchOff();
-		this.coming = [];
-		this.arrived();
+		this.control.end();
 		for (const tab of [...this.tabList]) this.closeTab(tab.id);
 		this.cursor.dispose();
 		this.pins.dispose();
@@ -1413,11 +1514,16 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	/**
 	 * The tab whose page is in the area's place: the one in front, unless
 	 * its page has a problem to say instead (the pane's own page says what
-	 * happened, with a reload, where the page would be).
+	 * happened, with a reload, where the page would be), or is not loaded
+	 * yet (the pane says so until it is).
 	 */
 	pageShown(): Tab | undefined {
 		const tab = this.active;
-		return tab === undefined || tab.problem !== undefined ? undefined : tab;
+		return tab === undefined ||
+			tab.problem !== undefined ||
+			tab.unloaded !== undefined
+			? undefined
+			: tab;
 	}
 
 	downloads(): readonly BrowserDownload[] {
@@ -1431,18 +1537,33 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 	 * Agent.
 	 */
 	agentActs(tab: BrowserTab): boolean {
-		return tab.owner !== undefined || this.operatorOf(tab) !== undefined;
+		return this.agentOf(tab) !== undefined;
 	}
 
-	/** A download of one of this browser's tabs, followed until it ends. */
+	/**
+	 * The Agent whose doing a tab's page is now, by id (`agentActs`): the
+	 * one operating it, else the one whose container it is in.
+	 */
+	agentOf(tab: BrowserTab): string | undefined {
+		return this.operatorOf(tab) ?? this.ownerOf(tab.container);
+	}
+
+	/**
+	 * A download of one of this browser's tabs, followed until it ends;
+	 * `waiting` while the person is asked whether it may go on. What this
+	 * returns is told their answer: nothing for a yes, why for a no.
+	 */
 	trackDownload(
 		item: Electron.DownloadItem,
 		path: string,
 		agent: boolean,
-		failure?: string,
-	): void {
+		refused?: string,
+		asking?: boolean,
+	): (failure?: string) => void {
 		const id = this.nextDownload;
 		this.nextDownload += 1;
+		let failure = refused;
+		let waiting = asking === true;
 		const update = (): void => {
 			const state = item.getState();
 			const entry: BrowserDownload = {
@@ -1454,6 +1575,9 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 				total: item.getTotalBytes(),
 				agent,
 				...(failure === undefined ? {} : { failure }),
+				...(waiting && state === "progressing"
+					? { waiting: true as const }
+					: {}),
 			};
 			const index = this.downloadList.findIndex((one) => one.id === id);
 			if (index < 0) this.downloadList.push(entry);
@@ -1464,6 +1588,11 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 		update();
 		item.on("updated", update);
 		item.once("done", update);
+		return (said) => {
+			waiting = false;
+			failure = said;
+			update();
+		};
 	}
 
 	/**
@@ -1484,6 +1613,234 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
 
 	fileChooser(tab: BrowserTab): BrowserFileChooser | undefined {
 		return this.choosers.get(tab.id);
+	}
+
+	dialog(tab: BrowserTab): PageDialog | undefined {
+		return this.dialogs.get(tab.id)?.dialog;
+	}
+
+	onDialog(
+		listener: (tab: BrowserTab, dialog: PageDialog) => void,
+	): () => void {
+		this.dialogListeners.add(listener);
+		return () => this.dialogListeners.delete(listener);
+	}
+
+	answerDialog(): PageDialog {
+		throw new Error(
+			"ダイアログに答えるのは、エージェントから見たブラウザかマスターのペインだけ。",
+		);
+	}
+
+	/**
+	 * A tab's page opened an `alert`, `confirm` or `prompt` (Electron's
+	 * `-run-dialog`): held, asked of the person, told to the Agent whose
+	 * page it is, until one of them answers. A page blocked on one cannot
+	 * open another; one that does anyway is cancelled.
+	 */
+	private dialogOpened(
+		tab: Tab,
+		info: RunDialogInfo,
+		callback: (ok: boolean, text: string) => void,
+	): void {
+		const before = this.dialogs.get(tab.id);
+		if (before !== undefined) {
+			if (dialogBlocks(before.dialog)) {
+				// Not answered unsaid: Chromium lets one page wait on one.
+				callback(false, "");
+				const agentId = this.agentOf(tab);
+				if (agentId !== undefined)
+					this.audit.record({
+						agentId,
+						road: "page",
+						tab: tab.id,
+						url: tab.contents.getURL(),
+						action: "dialog",
+						target: `${pageDialogType(info.dialogType)} ${String(info.messageText ?? "")}`,
+						outcome: "refused",
+						detail:
+							"ページがダイアログを待っている間に開いた別のダイアログは、キャンセルとして答えた",
+					});
+				return;
+			}
+			this.dialogGone(tab, "ページが別のダイアログを開いた");
+		}
+		const type = pageDialogType(info.dialogType);
+		let frameUrl: string | undefined;
+		try {
+			frameUrl =
+				typeof info.frame?.url === "string" && info.frame.url !== ""
+					? info.frame.url
+					: undefined;
+		} catch {
+			// Its frame went as it asked: the page's address says the site.
+		}
+		const defaultText =
+			type === "prompt" && typeof info.defaultPromptText === "string"
+				? info.defaultPromptText
+				: undefined;
+		this.openDialog(
+			tab,
+			{
+				type,
+				message: typeof info.messageText === "string" ? info.messageText : "",
+				...(type === "prompt" ? { defaultText: defaultText ?? "" } : {}),
+				site: dialogSite(frameUrl ?? tab.contents.getURL()),
+			},
+			(accept, text) => {
+				callback(accept, accept ? (text ?? defaultText ?? "") : "");
+			},
+		);
+	}
+
+	/**
+	 * A tab's page asked to stay as it was left (`beforeunload`). Electron
+	 * decides at once (`will-prevent-unload`): the page stays. Then the
+	 * person, or its Agent, is asked whether to leave after all: a yes lets
+	 * the next leave go unasked, and repeats the one refused when DevHub
+	 * knows where it went (an address loaded; Electron says it as an aborted
+	 * load right after).
+	 */
+	private wantsToStay(tab: Tab, event: Electron.Event): void {
+		if (tab.leaving === true) {
+			delete tab.leaving;
+			event.preventDefault();
+			return;
+		}
+		const contents = tab.contents;
+		let retry: string | undefined;
+		const heard = (
+			_event: unknown,
+			code: number,
+			_description: string,
+			url: string,
+			isMainFrame: boolean,
+		): void => {
+			if (isMainFrame && code === -3) retry = url;
+		};
+		contents.on("did-fail-load", heard);
+		setImmediate(() => {
+			if (!contents.isDestroyed())
+				contents.removeListener("did-fail-load", heard);
+		});
+		if (this.dialogs.has(tab.id))
+			this.dialogGone(tab, "ページがもう一度離れるのを止めた");
+		this.openDialog(
+			tab,
+			{
+				type: "beforeunload",
+				message: "",
+				site: dialogSite(contents.getURL()),
+			},
+			(accept) => {
+				if (!accept || contents.isDestroyed()) return;
+				// For the next leave only, and not for long: a later ask, of
+				// another moment, is asked again.
+				tab.leaving = true;
+				setTimeout(() => {
+					delete tab.leaving;
+				}, LEAVE_MS).unref?.();
+				if (retry !== undefined)
+					void contents.loadURL(retry).catch(() => undefined);
+			},
+		);
+	}
+
+	/** A dialog held for `tab`: asked of the person, logged, heard by the Agent's roads. */
+	private openDialog(
+		tab: Tab,
+		fields: Omit<PageDialog, "id" | "agentId">,
+		settle: (accept: boolean, text: string | undefined) => void,
+	): void {
+		const agentId = this.agentOf(tab);
+		const dialog: PageDialog = {
+			id: this.nextDialog,
+			...fields,
+			...(agentId === undefined ? {} : { agentId }),
+		};
+		this.nextDialog += 1;
+		let settled = false;
+		const withdraw = this.options.dialogs.ask(tab, dialog, (accept, text) => {
+			if (this.dialogs.get(tab.id)?.dialog.id !== dialog.id) return;
+			this.settleDialog(tab, accept, text, { kind: "person" });
+		});
+		this.dialogs.set(tab.id, {
+			dialog,
+			settle: (accept, text) => {
+				if (settled) return;
+				settled = true;
+				settle(accept, text);
+			},
+			withdraw,
+		});
+		if (agentId !== undefined)
+			this.audit.record({
+				agentId,
+				road: "page",
+				tab: tab.id,
+				url: tab.contents.getURL(),
+				action: "dialog",
+				target: dialogAuditTarget(dialog),
+				outcome: "held",
+				detail: "ページが開いた。答えを待っている",
+			});
+		for (const listener of [...this.dialogListeners]) listener(tab, dialog);
+		this.options.changed();
+	}
+
+	/**
+	 * Answer the dialog of a tab's page, by whoever answers (the person in
+	 * the pane, an Agent by a road): the page is answered, the question
+	 * taken down, and the answer logged. Throws when the page holds none.
+	 */
+	settleDialog(
+		tab: BrowserTab,
+		accept: boolean,
+		text: string | undefined,
+		by: DialogAnswerer,
+	): PageDialog {
+		const open = this.dialogs.get(tab.id);
+		if (open === undefined)
+			throw new Error("このタブのページに開いているダイアログはない。");
+		this.dialogs.delete(tab.id);
+		open.withdraw();
+		open.settle(accept, text);
+		const dialog = open.dialog;
+		const agentId =
+			dialog.agentId ?? (by.kind === "agent" ? by.agentId : undefined);
+		if (agentId !== undefined)
+			this.audit.record({
+				agentId,
+				road: by.kind === "agent" ? by.road : "page",
+				tab: tab.id,
+				url: tab.contents.isDestroyed() ? "" : tab.contents.getURL(),
+				action: "handle-dialog",
+				target: dialogAuditTarget(dialog),
+				...(text === undefined ? {} : { textLength: [...text].length }),
+				outcome: "ok",
+				detail: `${dialogAnswererWords(by)}${dialogAnswerWords(dialog, accept, text)}`,
+			});
+		this.options.changed();
+		return dialog;
+	}
+
+	/** A tab's dialog went unanswered (its page left, or closed): its question goes, and that is logged. */
+	private dialogGone(tab: BrowserTab, why: string): void {
+		const open = this.dialogs.get(tab.id);
+		if (open === undefined) return;
+		this.dialogs.delete(tab.id);
+		open.withdraw();
+		if (open.dialog.agentId !== undefined)
+			this.audit.record({
+				agentId: open.dialog.agentId,
+				road: "page",
+				tab: tab.id,
+				action: "dialog-gone",
+				target: dialogAuditTarget(open.dialog),
+				outcome: "ok",
+				detail: `答えないまま消えた: ${why}`,
+			});
+		this.options.changed();
 	}
 
 	sendFiles(): Promise<readonly string[]> {
@@ -1559,25 +1916,38 @@ export class WorkspaceBrowserImpl implements WorkspaceBrowser {
  * lists and drives containers in its own namespace only (`<agent>:<name>`:
  * several, for signing in as several accounts); a tab it opens goes in one
  * of them. A folder's local files' container is the Workspace's Agents' as
- * the folder is. The full-session container (the kept profile, the
- * person's real sign-ins) is in reach only in Full: otherwise its
- * tabs are not listed, in front, opened or closed, and its cookies are not
- * read or written. The person's own roads (the pane, the keys) use the
- * browser itself and are never held back.
+ * the folder is. Each container is in reach as the Agent's grants say
+ * (`model/browserAccess.ts`): the full-session container (the kept
+ * profile, the person's real sign-ins) with フルセッション, its own secret
+ * containers with プライベート, a folder's local files with either. A
+ * container out of reach: its tabs are not listed, in front, opened or
+ * closed, and (the full session's) its cookies are not read or written.
+ * The person's own roads (the pane, the keys) use the browser itself and
+ * are never held back.
  */
 export class AgentBrowser implements WorkspaceBrowser {
+	readonly control: AgentControl;
+
 	constructor(
 		private readonly browser: WorkspaceBrowserImpl,
-		private readonly fullAccess: () => boolean,
+		private readonly grants: () => readonly AgentGrant[],
 		/** The Agent: its id, and how the Sidebar names it. */
 		private readonly agent: { readonly id: string; readonly label: string },
-	) {}
+		/** Why it may not act, for want of `needed` (any container grant when undefined). */
+		private readonly refusal: (needed?: BrowserGrant) => string = (needed) =>
+			`not granted: ${needed ?? "full_session or private"}`,
+	) {
+		this.control = browser.control.forAgent(agent.id, () =>
+			usesBrowser(this.grants()) ? undefined : this.refusal(),
+		);
+	}
 
 	get workspaceId(): string {
 		return this.browser.workspaceId;
 	}
-	get control(): BrowserControl {
-		return this.browser.control;
+
+	private has(grant: BrowserGrant): boolean {
+		return this.grants().includes(grant);
 	}
 	get audit(): AuditLog {
 		return this.browser.audit;
@@ -1585,10 +1955,15 @@ export class AgentBrowser implements WorkspaceBrowser {
 
 	private visible(tab: BrowserTab): boolean {
 		// Its first page still loading: the person's, no Agent's yet.
-		if (!this.browser.handedOut(tab)) return false;
-		if (tab.container === FULL_SESSION) return this.fullAccess();
+		return this.browser.handedOut(tab) && this.inReach(tab);
+	}
+
+	/** Whether its container is in this Agent's reach, as its grants say. */
+	private inReach(tab: BrowserTab): boolean {
+		if (tab.container === FULL_SESSION) return this.has("full_session");
+		if (tab.folder !== undefined) return usesBrowser(this.grants());
 		return (
-			tab.folder !== undefined ||
+			this.has("private") &&
 			this.browser.ownerOf(tab.container) === this.agent.id
 		);
 	}
@@ -1602,19 +1977,28 @@ export class AgentBrowser implements WorkspaceBrowser {
 		return front !== undefined && this.visible(front) ? front : undefined;
 	}
 
+	ready(tab: BrowserTab): Promise<void> {
+		// Loading already (shown, or reached by another road) is no reason
+		// to refuse: it waits for that load.
+		if (!this.inReach(tab))
+			return Promise.reject(new Error("そのタブはあなたのものではない。"));
+		return this.browser.ready(tab);
+	}
+
 	/**
-	 * The container a name of the Agent's says: `full` the full session (Full
-	 * Access only), else its own of that name, made when it has none. A name
-	 * with an owner (`<owner>:<name>`) must be its own.
+	 * The container a name of the Agent's says: `full` the full session
+	 * (フルセッション only), else its own of that name (プライベート only),
+	 * made when it has none. A name with an owner (`<owner>:<name>`) must be
+	 * its own.
 	 */
 	private containerOf(named: string): number {
 		if (named === FULL_SESSION_NAME) {
-			if (!this.fullAccess())
-				throw new Error(
-					"Full Session を使うには、ブラウザのモードが Full である必要がある。マスターがブラウザのペインで、ステータスバーから Full を選ぶ。",
-				);
+			if (!this.has("full_session"))
+				throw new NotTheAgentsTurn(this.refusal("full_session"));
 			return FULL_SESSION;
 		}
+		if (!this.has("private"))
+			throw new NotTheAgentsTurn(this.refusal("private"));
 		const at = named.lastIndexOf(":");
 		if (at >= 0 && named.slice(0, at) !== this.agent.label)
 			throw new Error(
@@ -1639,8 +2023,10 @@ export class AgentBrowser implements WorkspaceBrowser {
 	): Promise<BrowserTab> {
 		const front = this.activeTab();
 		// The one named; a fresh one of its own for `incognito`; else where
-		// its tab in front is; else the full session in Full, and its
-		// own first container without.
+		// its tab in front is; else the full session with フルセッション,
+		// and its own first container without.
+		if (options.incognito === true && !this.has("private"))
+			throw new NotTheAgentsTurn(this.refusal("private"));
 		const container =
 			options.named !== undefined
 				? this.containerOf(options.named)
@@ -1651,15 +2037,21 @@ export class AgentBrowser implements WorkspaceBrowser {
 						)
 					: front !== undefined && front.folder === undefined
 						? front.container
-						: this.fullAccess()
+						: this.has("full_session")
 							? FULL_SESSION
-							: this.browser.containerNamed(this.agent, "1");
+							: this.privateFirst();
 		return this.browser.openTab(url, {
 			...(options.disposition === undefined
 				? {}
 				: { disposition: options.disposition }),
 			container,
 		});
+	}
+
+	/** Its own first container, with プライベート; refused without it. */
+	private privateFirst(): number {
+		if (!this.has("private")) throw new NotTheAgentsTurn(this.refusal());
+		return this.browser.containerNamed(this.agent, "1");
 	}
 
 	activate(id: number): void {
@@ -1695,6 +2087,39 @@ export class AgentBrowser implements WorkspaceBrowser {
 		return this.visible(tab) ? this.browser.fileChooser(tab) : undefined;
 	}
 
+	dialog(tab: BrowserTab): PageDialog | undefined {
+		return this.visible(tab) ? this.browser.dialog(tab) : undefined;
+	}
+
+	answerDialog(
+		tab: BrowserTab,
+		accept: boolean,
+		text: string | undefined,
+		road: "cli" | "cdp" | "script",
+	): PageDialog {
+		if (!this.visible(tab)) throw new Error("そのタブはあなたのものではない。");
+		// A dialog of a page the person drives is theirs alone to answer:
+		// an Agent with the full session sees it, and waits.
+		const open = this.browser.dialog(tab);
+		if (open !== undefined && open.agentId !== this.agent.id)
+			throw new NotTheAgentsTurn(
+				"このダイアログはあなたの操作で開いたものではない (マスターが操作しているページか、ほかのエージェントのページ)。答えるのはマスターだけ: ペインでの答えを待つ。",
+			);
+		return this.browser.settleDialog(tab, accept, text, {
+			kind: "agent",
+			agentId: this.agent.id,
+			road,
+		});
+	}
+
+	onDialog(
+		listener: (tab: BrowserTab, dialog: PageDialog) => void,
+	): () => void {
+		return this.browser.onDialog((tab, dialog) => {
+			if (this.visible(tab)) listener(tab, dialog);
+		});
+	}
+
 	sendFiles(tab: BrowserTab, request: FileRequest): Promise<readonly string[]> {
 		if (!this.visible(tab))
 			return Promise.reject(new Error("そのタブはあなたのものではない。"));
@@ -1702,17 +2127,19 @@ export class AgentBrowser implements WorkspaceBrowser {
 	}
 
 	cookies(): Promise<readonly Electron.Cookie[]> {
-		return this.fullAccess() ? this.browser.cookies() : Promise.resolve([]);
+		return this.has("full_session")
+			? this.browser.cookies()
+			: Promise.resolve([]);
 	}
 
 	async setCookies(
 		cookies: readonly Electron.CookiesSetDetails[],
 	): Promise<void> {
-		if (this.fullAccess()) await this.browser.setCookies(cookies);
+		if (this.has("full_session")) await this.browser.setCookies(cookies);
 	}
 
 	async clearCookies(): Promise<void> {
-		if (this.fullAccess()) await this.browser.clearCookies();
+		if (this.has("full_session")) await this.browser.clearCookies();
 	}
 
 	/** This Agent acts on `tab`: it operates the page until its turn ends. */

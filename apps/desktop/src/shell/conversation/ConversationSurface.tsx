@@ -51,6 +51,7 @@ import {
   type UserEntry,
 } from "../../model/conversation";
 import { isImeComposing } from "../accessibility/ime";
+import { GoalBar } from "./GoalBar";
 import { Composer, inputRefusal, type ComposerSend } from "./Composer";
 import { inputHistory } from "./commandCompletion";
 import { SkillWordsProvider } from "./skillTokens";
@@ -602,6 +603,12 @@ export function ConversationSurface({
                                       )}
                                       <ArrowUpIcon />
                                     </button>
+                                  ) : null}
+                                  {ended === undefined ? (
+                                    <GoalBar
+                                      goal={transcript.goal}
+                                      controls={transcript.session.goals}
+                                    />
                                   ) : null}
                                   {ended === undefined ? (
                                     <Composer

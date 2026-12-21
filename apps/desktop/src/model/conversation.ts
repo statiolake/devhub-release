@@ -35,6 +35,7 @@
 
 import type { AgentStatus } from "./domain.js";
 import type { FormField } from "./elicitationForm.js";
+import type { AgentGoal, GoalControls } from "./goal.js";
 import { NOTICE_WORDS } from "./noticeWords.js";
 import {
   SendLedger,
@@ -775,6 +776,12 @@ export interface SessionFacts {
    * adapter says, from what the CLI told it.
    */
   readonly canRewind: boolean;
+  /**
+   * What the Agent's goal can be asked to do beyond being set and cleared
+   * (`model/goal.ts`); undefined for a CLI that has no goal. The adapter
+   * says, from what the CLI told it.
+   */
+  readonly goals: GoalControls | undefined;
 }
 
 export interface Setting {
@@ -860,7 +867,9 @@ export interface SlashCommand {
    * with (`/resume`). `restart`: DevHub's Restart session, which stops the
    * Agent's CLI and starts it again on the same session (`/restart`).
    * `mcp`: DevHub's MCP panel, the Agent's MCP servers and what can be done
-   * about each (`/mcp`). Otherwise the header picker for that setting, which
+   * about each (`/mcp`). `goal`: the Agent's goal (`/goal <objective>`,
+   * `/goal clear`, …), read by `model/goal.ts` and asked of the CLI at once
+   * as a goal request, never held as a message. Otherwise the header picker for that setting, which
    * DevHub opens instead of sending (`/model`).
    */
   readonly route:
@@ -868,6 +877,7 @@ export interface SlashCommand {
     | "resume"
     | "restart"
     | "mcp"
+    | "goal"
     | "model"
     | "effort"
     | "mode";
@@ -1261,6 +1271,11 @@ export interface Transcript {
   /** The MCP sign-in running or run last (DevHub's). */
   readonly mcpSignIn: McpSignIn | undefined;
   /**
+   * The Agent's goal as its CLI last reported it, or none (`model/goal.ts`).
+   * The adapter's, replaced whole: the CLI holds the goal, this is its word.
+   */
+  readonly goal: AgentGoal | undefined;
+  /**
    * What DevHub will do about the usage limit the last turn stopped at, while
    * that turn's end is the last thing in the conversation (`limitStop`).
    * DevHub's own, like `pending`.
@@ -1437,6 +1452,8 @@ export type ConversationEvent =
     }
   /** Replaces the MCP servers' state whole. The adapter's. */
   | { readonly type: "mcp"; readonly mcp: McpState }
+  /** Replaces the Agent's goal whole (`Transcript.goal`). The adapter's. */
+  | { readonly type: "goal"; readonly goal: AgentGoal | undefined }
   /** Replaces the MCP sign-in whole. DevHub's own, not an adapter's. */
   | { readonly type: "mcp-sign-in"; readonly signIn: McpSignIn | undefined }
   /** Whether DevHub is still reading the past (`Transcript.restoring`). DevHub's own. */
@@ -1522,6 +1539,7 @@ export const EMPTY_SESSION: SessionFacts = {
   mode: NO_SETTING,
   commands: [],
   canRewind: false,
+  goals: undefined,
 };
 
 /** The Transcript before the first event: nothing said, still connecting. */
@@ -1540,6 +1558,7 @@ export const EMPTY_TRANSCRIPT: Transcript = {
   foregroundTasks: [],
   mcp: NO_MCP,
   mcpSignIn: undefined,
+  goal: undefined,
   limitResume: undefined,
   compacting: false,
   turnStartedAt: undefined,
@@ -1758,6 +1777,9 @@ export class TranscriptFold {
         return;
       case "mcp-sign-in":
         this.#transcript = { ...transcript, mcpSignIn: event.signIn };
+        return;
+      case "goal":
+        this.#transcript = { ...transcript, goal: event.goal };
         return;
       case "limit-resume":
         this.#transcript = { ...transcript, limitResume: event.resume };

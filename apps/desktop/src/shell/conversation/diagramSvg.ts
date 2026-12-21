@@ -16,6 +16,8 @@
  * what `currentColor` is.
  */
 
+import { isWholeSvg } from "../../model/figures";
+
 /** The kinds drawn as a picture by `Diagram.tsx`. */
 export type DiagramKind = "mermaid" | "svg" | "vega-lite";
 
@@ -24,9 +26,6 @@ export const MAX_MERMAID_SOURCE = 20_000;
 export const MAX_SVG_SOURCE = 512 * 1024;
 /** Mermaid's output, after drawing: past it the drawing is not kept. */
 export const MAX_SVG_OUTPUT = 2 * 1024 * 1024;
-
-const SVG_ROOT =
-  /^\s*(?:<\?xml[^>]*\?>\s*)?(?:<!--[\s\S]*?-->\s*)*(?:<!DOCTYPE[^>]*>\s*)?<svg[\s>]/i;
 
 /**
  * The kind of picture a fenced block is, from its info string and contents,
@@ -39,7 +38,7 @@ export function diagramKindOf(
   const word = info?.trim().split(/\s+/, 1)[0]?.toLowerCase();
   if (word === "mermaid") return code.trim() === "" ? undefined : "mermaid";
   if (word === "svg" || word === "xml") {
-    return SVG_ROOT.test(code) && /<\/svg>\s*$/i.test(code) ? "svg" : undefined;
+    return isWholeSvg(code) ? "svg" : undefined;
   }
   return undefined;
 }

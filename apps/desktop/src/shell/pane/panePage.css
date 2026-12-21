@@ -209,7 +209,7 @@
 /* A float of the window's: its tier is in the float layer
    (`window/floats.ts`), and nowhere else. */
 :where(#floats) .pane-drag-ghost {
-  z-index: var(--z-popover);
+  z-index: var(--z-pane-popover);
 }
 
 .pane-drag-ghost-label {

@@ -37,6 +37,8 @@ import {
 } from "../../../../model/conversation.js";
 import { type Elicitation, formFields, type Remember } from "../elicitation.js";
 import { ProtocolMismatch } from "../protocolAdapter.js";
+import type { AgentGoal, GoalStatus } from "../../../../model/goal.js";
+import type { ThreadGoalStatus } from "./protocol/v2/ThreadGoalStatus.js";
 import type { InitializeResponse } from "./protocol/InitializeResponse.js";
 import type { RequestId as RpcId } from "./protocol/RequestId.js";
 import type { AgentMessageDeltaNotification } from "./protocol/v2/AgentMessageDeltaNotification.js";
@@ -637,6 +639,59 @@ export function messageTurn(
 	return method === "turn/start"
 		? r.string(r.fields(o["turn"], "result.turn"), "id", "result.turn")
 		: r.string(o, "turnId", "result");
+}
+
+/** Codex's goal statuses, in DevHub's vocabulary (`model/goal.ts`). */
+const GOAL_STATUSES: Readonly<Record<ThreadGoalStatus, GoalStatus>> = {
+	active: "active",
+	paused: "paused",
+	blocked: "blocked",
+	usageLimited: "usage-limited",
+	budgetLimited: "budget-limited",
+	complete: "complete",
+};
+
+/**
+ * `thread/goal/updated` (`ThreadGoalUpdatedNotification`): the thread and
+ * its goal as it stands now. A status a newer Codex adds is reported and
+ * read as `active`, the goal still being set.
+ */
+export function goalUpdated(
+	r: Reader,
+	params: unknown,
+): { readonly threadId: string; readonly goal: AgentGoal } {
+	const o = r.fields(params, "params");
+	const g = r.fields(o["goal"], "params.goal");
+	const path = "params.goal";
+	const status = r.known(
+		g,
+		"status",
+		path,
+		Object.keys(GOAL_STATUSES) as ThreadGoalStatus[],
+		"active" as const,
+	);
+	return {
+		threadId: r.string(o, "threadId", "params"),
+		goal: {
+			objective: r.string(g, "objective", path),
+			status: GOAL_STATUSES[status],
+			tokensUsed: r.number(g, "tokensUsed", path),
+			tokenBudget: r.nullableNumber(g, "tokenBudget", path) ?? undefined,
+			timeUsedSeconds: r.number(g, "timeUsedSeconds", path),
+			checks: undefined,
+			lastReason: undefined,
+		},
+	};
+}
+
+/** `thread/goal/cleared` (`ThreadGoalClearedNotification`): whose goal went. */
+export function goalCleared(r: Reader, params: unknown): string {
+	return r.string(r.fields(params, "params"), "threadId", "params");
+}
+
+/** `thread/goal/clear`'s answer (`ThreadGoalClearResponse`): whether there was a goal to clear. */
+export function goalClearResponse(r: Reader, value: unknown): boolean {
+	return r.boolean(r.fields(value, "result"), "cleared", "result");
 }
 
 /** `thread/revert`'s answer. What it took back is the request's to say; the thread is only checked. */

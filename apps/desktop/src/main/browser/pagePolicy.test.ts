@@ -13,10 +13,12 @@ const { guestPreferences, popupDisposition, popupWindowOptions } = await import(
 	"./pagePolicy.js"
 );
 
+const PRELOAD = "/out/preload/tabPage.js";
+
 describe("a tab's page", () => {
-	it("is sandboxed, isolated, without Node, with no preload", () => {
-		expect(guestPreferences().preload).toBeUndefined();
-		expect(guestPreferences()).toMatchObject({
+	it("is sandboxed, isolated, without Node, with DevHub's tab preload alone", () => {
+		expect(guestPreferences(PRELOAD)).toMatchObject({
+			preload: PRELOAD,
 			sandbox: true,
 			contextIsolation: true,
 			nodeIntegration: false,
@@ -33,13 +35,13 @@ describe("a tab's page", () => {
 	 * would take the keys from the terminal the person types in.
 	 */
 	it("never takes the keyboard by navigating", () => {
-		expect(guestPreferences().focusOnNavigation).toBe(false);
+		expect(guestPreferences(PRELOAD).focusOnNavigation).toBe(false);
 	});
 
 	// Throttled as the platform does it until an Agent holds the page:
 	// `agentHold.ts` lifts it then, and only then.
 	it("follows the platform's power saving until an Agent holds the page", () => {
-		expect(guestPreferences().backgroundThrottling).toBeUndefined();
+		expect(guestPreferences(PRELOAD).backgroundThrottling).toBeUndefined();
 	});
 });
 
@@ -59,28 +61,42 @@ describe("a page's popup", () => {
 	it("is the size its features ask, within bounds, over DevHub's window", () => {
 		const parent = {} as Electron.BaseWindow;
 		expect(
-			popupWindowOptions(parent, "width=480,height=640", false),
+			popupWindowOptions(
+				parent,
+				"width=480,height=640",
+				false,
+				guestPreferences(PRELOAD),
+			),
 		).toMatchObject({
 			width: 480,
 			height: 640,
 			parent,
 			show: true,
-			webPreferences: guestPreferences(),
+			webPreferences: guestPreferences(PRELOAD),
 		});
 		expect(
-			popupWindowOptions(undefined, "width=20,height=99999", false),
+			popupWindowOptions(
+				undefined,
+				"width=20,height=99999",
+				false,
+				guestPreferences(PRELOAD),
+			),
 		).toMatchObject({
 			width: 200,
 			height: 1600,
 		});
-		expect(popupWindowOptions(undefined, "", false)).toMatchObject({
+		expect(
+			popupWindowOptions(undefined, "", false, guestPreferences(PRELOAD)),
+		).toMatchObject({
 			width: 600,
 			height: 700,
 		});
 	});
 
 	it("is not shown by itself when an Agent's act opened it: a window shown is a window focused (#335)", () => {
-		expect(popupWindowOptions(undefined, "", true)).toMatchObject({
+		expect(
+			popupWindowOptions(undefined, "", true, guestPreferences(PRELOAD)),
+		).toMatchObject({
 			show: false,
 		});
 	});

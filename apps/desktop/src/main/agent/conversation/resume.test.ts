@@ -1300,7 +1300,7 @@ const CLAUDE: SessionProfile = {
 	args: [],
 	env: new Map(),
 	displayName: "Claude",
-	secrets: new Map(),
+	secretEnv: new Map(),
 };
 const CODEX: SessionProfile = {
 	id: agentProfileId("codex"),
@@ -1309,7 +1309,7 @@ const CODEX: SessionProfile = {
 	args: [],
 	env: new Map(),
 	displayName: "Codex",
-	secrets: new Map(),
+	secretEnv: new Map(),
 };
 
 async function touch(path: string, seconds: number): Promise<void> {

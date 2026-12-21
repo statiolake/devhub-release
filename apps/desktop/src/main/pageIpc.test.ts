@@ -527,7 +527,8 @@ describe("no handler outside the guard", () => {
 	});
 
 	// A browser tab's zoom was the one web contents' own IPC; it is now its
-	// element's CSS zoom in the document, and a tab has no preload to ask.
+	// element's CSS zoom in the document, and a tab's one preload asks
+	// nothing of main (`preload/tabPage.ts`).
 	it("answers no web contents' own IPC: every handler is behind the guard", () => {
 		const scoped = files.filter(({ text }) =>
 			/\.ipc\s*\.\s*(on|once|handle|handleOnce)\s*\(/u.test(text),

@@ -1,110 +1,47 @@
 /**
- * Where Claude's API key is, said without it (`docs/claude-billing.md`).
- *
- * The settings name it: an item of DevHub's secret store
- * (`main/secrets/secretStore.ts`: the Keychain on macOS, a file elsewhere,
- * by `secretFileRefusal`'s rule), or an environment variable. The SDK backend reads it from
- * there itself, into the SDK's `env` option only (`sdkBridgeMain.ts`).
+ * Claude's API key, by its reference (`docs/claude-billing.md`): one of
+ * `[claude] api_keys`, a secret reference (`model/secretRef.ts`). Main
+ * resolves it at the SDK backend's start and hands it over in a file the
+ * bridge reads and deletes (`sdkBridgeMain.ts`); nothing here holds it.
  */
 
-import type { ClaudeConfig } from "../../model/config.js";
-import {
-	secretFileRefusal,
-	type SecretFileStat,
-} from "../secrets/secretFile.js";
-import type { SecretLocation, SecretStore } from "../secrets/secretStore.js";
+import { secretRef, type SecretRef } from "../../model/secretRef.js";
 
-export type ApiKeySource =
-	| SecretLocation
-	| { readonly kind: "env"; readonly name: string };
+/** The API key in use, as its reference. */
+export type ApiKeySource = SecretRef;
 
-/** The source `[claude]` names, the secret store first; none: nowhere is named. */
+/** A reference of `[claude] api_keys`; none: the list is empty. */
 export function apiKeySource(
-	claude: Pick<ClaudeConfig, "api_key_secret" | "api_key_env">,
-	store: Pick<SecretStore, "locate">,
+	apiKeys: readonly string[],
+	index = 0,
 ): ApiKeySource | undefined {
-	if (claude.api_key_secret !== undefined)
-		return store.locate(claude.api_key_secret);
-	if (claude.api_key_env !== undefined)
-		return { kind: "env", name: claude.api_key_env };
-	return undefined;
+	const text = apiKeys[index];
+	return text === undefined ? undefined : secretRef(text);
 }
 
-/** A source, in words for a message (never the key). */
+/** A source, in words for a message (never the key): the reference itself. */
 export function describeSource(source: ApiKeySource): string {
-	switch (source.kind) {
-		case "keychain":
-			return `the Keychain item ${source.service}`;
-		case "file":
-			return `the file ${source.path}`;
-		case "env":
-			return `$${source.name}`;
-	}
-}
-
-/**
- * Whether a key can be read from `source` now, said without it: the SDK
- * backend is chosen only where one can (`claudeBilling.ts`). Cheap, and never
- * holding the key:
- *
- * - the Keychain: `security find-generic-password -s <service>` without `-w`
- *   reads only the item's attributes, so it neither prompts nor prints the
- *   key; any failure (no item, a locked or denied Keychain) is "no";
- * - the file: there, by the rule the bridge reads it by
- *   (`secretFileRefusal`: a file of this login's own, not a symlink, 0600),
- *   and not empty;
- * - the variable: set, and not blank.
- */
-export interface KeyProbePorts {
-	/**
-	 * `security`'s exit: 0, the item is there. Its output is never read. On
-	 * the Mac it is a child process waited for without blocking main (a
-	 * Keychain call can take a second): the answer comes later.
-	 */
-	readonly keychainHas: (service: string) => boolean | Promise<boolean>;
-	/** The file's `lstat`; none: it is not there. */
-	readonly fileStat: (
-		path: string,
-	) => (SecretFileStat & { readonly size: number }) | undefined;
-	readonly environment: Readonly<Record<string, string | undefined>>;
-}
-
-export function keyReadable(
-	source: ApiKeySource,
-	ports: KeyProbePorts,
-): boolean | Promise<boolean> {
-	try {
-		switch (source.kind) {
-			case "keychain": {
-				const has = ports.keychainHas(source.service);
-				return typeof has === "boolean" ? has : has.catch(() => false);
-			}
-			case "file": {
-				const stat = ports.fileStat(source.path);
-				return (
-					stat !== undefined &&
-					secretFileRefusal(source.path, stat) === undefined &&
-					stat.size > 0
-				);
-			}
-			case "env":
-				return (ports.environment[source.name] ?? "").trim() !== "";
-		}
-	} catch {
-		return false;
-	}
+	return source.uri;
 }
 
 /** How long a probe's answer is kept: a key stored now is seen within this. */
 export const KEY_PROBE_TTL_MS = 30_000;
 
 /**
- * `keyReadable`, kept for `KEY_PROBE_TTL_MS` per source: asked every round
- * and at each launch, so the Keychain is asked at most twice a minute.
+ * Whether a key can be read now, said without it (`SecretResolver.readable`:
+ * the store's probe, no prompt and no value): the SDK backend is chosen only
+ * where one can (`claudeBilling.ts`). It may answer later (a Keychain call
+ * can take a second).
+ */
+export type KeyReadable = (source: ApiKeySource) => boolean | Promise<boolean>;
+
+/**
+ * `KeyReadable`, kept for `KEY_PROBE_TTL_MS` per source: asked every round
+ * and at each launch, so the store is asked at most twice a minute.
  *
- * An answer that comes later (the Keychain, `localKeyProbePorts`) never holds
- * main up: until it comes, `readable` says the previous answer (no, before
- * the first), one question at a time, and `changed` is called when it differs.
+ * An answer that comes later never holds main up: until it comes,
+ * `readable` says the previous answer (no, before the first), one question
+ * at a time, and `changed` is called when it differs.
  */
 export class KeyProbe {
 	#last:
@@ -115,14 +52,14 @@ export class KeyProbe {
 	#said: { readonly key: string; readonly readable: boolean } | undefined;
 
 	constructor(
-		private readonly ports: KeyProbePorts,
+		private readonly probe: KeyReadable,
 		private readonly now: () => number = Date.now,
 		/** The answer for a source changed (a key stored or removed, by any means). */
 		private readonly changed?: () => void,
 	) {}
 
 	readable(source: ApiKeySource): boolean {
-		const key = `${source.kind}:${describeSource(source)}`;
+		const key = source.uri;
 		const now = this.now();
 		const last = this.#last;
 		if (
@@ -136,18 +73,25 @@ export class KeyProbe {
 				? this.#said.readable
 				: false;
 		if (this.#asking === key) return before;
-		const answer = keyReadable(source, this.ports);
+		let answer: boolean | Promise<boolean>;
+		try {
+			answer = this.probe(source);
+		} catch {
+			answer = false;
+		}
 		if (typeof answer === "boolean") return this.#answered(key, now, answer);
 		this.#asking = key;
 		const generation = ++this.#generation;
-		void answer.then((readable) => {
-			if (this.#asking === key) this.#asking = undefined;
-			// Forgotten meanwhile (`invalidate`): the next question is the one that counts.
-			if (generation !== this.#generation) return;
-			this.#last = { key, at: this.now(), readable };
-			this.#said = { key, readable };
-			if (readable !== before) this.changed?.();
-		});
+		void answer
+			.catch(() => false)
+			.then((readable) => {
+				if (this.#asking === key) this.#asking = undefined;
+				// Forgotten meanwhile (`invalidate`): the next question is the one that counts.
+				if (generation !== this.#generation) return;
+				this.#last = { key, at: this.now(), readable };
+				this.#said = { key, readable };
+				if (readable !== before) this.changed?.();
+			});
 		return before;
 	}
 
@@ -172,49 +116,17 @@ export class KeyProbe {
 	}
 }
 
-/** The probe's ports on this Mac: `security` run as a child, never waited for on main's thread. */
-export function localKeyProbePorts(
-	execFile: (
-		file: string,
-		args: readonly string[],
-		options: { readonly timeout: number },
-		callback: (error: Error | null) => void,
-	) => unknown,
-	lstatSync: (path: string) => SecretFileStat & { readonly size: number },
-	environment: Readonly<Record<string, string | undefined>> = process.env,
-): KeyProbePorts {
-	return {
-		keychainHas: (service) =>
-			new Promise<boolean>((resolve) => {
-				try {
-					execFile(
-						"/usr/bin/security",
-						["find-generic-password", "-s", service],
-						{ timeout: 5_000 },
-						(error) => resolve(error === null),
-					);
-				} catch {
-					resolve(false);
-				}
-			}),
-		fileStat: (path) => {
-			try {
-				return lstatSync(path);
-			} catch {
-				return undefined;
-			}
-		},
-		environment,
-	};
-}
-
-/** How to add the missing key, as a command to run (never the key). */
+/**
+ * How to add the missing key, as a command to run (never the key). A
+ * 1Password reference is missing only once reading it failed in this run
+ * (`SecretResolver.readable`): what to check. 1Password's own reason is in
+ * DevHub's log line of that start (`[claude-billing] … starts on the CLI`).
+ */
 export function addKeyHint(
-	claude: Pick<ClaudeConfig, "api_key_secret" | "api_key_env">,
+	source: ApiKeySource | undefined,
 ): string | undefined {
-	if (claude.api_key_secret !== undefined)
-		return `pbpaste | devhub --tell secrets set ${claude.api_key_secret}`;
-	if (claude.api_key_env !== undefined)
-		return `set $${claude.api_key_env} in the environment DevHub starts in`;
-	return undefined;
+	if (source === undefined) return undefined;
+	if (source.scheme === "devhub")
+		return `pbpaste | devhub --tell secrets set ${source.uri}`;
+	return `${source.uri} を 1Password から読めませんでした。1Password アプリを開いてロックを解除し、設定 > 開発者 の「1Password CLI と連携」がオンで、その項目とフィールドがあるか確かめてください (op が見つからないなら [runtimes] op にそのパスを書く)`;
 }

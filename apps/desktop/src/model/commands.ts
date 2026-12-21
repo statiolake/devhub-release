@@ -56,15 +56,14 @@
  * | (command line only)         | `toggle_markdown_preview` |
  * | (command line only)         | `open_in_builtin_browser` / `open_in_system_browser` |
  * | `Cmd+Q Cmd+T`               | `browser_take_over`       |
- * | (command line only)         | `toggle_browser_agents`   |
- * | (command line only)         | `toggle_browser_file_sending` |
  * | (command line only)         | `toggle_terminal_agents`  |
  * | (command line only)         | `terminal_access_full` / `_text` / `_off` |
- * | (command line only)         | `browser_access_full` / `_secret` / `_off` |
- * | (command line only)         | `browser_file_sending_ask` / `_agent` |
+ * | (command line only)         | `browser_access_full_session` / `_private` / `_send_files` / `_receive_files` / `_fill_logins` |
+ * | (command line only)         | `agent_access_secrets_for_programs` |
  * | `Cmd+Shift+C` over a browser | `browser_pick_element`   |
  * | a browser's keys over a browser pane | `browser_back`, `browser_reload`, … (`BrowserCommandId`) |
- * | (command line only)         | `import_browser_cookies`  |
+ * | (command line only)         | `import_from_browser`  |
+ * | (command line only)         | `save_clipboard_as_secret` / `migrate_secrets` |
  * | `Cmd+Q E`                   | `focus_editor`            |
  * | (command line only)         | `focus_sidebar`           |
  * | (command line only)         | `focus_status_bar`        |
@@ -89,6 +88,7 @@
  * | (command line only)         | `clear_notification_history` |
  * | `Cmd+Q Shift+,`             | `open_settings`           |
  * | (command line only)         | `open_log`                |
+ * | (command line only)         | `open_files_privacy_settings` / `open_full_disk_access_settings` |
  * | (command line only)         | `preview_color_theme`     |
  * | (command line only)         | `open_task_manager`       |
  * | (command line only)         | `open_token_manager`      |
@@ -323,7 +323,9 @@
  * `LINE_ONLY_COMMANDS` names them so that a command cannot lose its key by
  * accident; among them `focus_sidebar`, whose `S` was taken for a while and is left
  * unbound now (a click on a row is its other gesture), `open_log`, which
- * is for the moment something went wrong, `open_recently_closed`, the
+ * is for the moment something went wrong, the two macOS privacy panes
+ * (`open_files_privacy_settings`, `open_full_disk_access_settings`), which
+ * a notice of a refusal offers, `open_recently_closed`, the
  * picker over what `Cmd+Q Cmd+Shift+T` reopens one at a time,
  * `preview_color_theme`, `open_task_manager`, which is for the moment
  * the Mac is slow, `open_token_manager`, which is for the question of who used the
@@ -367,12 +369,15 @@ import type { DefaultKeys, Place, Region } from "./keybindings.js";
 import type { Platform } from "./keyNotation.js";
 import { NOTIFICATION_HISTORY } from "./notificationHistory.js";
 import { DIRECT_TALK_MODE } from "./directTalk.js";
-import { BROWSER_MODES, type BrowserMode } from "./browserModes.js";
-import { TERMINAL_ACCESS, type TerminalAccess } from "./terminalModes.js";
 import {
-  BROWSER_FILE_SENDING,
-  type BrowserFileSending,
-} from "./browserFiles.js";
+  AGENT_GRANT_LIST,
+  grantCommand,
+  type AgentGrant,
+  type BrowserGrant,
+  type ProgramGrant,
+} from "./browserAccess.js";
+import { TERMINAL_ACCESS, type TerminalAccess } from "./terminalModes.js";
+import { MIGRATE_SECRETS, SAVE_CLIPBOARD_AS_SECRET } from "./secretRef.js";
 
 /** Where the terminal zoom keys are the Agent panes' (`model/terminalZoom.ts`). */
 const TERMINAL_ZOOM_REGIONS: readonly Region[] = [
@@ -404,11 +409,14 @@ export type SelectEntryDigit = 0 | 1 | 2 | 3 | 4 | 5 | 6 | 7 | 8 | 9;
 
 export type SelectEntryCommandId = `select_entry_${SelectEntryDigit}`;
 
-/** One choice of what the current Workspace's Agents may do with its terminals or its browser. */
+/**
+ * One choice of what the current Workspace's Agents may do with its
+ * terminals, or one browser grant of the selected Agent, checked or not.
+ */
 export type AccessCommandId =
   | `terminal_access_${TerminalAccess}`
-  | `browser_access_${BrowserMode}`
-  | `browser_file_sending_${BrowserFileSending}`;
+  | `browser_access_${BrowserGrant}`
+  | `agent_access_${ProgramGrant}`;
 
 export type CommandId =
   | SelectEntryCommandId
@@ -463,18 +471,20 @@ export type CommandId =
   | "open_in_builtin_browser"
   | "open_in_system_browser"
   | "browser_take_over"
-  | "toggle_browser_agents"
-  | "toggle_browser_file_sending"
   | "toggle_terminal_agents"
   | AccessCommandId
   | BrowserCommandId
-  | "import_browser_cookies"
+  | "import_from_browser"
+  | "save_clipboard_as_secret"
+  | "migrate_secrets"
   | "refresh_repositories"
   | "dismiss_alert"
   | "open_notification_history"
   | "clear_notification_history"
   | "open_settings"
   | "open_log"
+  | "open_files_privacy_settings"
+  | "open_full_disk_access_settings"
   | "preview_color_theme"
   | "open_task_manager"
   | "open_token_manager"
@@ -592,14 +602,19 @@ const SELECT_ENTRY_COMMANDS: readonly CommandDefinition[] = Array.from(
 );
 
 /**
- * Each choice of the current Workspace's terminal access, browser mode and
- * file sending (`model/terminalModes.ts`, `model/browserModes.ts`,
- * `model/browserFiles.ts`): one command each, from the lists, which the
- * status bar's choices run as the line does. Command line only.
+ * Each choice of the current Workspace's terminal access
+ * (`model/terminalModes.ts`), and each browser grant of the selected Agent,
+ * checked or unchecked (`model/browserAccess.ts`): one command each, from
+ * the lists, which the status bar's items run as the line does. Command
+ * line only.
  */
-const FILE_SENDING_ENGLISH: Readonly<Record<BrowserFileSending, string>> = {
-  ask: "Confirm Before Sending",
-  agent: "Send Without Confirming",
+const GRANT_ENGLISH: Readonly<Record<AgentGrant, string>> = {
+  full_session: "Full Session",
+  private: "Private",
+  send_files: "Send Files Without Confirming",
+  receive_files: "Receive Files Without Confirming",
+  fill_logins: "Fill Logins",
+  secrets_for_programs: "Pass Secrets to Commands and SSH",
 };
 
 const ACCESS_COMMANDS: readonly CommandDefinition[] = [
@@ -613,22 +628,18 @@ const ACCESS_COMMANDS: readonly CommandDefinition[] = [
       defaultKeys: [],
     }),
   ),
-  ...BROWSER_MODES.map(
+  ...AGENT_GRANT_LIST.map(
     (one): CommandDefinition => ({
-      id: `browser_access_${one.mode}`,
-      label: `エージェントのブラウザ操作: ${one.label}`,
-      english: `Agent Browser Control: ${one.label}`,
-      needs: "nothing",
-      category: "DevHub",
-      defaultKeys: [],
-    }),
-  ),
-  ...BROWSER_FILE_SENDING.map(
-    (one): CommandDefinition => ({
-      id: `browser_file_sending_${one.sending}`,
-      label: `エージェントのファイル送信: ${one.label}`,
-      english: `Agent File Sending: ${FILE_SENDING_ENGLISH[one.sending]}`,
-      needs: "nothing",
+      id: grantCommand(one.grant) as CommandId,
+      label:
+        one.group === "browser"
+          ? `このエージェントのブラウザの許可「${one.label}」を切り替える`
+          : `このエージェントの許可「${one.label}」を切り替える`,
+      english:
+        one.group === "browser"
+          ? `Toggle This Agent's Browser Access: ${GRANT_ENGLISH[one.grant]}`
+          : `Toggle This Agent's Access: ${GRANT_ENGLISH[one.grant]}`,
+      needs: "agent",
       category: "DevHub",
       defaultKeys: [],
     }),
@@ -857,36 +868,9 @@ export const COMMANDS: readonly CommandDefinition[] = [
     defaultKeys: ["<D-q><D-t>"],
   },
   {
-    // The current Workspace's Agents' access to DevHub's browser, Off or on
-    // (`[browser] mode`, else Secret Only): Off stops them at once and leaves
-    // every tab as it is. Command line only; the status bar's Full · Secret
-    // Only · Off, while a browser pane has the keys, run `browser_access_*`
-    // (`ACCESS_COMMANDS`).
-    id: "toggle_browser_agents",
-    label: "エージェントのブラウザ操作のオン/オフを切り替える",
-    english: "Toggle Agent Browser Control",
-    needs: "nothing",
-    category: "DevHub",
-    defaultKeys: [],
-  },
-  {
-    // The current Workspace's ファイル送信 (`model/browserFiles.ts`):
-    // 送る前に確かめる and 確かめずに送る, one to the other. Command line only;
-    // the status bar's choices, while a browser pane has the keys, run
-    // `browser_file_sending_*` (`ACCESS_COMMANDS`).
-    id: "toggle_browser_file_sending",
-    label:
-      "エージェントのファイル送信（送る前に確かめる／確かめずに送る）を切り替える",
-    english:
-      "Toggle Agent File Sending (Confirm Before Sending / Send Without Confirming)",
-    needs: "nothing",
-    category: "DevHub",
-    defaultKeys: [],
-  },
-  {
     // The current Workspace's terminal access (`model/terminalModes.ts`),
-    // Off or on (`[terminal] agent_access`, else Text only), as the
-    // browser's switch. Command line only; the status bar's Full access ·
+    // Off or on (`[terminal] agent_access`, else Text only). Command line
+    // only; the status bar's Full access ·
     // Text only · Off run `terminal_access_*` (`ACCESS_COMMANDS`).
     id: "toggle_terminal_agents",
     label: "エージェントのターミナル操作のオン/オフを切り替える",
@@ -1050,13 +1034,39 @@ export const COMMANDS: readonly CommandDefinition[] = [
     defaultKeys: [...browserKey("0"), ...browserKey(")")],
   },
   {
-    // The person's Chrome or Edge cookies into DevHub's kept profile, for
-    // the sites they pick (`main/browser/cookieImport.ts`). Command line
+    // The person's Chrome or Edge cookies into DevHub's kept profile, and
+    // its saved passwords into DevHub's login entries (`devhub://web`), each
+    // for the sites the person picks it for (`main/browser/cookieImport.ts`). Command line
     // only, run once in a while; the `devhub` CLI refuses it, so no Agent
     // runs it.
-    id: "import_browser_cookies",
-    label: "Chrome / Edge から Cookie を取り込む…",
-    english: "Import Cookies from Chrome or Edge…",
+    id: "import_from_browser",
+    label: "Chrome / Edge から Cookie とパスワードを取り込む…",
+    english: "Import Cookies and Passwords from Chrome or Edge…",
+    needs: "nothing",
+    category: "DevHub",
+    defaultKeys: [],
+  },
+  {
+    // What `pbpaste | devhub --tell secrets set <reference>` does, from the
+    // window: asks the reference (`devhub://…`) and stores the clipboard's
+    // text there (`main/secrets/secretStore.ts`, `storeSecret`). The value
+    // is never typed into or shown by DevHub. Command line only; the
+    // `devhub` CLI's `run` refuses it, so no Agent runs it.
+    id: "save_clipboard_as_secret",
+    label: SAVE_CLIPBOARD_AS_SECRET,
+    english: "Save Clipboard as Secret…",
+    needs: "nothing",
+    category: "DevHub",
+    defaultKeys: [],
+  },
+  {
+    // `devhub --tell secrets migrate` from the window
+    // (`main/secrets/migrate.ts`): the store's and the settings file's old
+    // forms moved to references, said in a notice. Command line only; the
+    // `devhub` CLI's `run` refuses it, so no Agent runs it.
+    id: "migrate_secrets",
+    label: MIGRATE_SECRETS,
+    english: "Move Secrets to References",
     needs: "nothing",
     category: "DevHub",
     defaultKeys: [],
@@ -1371,6 +1381,27 @@ export const COMMANDS: readonly CommandDefinition[] = [
     id: "open_log",
     label: "ログを開く",
     english: "Open Log",
+    needs: "nothing",
+    category: "DevHub",
+    defaultKeys: [],
+  },
+  {
+    // macOS's System Settings at Privacy & Security ▸ Files and Folders,
+    // where DevHub's access to Desktop, Documents, Downloads, iCloud Drive
+    // and volumes is switched (`model/macPrivacy.ts`): the button of the
+    // notice of a refusal. Command line only: see `LINE_ONLY_COMMANDS`.
+    id: "open_files_privacy_settings",
+    label: "macOS の「ファイルとフォルダ」設定を開く",
+    english: "Open Files and Folders Privacy Settings",
+    needs: "nothing",
+    category: "DevHub",
+    defaultKeys: [],
+  },
+  {
+    // The same at Full Disk Access, for the places only it opens.
+    id: "open_full_disk_access_settings",
+    label: "macOS の「フルディスクアクセス」設定を開く",
+    english: "Open Full Disk Access Settings",
     needs: "nothing",
     category: "DevHub",
     defaultKeys: [],
@@ -1743,6 +1774,8 @@ export const LINE_ONLY_COMMANDS: ReadonlySet<CommandId> = new Set([
   "focus_status_bar",
   "show_terminal",
   "open_log",
+  "open_files_privacy_settings",
+  "open_full_disk_access_settings",
   "open_recently_closed",
   "preview_color_theme",
   "open_task_manager",
@@ -1756,12 +1789,12 @@ export const LINE_ONLY_COMMANDS: ReadonlySet<CommandId> = new Set([
   "orchestrator_mode",
   "orchestrator_restart",
   "orchestrator_clean_restart",
-  "toggle_browser_agents",
-  "toggle_browser_file_sending",
   "toggle_terminal_agents",
   ...ACCESS_COMMANDS.map((one) => one.id),
   "browser_new_full_session_tab",
-  "import_browser_cookies",
+  "import_from_browser",
+  "save_clipboard_as_secret",
+  "migrate_secrets",
   "attach_container",
   "detach_container",
   "reopen_in_container",

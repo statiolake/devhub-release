@@ -8,6 +8,7 @@ import type {
 } from "./conversation.js";
 import { TerminalPanes } from "./terminalActivity.js";
 import { isFollowedKind } from "./sessionNames.js";
+import { SAVE_CLIPBOARD_AS_SECRET, secretRefProblem } from "./secretRef.js";
 
 /**
  * Pure DevHub domain values and lifecycle rules.
@@ -854,8 +855,8 @@ export function secretArguments(args: readonly string[]): SecretArgument[] {
 /**
  * What of a profile carries a key as plain text: a variable named like one
  * with a value (an empty one only takes an inherited key away), and an
- * argument that gives one. Both belong in DevHub's secret store, named in the
- * profile's `secrets`.
+ * argument that gives one. Both belong in DevHub's secret store, named by a
+ * reference in the profile's `secret_env`.
  */
 export function plaintextSecrets(profile: {
   readonly env: Iterable<readonly [string, string]>;
@@ -927,7 +928,7 @@ export function secretRuleSentence(): string {
   const not = Object.entries(endings).flatMap(([ending, before]) =>
     before.map((word) => `${word}_${ending}`),
   );
-  return `DevHub takes for a key a variable with a value whose name, in any letter case, ends in ${inWords(ends, "or")} (but not ${inWords(not, "or")}), is one of those words alone (such as ${Object.keys(endings)[0]!}), or is ${inWords(names, "or")}, and the argument ${inWords(SECRET_ARGUMENT_FLAGS, "or")}. A name in camelCase or run together (openaiApiKey, MYAPIKEY) is not seen as a key's, so keep every key in secrets.`;
+  return `DevHub takes for a key a variable with a value whose name, in any letter case, ends in ${inWords(ends, "or")} (but not ${inWords(not, "or")}), is one of those words alone (such as ${Object.keys(endings)[0]!}), or is ${inWords(names, "or")}, and the argument ${inWords(SECRET_ARGUMENT_FLAGS, "or")}. A name in camelCase or run together (openaiApiKey, MYAPIKEY) is not seen as a key's, so keep every key in secret_env.`;
 }
 
 /**
@@ -945,10 +946,15 @@ export function plaintextSecretsProblem(
     ...found.arguments.map((each) => `the argument ${each.flag}`),
   ];
   if (named.length === 0) return undefined;
-  if (owner.id === ORCHESTRATOR_LAUNCH_ID) {
-    return `[orchestrator] env gives a key as plain text (${named.join(", ")}), so DevHub will not start the orchestrator's sessions. Take it out of [orchestrator] env in settings.toml: the orchestrator's Claude Code signs in as it does anywhere else. ${secretRuleSentence()}`;
-  }
-  return `The profile ${owner.displayName} gives a key as plain text (${named.join(", ")}), so DevHub will not start it. Keep the key in DevHub's secret store (pbpaste | devhub --tell secrets set <name>) and name it in the profile's secrets in settings.toml: secrets = { CURSOR_API_KEY = "<name>" }. ${secretRuleSentence()}`;
+  const where =
+    owner.id === ORCHESTRATOR_LAUNCH_ID
+      ? "[orchestrator]"
+      : `プロファイル ${owner.displayName} ([[agent_profiles]])`;
+  const what =
+    owner.id === ORCHESTRATOR_LAUNCH_ID
+      ? "Orchestrator のセッション"
+      : `プロファイル ${owner.displayName}`;
+  return `${where} がキーを平文で渡している (${named.join(", ")}) ため、DevHub は${what}を始めませんでした。平文のキーは設定ファイルにも起動のコマンドラインにも残ります。キーは DevHub の保存先に入れ (キーをコピーし、コマンドラインの「${SAVE_CLIPBOARD_AS_SECRET}」で devhub://local/<名前> に保存)、settings.toml の ${where} で env から secret_env に移して参照で書いてください: secret_env = { GITHUB_TOKEN = "devhub://local/github-token" }。引数で渡しているキーは、その CLI が読む変数で secret_env に書きます。${secretRuleSentence()}`;
 }
 
 /**
@@ -1020,13 +1026,6 @@ export function unmaskPlaintext(
   return { env: restored, args: out };
 }
 
-/** A name in DevHub's secret store: `anthropic-api-key` (lower case, digits, `.`, `_`, `-`; at most 64). */
-export const SECRET_NAME = /^[a-z0-9][a-z0-9._-]{0,63}$/u;
-
-export function isSecretName(name: string): boolean {
-  return SECRET_NAME.test(name);
-}
-
 /**
  * A user-configured profile snapshot. An Agent keeps a copy at launch so later
  * profile edits do not mutate an already-running session.
@@ -1058,11 +1057,12 @@ export class AgentProfile {
      */
     readonly chosenModel: string | undefined,
     /**
-     * Variables whose values are in DevHub's secret store, each by the
-     * store's name (`[[agent_profiles]] secrets`). Names only: the value is
-     * read by the launch itself, never kept here.
+     * Variables whose values are secrets, each by its reference
+     * (`[[agent_profiles]] secret_env`, `model/secretRef.ts`). References
+     * only: the value is resolved at each start (`profileProcess`), never
+     * kept here.
      */
-    readonly secrets: ReadonlyMap<string, string>,
+    readonly secretEnv: ReadonlyMap<string, string>,
     /**
      * `[[agent_profiles]] bare`: a GUI session with no tools and the least
      * of a system prompt, none of DevHub's additions
@@ -1080,7 +1080,7 @@ export class AgentProfile {
     env: ReadonlyMap<string, string> = new Map(),
     presentation: AgentPresentation = "tui",
     chosenModel?: string,
-    secrets: ReadonlyMap<string, string> = new Map(),
+    secretEnv: ReadonlyMap<string, string> = new Map(),
     bare = false,
   ): AgentProfile {
     if (!validDisplayName(displayName)) {
@@ -1104,9 +1104,11 @@ export class AgentProfile {
         ([key, value]) =>
           key.length === 0 || key.includes("\0") || value.includes("\0"),
       ) ||
-      [...secrets].some(
-        ([key, name]) =>
-          !isEnvironmentName(key) || !isSecretName(name) || env.has(key),
+      [...secretEnv].some(
+        ([key, ref]) =>
+          !isEnvironmentName(key) ||
+          secretRefProblem(ref) !== undefined ||
+          env.has(key),
       )
     ) {
       throw invalid(DomainErrorCode.InvalidProfile);
@@ -1120,7 +1122,9 @@ export class AgentProfile {
       new Map([...env].sort(([left], [right]) => (left < right ? -1 : 1))),
       presentation,
       chosenModel,
-      new Map([...secrets].sort(([left], [right]) => (left < right ? -1 : 1))),
+      new Map(
+        [...secretEnv].sort(([left], [right]) => (left < right ? -1 : 1)),
+      ),
       bare,
     );
   }
@@ -1136,7 +1140,7 @@ export class AgentProfile {
       this.env,
       this.presentation,
       this.chosenModel,
-      this.secrets,
+      this.secretEnv,
       this.bare,
     );
   }
@@ -1152,14 +1156,16 @@ export class AgentProfile {
       this.bare !== other.bare ||
       this.args.length !== other.args.length ||
       this.env.size !== other.env.size ||
-      this.secrets.size !== other.secrets.size
+      this.secretEnv.size !== other.secretEnv.size
     ) {
       return false;
     }
     return (
       this.args.every((argument, index) => argument === other.args[index]) &&
       [...this.env].every(([key, value]) => other.env.get(key) === value) &&
-      [...this.secrets].every(([key, name]) => other.secrets.get(key) === name)
+      [...this.secretEnv].every(
+        ([key, ref]) => other.secretEnv.get(key) === ref,
+      )
     );
   }
 }

@@ -42,6 +42,7 @@ export function testConfig(
       model: undefined,
       effort: undefined,
       env: {},
+      secretEnv: {},
       purposes: {},
       usageLimitPercent: 90,
       eventPrompt:
@@ -67,19 +68,20 @@ export function testConfig(
     editor: { settings: {}, languages: {}, languageServers: {} },
     extensions: {},
     voice: { enabled: false, model: "small" },
-    browser: { mode: "off" },
+    browser: { agentAccess: [] },
     web: { enabled: false, host: "127.0.0.1", port: 8787 },
     claude: {
       api_switch: false,
       api_before_extra_usage: true,
       api_switch_weekly_percent: 100,
       api_switch_five_hour: "ask",
-      api_key_secret: undefined,
-      api_key_env: undefined,
       api_monthly_limit_usd: 0,
       accounts: [],
       api_keys: [],
     },
+    secrets: { forAgents: [], rememberUntilQuit: [], agentAccess: [] },
+    credentials: { sources: ["devhub://web"] },
+    ssh: { keys: [], agent: undefined },
     agents: {
       resumeAfterLimit: true,
       resumeAfterLimitMessage: "続けて",
@@ -94,6 +96,7 @@ export function testConfig(
     runtimes: {
       shell: "/bin/zsh",
       git: "git",
+      op: "op",
       tmuxSocketName: "devhub",
       tmuxArgs: [],
     },
@@ -145,6 +148,7 @@ export function testSnapshot(
       resolved: {
         shell: RESOLVED,
         git: RESOLVED,
+        op: RESOLVED,
         tmux: RESOLVED,
       },
       effective: config.runtimes,
@@ -165,6 +169,7 @@ export function testSnapshot(
       health: "healthy",
       recentCodes: [],
     },
+    leftOut: [],
   };
 }
 

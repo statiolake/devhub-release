@@ -70,7 +70,6 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from owned_process import Session  # noqa: E402
-from product_metadata import bundled_tools_release, bundles_openssh  # noqa: E402
 
 
 def probe(socket_path: Path, deadline: float) -> dict:
@@ -245,18 +244,12 @@ def check_app_layout(app_dir: Path, platform_name: str) -> list[str]:
 		faults.append("out/tmux/terminfo is missing: the bundled tmux's build is incomplete")
 	product_file = app_dir / "product.json"
 	product = json.loads(product_file.read_text()) if product_file.is_file() else {}
-	if bundles_openssh(product):
-		if not os.access(app_dir / "out" / "openssh" / "bin" / "ssh", os.X_OK):
-			faults.append("out/openssh/bin/ssh is missing or not executable: no SSH Workspace can connect")
-		if not os.access(app_dir / "out" / "openssh" / "libexec" / "ssh-pkcs11-helper", os.X_OK):
-			faults.append(
-				"out/openssh/libexec/ssh-pkcs11-helper is missing or not executable: "
-				"a PKCS#11 key would reach the system's helper"
-			)
-	elif (app_dir / "out" / "openssh").exists():
+	if not os.access(app_dir / "out" / "openssh" / "bin" / "ssh", os.X_OK):
+		faults.append("out/openssh/bin/ssh is missing or not executable: no SSH Workspace can connect")
+	if not os.access(app_dir / "out" / "openssh" / "libexec" / "ssh-pkcs11-helper", os.X_OK):
 		faults.append(
-			f"out/openssh is there, but product.json declares tools-{bundled_tools_release(product)}, "
-			"which has none: the build is not what it says"
+			"out/openssh/libexec/ssh-pkcs11-helper is missing or not executable: "
+			"a PKCS#11 key would reach the system's helper"
 		)
 	if not product.get("commit"):
 		faults.append("product.json states no commit: the app cannot say which DevHub it is")
@@ -423,13 +416,6 @@ def exercise_ssh(app_dir: Path) -> str | None:
 	The ssh every SSH Workspace runs (`main/runtime/bundledSsh.ts`): the
 	pinned OpenSSH, which answers on stderr, running from inside the app."""
 	product = json.loads((app_dir / "product.json").read_text())
-	if not bundles_openssh(product):
-		# Declared: SSH Workspaces fail, saying so (`bundledSsh.ts`).
-		print(
-			f"    no bundled ssh: product.json declares tools-{bundled_tools_release(product)}, "
-			"which has no OpenSSH; SSH Workspaces refuse to run"
-		)
-		return None
 	pinned = product.get("opensshVersion")
 	try:
 		result = subprocess.run(

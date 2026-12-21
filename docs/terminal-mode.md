@@ -112,7 +112,7 @@ Every tmux DevHub starts or runs is its own: tmux 3.7c
 (`product.json`'s `tmuxVersion`), built by `scripts/build_tmux.py` and never
 looked up on the PATH (`main/terminal/bundledTmux.ts`). Here it
 is inside the app (`out/tmux`, unpacked by `build:binaries` from DevHub's
-tools release: the static Linux build, or the darwin-arm64 build on a Mac,
+tools build: the static Linux build, or the darwin-arm64 build on a Mac,
 which packaging signs); on an SSH host it is the same build delivered under
 `~/.devhub-server/tmux/<version>` (`docs/remote-ssh.md`). The server, every
 command sent to it, the machine's control client and the `devhub --tell`

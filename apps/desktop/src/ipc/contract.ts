@@ -51,7 +51,7 @@ import type {
 import type { VoiceApi, VoiceConsentWire } from "./voice.js";
 import type { ConversationEvent } from "../model/conversation.js";
 import type { TrustAnswerWire, TrustReviewWire } from "./trust.js";
-import type { CookieSiteRow } from "../model/cookieSites.js";
+import type { CookieSiteRow, ImportChoice } from "../model/cookieSites.js";
 import type {
 	AgentAccessChangeWire,
 	AgentLaunchWire,
@@ -552,6 +552,11 @@ export interface RegisterKeyWire {
 	/** Where the key is made: "Console > Settings > API keys". */
 	readonly console: string;
 	readonly consoleUrl: string;
+	/**
+	 * The line to add under `[claude]` of the settings when `api_keys` names
+	 * no key yet: without it the stored key is not used.
+	 */
+	readonly setting?: string;
 }
 
 /**
@@ -698,6 +703,11 @@ export interface EscalationWire {
 		readonly at: number;
 		readonly options?: readonly string[];
 	};
+	/**
+	 * Raised with `--no-visual-appropriate`: its raiser judged that no
+	 * screenshot or diagram could help explain it (`model/escalationVisuals.ts`).
+	 */
+	readonly noVisualAppropriate?: true;
 	readonly answer?: {
 		readonly markdown: string;
 		readonly at: number;
@@ -1815,7 +1825,8 @@ export interface BrowserTabRef {
  * over everything the document draws; so while something of the
  * document's floats (a picker, a popover, a menu, a site's question: its
  * float layer shows anything, `shell/window/floats.ts`), every page is
- * shown as a still of itself in the document instead (`show`).
+ * covered (`show`): its view hidden at once, and the document draws a
+ * still of it in its place, or a plain surface until the still comes.
  */
 export interface BrowserPlacesWire {
 	readonly pages: readonly BrowserPlaceWire[];
@@ -1828,16 +1839,18 @@ export interface BrowserPlaceWire {
 	readonly rect: PaneRect;
 	/**
 	 * `live`: nothing of the document's is over it, and its view is there.
-	 * `still`: something is; its view stays until its still is drawn.
-	 * `picture`: its still is drawn in its place, and its view is not.
+	 * `covered`: something is; its view is hidden, whether or not its
+	 * still has come (`main/browser/tabViews.ts`, rule f).
 	 */
-	readonly show: "live" | "still" | "picture";
+	readonly show: "live" | "covered";
 }
 
-/** A browser page's still, taken for its place (`BrowserPlaceWire.show`). */
+/** A covered browser page's still (`BrowserPlaceWire.show`). */
 export interface BrowserStillWire {
 	readonly workspaceId: string;
 	readonly tab: number;
+	/** The place it was taken for (`BrowserPlaceWire.rect`): drawn only there. */
+	readonly rect: PaneRect;
 	/** The picture, as a `data:` URL, at the device's pixels. */
 	readonly url: string;
 }
@@ -3109,10 +3122,11 @@ export interface PickerBridge
 		checked: readonly TrustAnswerWire[],
 	): Promise<void>;
 	/**
-	 * Answer the cookie import's sheet (`cookie-import`): the sites to
-	 * import. Main closes the sheet; a site it did not offer is refused.
+	 * Answer the import's sheet (`cookie-import`): the sites whose cookies
+	 * and the sites whose passwords to import. Main closes the sheet; a site
+	 * it did not offer, or a kind a site has none of, is refused.
 	 */
-	answerCookieImport(importId: string, sites: readonly string[]): Promise<void>;
+	answerCookieImport(importId: string, choice: ImportChoice): Promise<void>;
 	/**
 	 * Stop the lookup a question is waiting for, and kill what it started.
 	 *
@@ -3239,9 +3253,11 @@ export interface ShellBridge
 	 * under a free name, never over a file; refused for a Workspace on
 	 * another machine, with why), or, with `canAttach`, attached as
 	 * pictures. Resolves to what was chosen and, for a copy, what it made.
+	 * No Workspace (a task with none open on this Mac): the copy is offered
+	 * unavailable, saying why.
 	 */
 	placeDroppedFiles(
-		workspaceId: string,
+		workspaceId: string | undefined,
 		paths: readonly string[],
 		canAttach: boolean,
 	): Promise<DropPlacementWire>;
@@ -3437,6 +3453,12 @@ export interface BrowserTabWire {
 	readonly actor?: string;
 	/** Why its page shows nothing: the pane draws this, with a reload, in the page's place. */
 	readonly problem?: BrowserPageProblemWire;
+	/**
+	 * Kept from the last run and not loaded yet (#389): `url` and `title`
+	 * are as they were kept, and the pane says so in the page's place. It
+	 * loads once it is shown.
+	 */
+	readonly unloaded?: true;
 }
 
 /**
@@ -3460,12 +3482,15 @@ export type BrowserPageProblemWire =
 			readonly reason: string;
 	  };
 
+/**
+ * A page's downloads, asked of the person as a site's permission
+ * (`main/browser/session.ts`): the permission's name in a prompt, and
+ * where what they said for good is kept.
+ */
+export const DOWNLOAD_PERMISSION = "download";
+
 /** A Workspace's browser, as its page host's toolbar draws it. */
 export interface BrowserChromeWire {
-	/** What this Workspace's Agents may do with the browser: the status bar's Full · Secret Only · Off while a browser pane has the keys (`[browser] mode` is the default; Off at every start unless it says otherwise). The person is never held to it. */
-	readonly mode: "full" | "secret" | "off";
-	/** Whether a file an Agent names for a page is the person's to approve each time, or sent from inside the Workspace's folder (`model/browserFiles.ts`): 「送る前に確かめる」 at every start. */
-	readonly fileSending: "ask" | "agent";
 	/** Who has it: an Agent, or the person (they took over, or were asked). */
 	readonly holder: "agent" | "person";
 	/**
@@ -3490,24 +3515,56 @@ export interface BrowserChromeWire {
 	readonly loading: boolean;
 	readonly canGoBack: boolean;
 	readonly canGoForward: boolean;
-	/** A question a page asked, for the person only. */
+	/** A question a page asked, for the person only (`DOWNLOAD_PERMISSION` among them). */
 	readonly prompt?:
 		| {
 				readonly id: number;
 				readonly kind: "permission";
+				/** The site; empty for a download whose page is on no site. */
 				readonly origin: string;
 				readonly permission: string;
+				/** A download's file name (`permission` "download"). */
+				readonly file?: string;
+				/**
+				 * Whether an answer for good is kept: a site of the kept
+				 * profile. Elsewhere (a secret container, an incognito tab,
+				 * a local folder, a page on no site) only this once is asked.
+				 */
+				readonly keepable: boolean;
 		  }
-		| { readonly id: number; readonly kind: "external"; readonly url: string };
+		| { readonly id: number; readonly kind: "external"; readonly url: string }
+		| BrowserDialogPromptWire;
 	readonly downloads: readonly {
 		readonly id: number;
 		readonly name: string;
 		readonly state: "progressing" | "completed" | "cancelled" | "interrupted";
 		readonly received: number;
 		readonly total: number;
+		/** Paused while the person is asked whether the site may download. */
+		readonly waiting?: true;
 	}[];
 	/** The person's comments on elements of the pages, waiting to be sent (`docs/browser.md`, "Comments on a page"). */
 	readonly comments?: BrowserCommentsWire;
+}
+
+/**
+ * A page's JavaScript dialog (`alert`, `confirm`, `prompt`) or its ask to
+ * stay as it is left (`beforeunload`), as the pane's question
+ * (`main/browser/pageDialogs.ts`): never a native box. Answered here by the
+ * person, or by the Agent whose page it is, whichever comes first.
+ */
+export interface BrowserDialogPromptWire {
+	readonly id: number;
+	readonly kind: "dialog";
+	readonly dialogType: "alert" | "confirm" | "prompt" | "beforeunload";
+	/** The site that asks. */
+	readonly origin: string;
+	/** The page's words (empty for `beforeunload`). */
+	readonly message: string;
+	/** A prompt's field at first. */
+	readonly defaultText?: string;
+	/** The Agent whose page it is, by name: it may answer it too. */
+	readonly agent?: string;
 }
 
 /** The comments drawer under the toolbar. */
@@ -3638,6 +3695,8 @@ export type PageHostAction =
 			readonly id: number;
 			readonly allow: boolean;
 			readonly remember: boolean;
+			/** A page's prompt dialog: what the person typed. */
+			readonly text?: string;
 	  }
 	| { readonly kind: "show-download"; readonly id: number }
 	| { readonly kind: "focus-page" }
@@ -5178,10 +5237,11 @@ export type ModalRequest =
 	 */
 	| { readonly kind: "trust-review"; readonly review: TrustReviewWire }
 	/**
-	 * Which sites' cookies to import from the person's Chrome or Edge
-	 * (`main/browser/cookieImport.ts`): the store's sites and how many
-	 * cookies each has, never a value. The page answers with
-	 * `answerCookieImport`; any other close imports nothing.
+	 * Which sites' cookies and which sites' saved passwords to import from
+	 * the person's Chrome or Edge (`main/browser/cookieImport.ts`): the
+	 * stores' sites and how many cookies and passwords each has, never a
+	 * value. The page
+	 * answers with `answerCookieImport`; any other close imports nothing.
 	 */
 	| {
 			readonly kind: "cookie-import";
@@ -5189,6 +5249,8 @@ export type ModalRequest =
 			/** The browser and profile read: `Google Chrome（仕事）`. */
 			readonly source: string;
 			readonly sites: readonly CookieSiteRow[];
+			/** What the operating system will ask before the values are read (the Keychain on macOS). */
+			readonly keyNote: string;
 	  }
 	| {
 			readonly kind: "close-confirmation";

@@ -9,7 +9,9 @@
  * worktree to be removed refuses the plain deletion: the only way on is
  * the forced choice, which names what is lost.
  *
- * Pure, so what the person is asked is tested without a dialog.
+ * Asked in the window's quick pick (`docs/native-picker.md`), the row that
+ * keeps everything first, so Return on the question as it opens deletes
+ * nothing. Pure, so what the person is asked is tested without a window.
  */
 
 /** A worktree of the task, as read now. */
@@ -34,17 +36,25 @@ export interface DeletionAsk {
 	readonly kept: readonly { readonly root: string; readonly why: string }[];
 }
 
-/** What the confirm says, and which of its buttons does what. */
+/** One answer of the question, in the quick pick's terms. */
+export interface DeletionRow {
+	readonly label: string;
+	readonly english: string;
+}
+
+/** What the confirm says, and which of its rows does what. */
 export interface DeletionConfirm {
 	readonly message: string;
 	readonly detail: string;
-	readonly buttons: readonly string[];
-	/** The button that deletes; every other one cancels. */
+	/** Its rows, the one that keeps everything first. */
+	readonly rows: readonly DeletionRow[];
+	/** The row that deletes; every other answer (Escape too) cancels. */
 	readonly deleteId: number;
-	readonly cancelId: number;
-	/** The deleting button discards what is left in the worktrees. */
+	/** The deleting row discards what is left in the worktrees. */
 	readonly discards: boolean;
 }
+
+const CANCEL_ROW: DeletionRow = { label: "キャンセル", english: "Cancel" };
 
 /** Whether a worktree holds anything a removal would lose or leave behind. */
 export function holdsWork(worktree: {
@@ -116,9 +126,11 @@ export function deletionConfirm(ask: DeletionAsk): DeletionConfirm {
 				? `${name} とワークツリーを削除しますか？`
 				: `${name} を削除しますか？`,
 			detail: lines.join("\n"),
-			buttons: ["キャンセル", "変更を破棄して削除"],
+			rows: [
+				CANCEL_ROW,
+				{ label: "変更を破棄して削除", english: "Discard Changes and Delete" },
+			],
 			deleteId: 1,
-			cancelId: 0,
 			discards: true,
 		};
 	}
@@ -127,9 +139,8 @@ export function deletionConfirm(ask: DeletionAsk): DeletionConfirm {
 			? `${name} とワークツリーを削除しますか？`
 			: `${name} を削除しますか？`,
 		detail: lines.join("\n"),
-		buttons: ["削除", "キャンセル"],
-		deleteId: 0,
-		cancelId: 1,
+		rows: [CANCEL_ROW, { label: "削除", english: "Delete" }],
+		deleteId: 1,
 		discards: false,
 	};
 }

@@ -118,8 +118,8 @@ export interface TaskManagerApi {
 	snapshot(): Promise<TaskSnapshotWire>;
 	stopAgent(agentId: string): Promise<void>;
 	reveal(target: TaskRevealWire): Promise<void>;
-	/** Asks first, natively; `false` when the person said no. */
-	kill(pid: number): Promise<boolean>;
+	/** End a process the person confirmed in the window's own dialog. */
+	kill(pid: number): Promise<void>;
 	/** The table as text, on the clipboard. */
 	copy(): Promise<void>;
 	close(): Promise<void>;

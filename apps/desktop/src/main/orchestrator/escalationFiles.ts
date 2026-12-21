@@ -20,6 +20,7 @@
 import { copyFileSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, join, resolve, sep } from "node:path";
+import { codeRanges, IMAGE } from "../../model/escalationVisuals.js";
 
 /** A file and a body's files, at most. */
 export const MAX_FILE = 10 * 1024 * 1024;
@@ -60,10 +61,6 @@ export interface Imported {
 	readonly files: readonly { readonly from: string; readonly to: string }[];
 }
 
-/** `![alt](target "title")`, `#` before it or not. Not across lines. */
-export const IMAGE =
-	/(#?)!\[([^\]\n]*)\]\(\s*(<[^>\n]+>|[^\s)]+)(\s+"[^"\n]*")?\s*\)/gu;
-
 function isLocal(target: string): boolean {
 	return (
 		target !== "" &&
@@ -91,22 +88,6 @@ function realOrUndefined(path: string): string | undefined {
 	} catch {
 		return undefined;
 	}
-}
-
-/** The stretches of `markdown` that are code: fences and inline spans. */
-export function codeRanges(markdown: string): readonly [number, number][] {
-	const ranges: [number, number][] = [];
-	const fence =
-		/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[^\n]*$|(?![\s\S]))/gmu;
-	for (const match of markdown.matchAll(fence))
-		ranges.push([match.index, match.index + match[0].length]);
-	const inline = /(`+)(?!`)[\s\S]*?(?<!`)\1(?!`)/gu;
-	for (const match of markdown.matchAll(inline)) {
-		const at = match.index;
-		if (!ranges.some(([from, to]) => at >= from && at < to))
-			ranges.push([at, at + match[0].length]);
-	}
-	return ranges;
 }
 
 /** A name for the copy: its index, and the original's name made safe. */

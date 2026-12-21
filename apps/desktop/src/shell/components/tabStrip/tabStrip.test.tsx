@@ -196,6 +196,19 @@ describe("the strip's new-tab button", () => {
     ).toBe(true);
   });
 
+  it("the empty page's way on is the prefix's c too, named with its keys: no second offer of its own", () => {
+    const owner = readFileSync(join(SRC, "shell/pane/PaneApp.tsx"), "utf8");
+    const empty = owner.slice(owner.indexOf('title="何も開いていません"'));
+    const offer = empty.slice(0, empty.indexOf("/>"));
+    expect(offer).toContain(
+      '["pane", ...paneKeyWords("c")],\n                  keys,',
+    );
+    expect(
+      /run: \(\) => \{\s*act\(paneKeyWords\("c"\)\);\s*\}/u.test(offer),
+    ).toBe(true);
+    expect(offer).not.toContain('act(["tab", "new"])');
+  });
+
   it("a tab's close is the line the prefix's X runs, on the tab pressed", () => {
     expect(paneKeyWords("X")).toEqual(["close", "focused", "--scope", "tab"]);
     const owner = readFileSync(join(SRC, "shell/pane/PaneApp.tsx"), "utf8");

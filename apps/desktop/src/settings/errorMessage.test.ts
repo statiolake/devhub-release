@@ -23,6 +23,7 @@ import {
 import {
   errorMessage,
   fileDiagnosticMessage,
+  leftOutMessage,
   ruleMessage,
 } from "./errorMessage";
 
@@ -62,6 +63,7 @@ const CODES: readonly SettingsDiagnosticCodeWire[] = [
   "invalid_profile_kind",
   "invalid_environment_key",
   "invalid_profile_secret",
+  "invalid_ssh",
   "plaintext_secret",
   "conflict",
   "serialization",
@@ -117,9 +119,30 @@ describe("a refused save", () => {
       hint,
     });
     expect(message).toBe(
-      `${SETTINGS_FILE_NAME} に読み取れない問題があるため、最後に解析できた版で動作しています。${ruleMessage("retired_key")}${hint}（retired_key）`,
+      `${SETTINGS_FILE_NAME} を読み取れないため、この起動で最後に読み取れた版（なければデフォルト）で動作しています。ファイルは書き換えません。${ruleMessage("retired_key")}${hint}（retired_key）`,
     );
     expect(message.split('extensions."me/a".page')).toHaveLength(2);
+  });
+
+  it("says each entry left out, with its rule, where, and what it costs, and that the rest is in use", () => {
+    const message = leftOutMessage([
+      { code: "unknown_key", path: "general.colour" },
+      {
+        code: "invalid_profile_kind",
+        path: "agent_profiles[1].kind",
+        entry: "agent_profiles[1]",
+      },
+    ]);
+    expect(message).toContain(
+      "次の項目は読み取れないため使わず、ほかの設定で動作しています。",
+    );
+    expect(message).toContain(
+      `general.colour: ${ruleMessage("unknown_key")}（unknown_key, general.colour）`,
+    );
+    expect(message).toContain(
+      "agent_profiles[1].kind（agent_profiles[1] ごと）:",
+    );
+    expect(message).toContain("保存するとこれらの項目が消えるため");
   });
 
   it("names the position when the diagnostic is about the file, not a field", () => {

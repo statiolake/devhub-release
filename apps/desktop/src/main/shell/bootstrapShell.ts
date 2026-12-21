@@ -215,6 +215,58 @@ export async function bootstrapShell(
 	shellWindowIfCreated()?.onWindowFocusChanged((focused) => {
 		controller.windowFocusChanged(focused);
 	});
+	// The extensions, before any page is loaded: an Editor page's extension
+	// hosts ask main for their servers (`host/configuration`) the moment they
+	// start, and ask only once, so what answers them must be there first —
+	// a host answered "not yet" would have no language servers until DevHub
+	// is restarted. After the runtimes, whose login environment `gh` runs
+	// in. Ordering is the fix, as for the window above.
+	const extensionsRoot = join(userDataPath, "extensions");
+	let extensionLock: ExtensionLock | undefined;
+	const lock = (): ExtensionLock =>
+		(extensionLock ??= new ExtensionLock(join(extensionsRoot, "lock.json")));
+	// Nothing is installed, updated or asked about at start: Settings ▸
+	// Extensions lists each configured extension with its Install, Allow
+	// and Retry (and opens itself when they differ from the settings, below),
+	// and a press there is the only way one starts to run.
+	const extensionService = new ExtensionService({
+		root: extensionsRoot,
+		lock,
+		gh: runGhProgram(controller.launchEnvironmentValue()),
+		config: () => settings.config.extensions,
+		info: (repository) => controller.extensionInfo(repository),
+		retry: (repository) => controller.retryExtension(repository),
+		changed: () => {
+			controller.extensionsInstalled();
+		},
+	});
+	controller.setExtensionService(extensionService);
+	const extensionLog = (line: string): void =>
+		console.warn(`[extensions] ${line}`);
+	const userCommands = new UserCommands({
+		configDirectory: activeProfile().configDirectory,
+		directory: join(userDataPath, "user-commands"),
+		said: (why) => {
+			controller.extensionNotRunning(USER_COMMANDS_REPOSITORY, why);
+		},
+	});
+	controller.setRunningExtensions(
+		new RunningExtensions({
+			root: extensionsRoot,
+			lock,
+			config: () => settings.config.extensions,
+			localId: localRuntime().id,
+			log: extensionLog,
+			said: (repository, why) =>
+				controller.extensionNotRunning(repository, why),
+			user: () => userCommands.extension(),
+		}),
+	);
+	// The person's commands follow their file as settings.toml does.
+	watchSettingsFile(userCommands.file, () => {
+		controller.extensionsInstalled();
+		return Promise.resolve();
+	});
 	openShellPage();
 	startupTrace("main:pages-opened");
 
@@ -368,52 +420,6 @@ export async function bootstrapShell(
 		});
 	});
 
-	const extensionsRoot = join(userDataPath, "extensions");
-	let extensionLock: ExtensionLock | undefined;
-	const lock = (): ExtensionLock =>
-		(extensionLock ??= new ExtensionLock(join(extensionsRoot, "lock.json")));
-	// Nothing is installed, updated or asked about at start: Settings ▸
-	// Extensions lists each configured extension with its Install, Allow
-	// and Retry (and opens itself when they differ from the settings, below),
-	// and a press there is the only way one starts to run.
-	const extensionService = new ExtensionService({
-		root: extensionsRoot,
-		lock,
-		gh: runGhProgram(controller.launchEnvironmentValue()),
-		config: () => settings.config.extensions,
-		info: (repository) => controller.extensionInfo(repository),
-		retry: (repository) => controller.retryExtension(repository),
-		changed: () => {
-			controller.extensionsInstalled();
-		},
-	});
-	controller.setExtensionService(extensionService);
-	const extensionLog = (line: string): void =>
-		console.warn(`[extensions] ${line}`);
-	const userCommands = new UserCommands({
-		configDirectory: activeProfile().configDirectory,
-		directory: join(userDataPath, "user-commands"),
-		said: (why) => {
-			controller.extensionNotRunning(USER_COMMANDS_REPOSITORY, why);
-		},
-	});
-	controller.setRunningExtensions(
-		new RunningExtensions({
-			root: extensionsRoot,
-			lock,
-			config: () => settings.config.extensions,
-			localId: localRuntime().id,
-			log: extensionLog,
-			said: (repository, why) =>
-				controller.extensionNotRunning(repository, why),
-			user: () => userCommands.extension(),
-		}),
-	);
-	// The person's commands follow their file as settings.toml does.
-	watchSettingsFile(userCommands.file, () => {
-		controller.extensionsInstalled();
-		return Promise.resolve();
-	});
 	installSettingsWindow({
 		settings,
 		logDirectory: logDirectoryFor(userDataPath),

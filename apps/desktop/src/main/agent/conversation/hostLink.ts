@@ -157,12 +157,14 @@ export interface RestartedCli {
 	 */
 	readonly env?: Readonly<Record<string, string>>;
 	/**
-	 * The host's own environment is not this CLI's: its Agent was switched
-	 * to another profile since the host started (`restart_agent` with a
-	 * profile), whose variables and secrets (a `CLAUDE_CONFIG_DIR`, a key)
-	 * the host does not have. Such a start is never made in place, where
-	 * the old profile's environment would stay: a host is started in its
-	 * place under this one's (`hostOn`, `ReplaceHost`).
+	 * The host's own environment is not this CLI's (`hostStart.ts`): its
+	 * Agent was switched to another profile or account since the host
+	 * started (`restart_agent` with a profile), whose variables and secrets
+	 * (a `CLAUDE_CONFIG_DIR`, a key) the host does not have, or the host was
+	 * started by an earlier DevHub, in that DevHub's environment (its PATH).
+	 * Such a start is never made in place, where the old environment would
+	 * stay: a host is started in its place under this one's (`hostOn`,
+	 * `ReplaceHost`).
 	 */
 	readonly freshHost?: true;
 }

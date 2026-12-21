@@ -7,7 +7,10 @@
  * does**. A call whose effect is drawn on the desktop (a sheet, a native
  * dialog, a file in the Editor) runs there all the same, and the page says
  * it happened on the desktop; no call on the list is refused because it came
- * from the phone (a command line is, unless it is a phone command: below). What is not on the list is what the window's pages ask about
+ * from the phone, but two: a command line, unless it is a phone command
+ * (below), and an Agent's goal (`conversation.command` of kind `goal`,
+ * `PHONE_GOAL_REFUSAL`) — the phone gains no capability the desktop added
+ * after it. What is not on the list is what the window's pages ask about
  * themselves (their layout, tooltips, pointer, focus), which the page
  * answers itself, and what has no carrier to the phone yet (a terminal,
  * dictation).
@@ -187,6 +190,8 @@ export async function runWebCall(
 		const [agentId, ...rest] = args;
 		if (typeof agentId !== "string" || agentId === "")
 			throw new CallRefused(400, "A conversation request names an Agent.");
+		if (call === "conversation.command" && isGoalCommand(rest[0]))
+			throw new CallRefused(403, PHONE_GOAL_REFUSAL);
 		const run = targets.conversationWork()?.get(work);
 		if (run === undefined)
 			throw new CallRefused(503, "DevHub はまだ起動中です。");
@@ -210,6 +215,23 @@ export async function runWebCall(
 		return targets.devhubLinkText(link, markdown === true);
 	}
 	throw new CallRefused(403, `${call} is not available on the phone.`);
+}
+
+/**
+ * An Agent's goal is set, paused, resumed and cleared on the desktop only:
+ * the phone's surface gains no capability, and the goal came after it
+ * (`docs/web-ui.md`, "What a phone may do"). Its ordinary messages are sent
+ * as before.
+ */
+export const PHONE_GOAL_REFUSAL =
+	"エージェントの目標 (/goal) の設定・一時停止・再開・取り消しはスマートフォンからはできません。デスクトップの DevHub で、そのエージェントの入力欄の /goal か、入力欄の上の目標のボタンから行ってください。ふつうのメッセージはスマートフォンからもこれまでどおり送れます。";
+
+function isGoalCommand(wire: unknown): boolean {
+	return (
+		typeof wire === "object" &&
+		wire !== null &&
+		(wire as { readonly kind?: unknown }).kind === "goal"
+	);
 }
 
 /** Every call the page may name, for the doc and the tests. */

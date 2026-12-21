@@ -1,9 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { KeyProbe, keyReadable } from "./apiKeySource.js";
-import {
-	FileSecretStore,
-	KeychainSecretStore,
-} from "../secrets/secretStore.js";
+import { KeyProbe } from "./apiKeySource.js";
 import type { AgentStatus } from "../../model/domain.js";
 import {
 	API_BILLING_RECORDS,
@@ -21,7 +17,9 @@ import {
 	windowsBelowSwitch,
 } from "./claudeBilling.js";
 
-const SOURCE: ApiKeySource = { kind: "env", name: "DEVHUB_TEST_API_KEY" };
+const SOURCE: ApiKeySource = apiKeySource([
+	"devhub://local/anthropic-api-key",
+])!;
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -65,7 +63,8 @@ function harness(
 			source: SOURCE,
 			apiBeforeExtraUsage: settings.before,
 			fiveHour: settings.fiveHour,
-			keyHint: "pbpaste | devhub --tell secrets set anthropic-api-key",
+			keyHint:
+				"pbpaste | devhub --tell secrets set devhub://local/anthropic-api-key",
 		}),
 		keyReadable: () => settings.key,
 		keyRefused: () => {
@@ -414,25 +413,16 @@ describe("Claude's two backends", () => {
 		expect(h.billing.billedAt("local", "s1", 1_000)).toBe(false);
 	});
 
-	it("names the secret store first, located by the platform's store", () => {
+	it("takes the first of [claude] api_keys as the key, by its reference", () => {
 		expect(
-			apiKeySource(
-				{ api_key_secret: "anthropic-api-key", api_key_env: "X" },
-				new KeychainSecretStore(async () => ({ code: 0, stdout: "" })),
-			),
-		).toEqual({ kind: "keychain", service: "devhub.anthropic-api-key" });
-		expect(
-			apiKeySource(
-				{ api_key_secret: "anthropic-api-key", api_key_env: undefined },
-				new FileSecretStore("/state/secrets"),
-			),
-		).toEqual({ kind: "file", path: "/state/secrets/anthropic-api-key" });
-		expect(
-			apiKeySource(
-				{ api_key_secret: undefined, api_key_env: "DEVHUB_KEY" },
-				new FileSecretStore("/state/secrets"),
-			),
-		).toEqual({ kind: "env", name: "DEVHUB_KEY" });
+			apiKeySource(["devhub://work/anthropic-api-key", "op://Private/A/k"]),
+		).toEqual({
+			scheme: "devhub",
+			namespace: "work",
+			name: "anthropic-api-key",
+			uri: "devhub://work/anthropic-api-key",
+		});
+		expect(apiKeySource([])).toBeUndefined();
 	});
 });
 
@@ -705,10 +695,10 @@ describe("no API key registered: the SDK backend is never chosen", () => {
 		expect(h.billing.exhausted()).toBe(false);
 		expect(h.notices).toHaveLength(1);
 		expect(h.notices[0]).toContain(
-			"Claude の API キーが登録されていない（$DEVHUB_TEST_API_KEY）ため、Claude エージェントはサブスクリプションのままです: リセットを待つか、Extra usage がオンならそれで続行します。 追加するには: pbpaste | devhub --tell secrets set anthropic-api-key",
+			"Claude の API キーが登録されていない（devhub://local/anthropic-api-key）ため、Claude エージェントはサブスクリプションのままです: リセットを待つか、Extra usage がオンならそれで続行します。 追加するには: pbpaste | devhub --tell secrets set devhub://local/anthropic-api-key",
 		);
 		expect(h.notices[0]).toContain(
-			"pbpaste | devhub --tell secrets set anthropic-api-key",
+			"pbpaste | devhub --tell secrets set devhub://local/anthropic-api-key",
 		);
 	});
 	it("does not switch at a 5-hour stop with auto, and says so once", async () => {
@@ -735,13 +725,13 @@ describe("no API key registered: the SDK backend is never chosen", () => {
 		await settle();
 		const ask = h.billing.askOf("a1");
 		expect(ask?.noKey).toEqual({
-			hint: "pbpaste | devhub --tell secrets set anthropic-api-key",
+			hint: "pbpaste | devhub --tell secrets set devhub://local/anthropic-api-key",
 		});
 		expect(() => h.billing.answer("a1", "api")).toThrow(/no Claude API key/);
 		expect(h.events).toEqual([]);
 		expect(h.notices).toHaveLength(1);
 		expect(h.notices[0]).toContain(
-			"Claude の API キーが登録されていない（$DEVHUB_TEST_API_KEY）ため、Claude エージェントはサブスクリプションのままです: リセットを待つか、Extra usage がオンならそれで続行します。 追加するには: pbpaste | devhub --tell secrets set anthropic-api-key",
+			"Claude の API キーが登録されていない（devhub://local/anthropic-api-key）ため、Claude エージェントはサブスクリプションのままです: リセットを待つか、Extra usage がオンならそれで続行します。 追加するには: pbpaste | devhub --tell secrets set devhub://local/anthropic-api-key",
 		);
 	});
 	it("offers 「API で続ける」 again once a key is registered", () => {
@@ -790,74 +780,21 @@ describe("no API key registered: the SDK backend is never chosen", () => {
 	});
 });
 
-/** An `lstat` of a file of this login's own, 10 bytes, of `mode`. */
-function fileStat(mode: number) {
-	return {
-		mode,
-		size: 10,
-		uid: process.getuid?.() ?? 0,
-		isFile: () => true,
-		isSymbolicLink: () => false,
-	};
-}
-
 describe("whether the key can be read (KeyProbe)", () => {
-	const ports = (has: boolean) => ({
-		keychainHas: () => has,
-		fileStat: (path: string) =>
-			path === "/ok"
-				? fileStat(0o100600)
-				: path === "/open"
-					? fileStat(0o100644)
-					: path === "/link"
-						? { ...fileStat(0o100600), isSymbolicLink: () => true }
-						: path === "/theirs"
-							? { ...fileStat(0o100600), uid: (process.getuid?.() ?? 0) + 1 }
-							: undefined,
-		environment: { SET: "x", BLANK: " " },
-	});
-	it("asks the Keychain, the 0600 file or the variable, and takes a denial as no", () => {
-		expect(
-			keyReadable({ kind: "keychain", service: "devhub.k" }, ports(true)),
-		).toBe(true);
-		expect(
-			keyReadable({ kind: "keychain", service: "devhub.k" }, ports(false)),
-		).toBe(false);
-		expect(keyReadable({ kind: "file", path: "/ok" }, ports(true))).toBe(true);
-		expect(keyReadable({ kind: "file", path: "/open" }, ports(true))).toBe(
-			false,
-		);
-		expect(keyReadable({ kind: "file", path: "/none" }, ports(true))).toBe(
-			false,
-		);
-		// By the rule the reader and the bridge read it by: no symlink, and
-		// no other login's file.
-		for (const path of ["/link", "/theirs"])
-			expect(keyReadable({ kind: "file", path }, ports(true))).toBe(false);
-		expect(keyReadable({ kind: "env", name: "SET" }, ports(true))).toBe(true);
-		expect(keyReadable({ kind: "env", name: "BLANK" }, ports(true))).toBe(
-			false,
-		);
-		expect(
-			keyReadable(
-				{ kind: "keychain", service: "k" },
-				{
-					...ports(true),
-					keychainHas: () => {
-						throw new Error("User canceled the operation.");
-					},
-				},
-			),
-		).toBe(false);
+	const source = apiKeySource(["devhub://local/k"])!;
+	it("takes a probe that fails as no", () => {
+		const probe = new KeyProbe(() => {
+			throw new Error("User canceled the operation.");
+		});
+		expect(probe.readable(source)).toBe(false);
 	});
 	it("asks at most once in its time, until told to forget", () => {
 		let asked = 0;
 		let now = 0;
 		const probe = new KeyProbe(
-			{ ...ports(true), keychainHas: () => (asked += 1) > 0 },
+			() => (asked += 1) > 0,
 			() => now,
 		);
-		const source = { kind: "keychain", service: "devhub.k" } as const;
 		probe.readable(source);
 		probe.readable(source);
 		expect(asked).toBe(1);
@@ -868,17 +805,29 @@ describe("whether the key can be read (KeyProbe)", () => {
 		probe.readable(source);
 		expect(asked).toBe(3);
 	});
+	it("says the previous answer until a later one comes, and that it changed", async () => {
+		let changed = 0;
+		const probe = new KeyProbe(
+			() => Promise.resolve(true),
+			() => 0,
+			() => (changed += 1),
+		);
+		expect(probe.readable(source)).toBe(false);
+		await settle();
+		expect(probe.readable(source)).toBe(true);
+		expect(changed).toBe(1);
+	});
 });
 
 describe("whether an Agent's session is billed to an API key", () => {
 	const launch = (
 		kind: string,
-		secrets: Record<string, string> = {},
+		secretEnv: Record<string, string> = {},
 		env: Record<string, string> = {},
 	) => ({
 		kind,
 		env: new Map(Object.entries(env)),
-		secrets: new Map(Object.entries(secrets)),
+		secretEnv: new Map(Object.entries(secretEnv)),
 	});
 
 	it("is the switch's while DevHub put it on the SDK backend", () => {
@@ -887,7 +836,9 @@ describe("whether an Agent's session is billed to an API key", () => {
 	});
 
 	it("is the profile's when its launch hands the CLI a key, by the variable's name alone", () => {
-		const keyed = launch("claude", { ANTHROPIC_API_KEY: "anthropic-api-key" });
+		const keyed = launch("claude", {
+			ANTHROPIC_API_KEY: "devhub://local/anthropic-api-key",
+		});
 		expect(profileKeyVariable(keyed)).toBe("ANTHROPIC_API_KEY");
 		expect(apiBillingOf(false, keyed)).toBe("profile");
 		expect(

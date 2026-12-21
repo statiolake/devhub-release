@@ -484,6 +484,13 @@
   text-align: center;
 }
 
+/* An escalation raised with --no-visual-appropriate: said over its body. */
+.orchestrator-no-visual {
+  margin: 0 0 var(--space-2);
+  color: var(--tertiary);
+  font-size: var(--text-caption);
+}
+
 /* The composer: the conversation's own box, at the board's width. */
 .orchestrator-composer.conversation-composer {
   max-width: none;
@@ -624,7 +631,7 @@
    two fits. */
 .orchestrator-request-composer {
   position: absolute;
-  z-index: var(--z-menu);
+  z-index: var(--z-pane-menu);
   top: var(--inset);
   right: var(--inset);
   box-sizing: border-box;
@@ -1320,7 +1327,7 @@
    it holds runs in one column, never in a scrolled box of its own. */
 .orchestrator-graph-popover {
   position: absolute;
-  z-index: var(--z-popover);
+  z-index: var(--z-pane-popover);
   display: flex;
   box-sizing: border-box;
   flex-direction: column;

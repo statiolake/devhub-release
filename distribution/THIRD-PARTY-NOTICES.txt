@@ -37,6 +37,9 @@ Shipped application components
   ships beside it.
 * minimist 1.2.8, toml-eslint-parser 1.0.3 and eslint-visitor-keys 5.0.1 — MIT.
   The main process imports these three at runtime.
+* tldts 6.1.86 and tldts-core 6.1.86 — MIT, with the public suffix list they
+  embed (MPL-2.0); see `licenses/tldts-MIT.txt`. The main process imports
+  them at runtime to match a login's site to a page (`docs/secrets.md`).
 * react-markdown 10.1.0 and remark-gfm 4.0.1 — MIT, with the unified, remark,
   micromark and hast packages they depend on (MIT, and `@ungap/structured-clone`
   under ISC); see `licenses/react-markdown-remark-gfm-MIT-ISC.txt`, which names
@@ -141,6 +144,7 @@ Upstream source references
 * https://github.com/microsoft/vscode
 * https://github.com/electron/electron
 * https://github.com/facebook/react
+* https://github.com/remusao/tldts
 * https://github.com/remarkjs/react-markdown
 * https://github.com/remarkjs/remark-gfm
 * https://github.com/shikijs/shiki

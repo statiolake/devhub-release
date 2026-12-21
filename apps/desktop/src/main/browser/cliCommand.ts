@@ -71,7 +71,10 @@ ${[
 	),
 	"  browser evaluate --function <js|-> [--ref e6 --element …]",
 	"  browser console-messages | network-requests",
-	"  browser handle-dialog --accept|--dismiss [--prompt-text T]",
+	helpEntry(
+		"  browser handle-dialog --accept|--dismiss [--prompt-text T]",
+		"ページが開いたダイアログ (alert・confirm・prompt、離れる前の確認) に答える。ダイアログはネイティブには出ず、答えの ### Modal state に出る。答えるまでそのページへのほかのコマンドは断られる。マスターがペインで先に答えることもある",
+	),
 	helpEntry(
 		"  browser file-upload --path F [--path G] [--ref e9]",
 		"ページが開いたファイル選択 (操作中はダイアログを出さない) か、--ref の input にファイルを送る。マスターが送信をエージェントに任せていなければマスターが承認する (任せていればワークスペースのフォルダの中のファイルだけ)。この Mac でだけ",
@@ -85,16 +88,28 @@ ${[
 		"  browser ask <text|->",
 		"ブラウザをマスターに渡し (2FA、captcha)、返されるまで待つ",
 	),
+	helpEntry(
+		"  browser logins",
+		"今のタブのページに合うログイン情報: ユーザー ID、出どころ、ヒント (値は出さない)。ヒントで使う ID を選ぶ",
+	),
+	helpEntry(
+		"  browser fill-login [--user <id>] [--username-ref e3] [--password-ref e5] [--otp]",
+		"DevHub がログインフォームに ID とパスワードを入れる (あなたには値は渡らない)。入力のたびにマスターが承認する。--user なしで候補が複数ならマスターが選ぶ。欄は自動で見つけ、見つからなければ ref で指す。送信はしない (click か press-key Enter)。--otp: 直前に承認したログインのワンタイムパスワードを、コードの欄に入れる (2 分以内)。許可「ログイン情報を入力する」が要る",
+	),
+	helpEntry(
+		"  browser fill-secret --ref e7 [--element …] <reference>",
+		"マスターが [secrets] for_agents に書いた参照の値を 1 つの欄に入れる (PIN、API キーなど)。承認と許可は fill-login と同じ",
+	),
 	"  browser status | log | cdp-endpoint",
 	helpEntry(
 		"  browser run <script.js|-> [--timeout <ms>]",
 		"Playwright の API に対するスクリプト (page、browser、context がグローバル。最上位で await できる。返したものが返る)。暗黙の待ちはない。既定のタイムアウトは 60000 ms",
 	),
 ].join("\n")}
-  どの動詞も --tab <index> を取る。マスターがワークスペースのブラウザをエージェントに
-  オフにしている間は断る (ワークスペースごとのモードで、[browser] mode がなければ Off)。
-  そのときはマスターにオンにしてもらうよう頼み、自分のブラウザを代わりに使わない。
-  マスターが操作を引き取っている間も断る。`;
+  どの動詞も --tab <index> を取る。マスターがこのエージェントに DevHub のブラウザ
+  (フルセッションかプライベート) を許可していない間は断る (許可はエージェントごとで、
+  [browser] agent_access がなければ何もない)。そのときはマスターに一度許可を頼み、
+  繰り返さず、自分のブラウザを代わりに使わない。マスターが操作を引き取っている間も断る。`;
 
 interface Flags {
 	readonly positional: string[];
@@ -251,6 +266,7 @@ export function parseBrowserWords(
 		case "status":
 		case "log":
 		case "downloads":
+		case "logins":
 		case "cdp-endpoint": {
 			const given = flags(rest, [], []);
 			none(given);
@@ -583,6 +599,60 @@ export function parseBrowserWords(
 				timeoutMs,
 			};
 		}
+		case "fill-login": {
+			const given = flags(
+				rest,
+				["--user", "--username-ref", "--password-ref"],
+				["--otp"],
+			);
+			none(given);
+			const user = single(given, "--user");
+			const usernameRef = single(given, "--username-ref");
+			const passwordRef = single(given, "--password-ref");
+			const otp = given.switches.has("--otp");
+			if (
+				otp &&
+				(user !== undefined ||
+					usernameRef !== undefined ||
+					passwordRef !== undefined)
+			)
+				throw new BrowserUsage(
+					"--otp は直前に承認したログインのコードを入れるだけで、--user、--username-ref、--password-ref は取りません。",
+				);
+			if (user !== undefined && user.trim() === "")
+				throw new BrowserUsage(
+					"--user にはユーザー ID を渡してください (browser logins で見られます)。",
+				);
+			return {
+				verb,
+				...(user === undefined ? {} : { user }),
+				...(usernameRef === undefined
+					? {}
+					: { usernameRef: ref(usernameRef, "--username-ref") }),
+				...(passwordRef === undefined
+					? {}
+					: { passwordRef: ref(passwordRef, "--password-ref") }),
+				otp,
+				...tabOf(given),
+			};
+		}
+		case "fill-secret": {
+			const given = flags(rest, ["--ref", "--element"], []);
+			none(given, 1);
+			const reference = given.positional[0];
+			if (reference === undefined)
+				throw new BrowserUsage(
+					"fill-secret には入れるシークレットの参照を付けてください: browser fill-secret --ref e7 devhub://local/staging-pin (マスターが [secrets] for_agents に書いたものだけ)。",
+				);
+			const element = single(given, "--element");
+			return {
+				verb,
+				ref: ref(required(given, "--ref"), "--ref"),
+				...(element === undefined ? {} : { element }),
+				reference,
+				...tabOf(given),
+			};
+		}
 		case "ask": {
 			const text = flags(rest, [], []).positional.join(" ").trim();
 			if (text.length === 0)
@@ -593,7 +663,7 @@ export function parseBrowserWords(
 		}
 		default:
 			throw new BrowserUsage(
-				`${verb === undefined ? "browser のあとには動詞を付けてください" : `${verb} は browser の動詞ではありません`}: navigate, navigate-back, navigate-forward, reload, snapshot, click, type, press-key, hover, drag, select-option, fill-form, wait-for, tabs, take-screenshot, evaluate, console-messages, network-requests, handle-dialog, file-upload, downloads, close, ask, status, log, cdp-endpoint, run (devhub --tell help にすべてあります)。`,
+				`${verb === undefined ? "browser のあとには動詞を付けてください" : `${verb} は browser の動詞ではありません`}: navigate, navigate-back, navigate-forward, reload, snapshot, click, type, press-key, hover, drag, select-option, fill-form, wait-for, tabs, take-screenshot, evaluate, console-messages, network-requests, handle-dialog, file-upload, downloads, close, ask, logins, fill-login, fill-secret, status, log, cdp-endpoint, run (devhub --tell help にすべてあります)。`,
 			);
 	}
 }

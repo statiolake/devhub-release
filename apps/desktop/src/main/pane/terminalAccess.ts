@@ -26,8 +26,7 @@ export class TerminalAccessStore {
 
 	/**
 	 * The command line's switch: Off, or on again at `[terminal]
-	 * agent_access` (Text only when that is Off too) — as the browser's
-	 * `setAgentsOn`.
+	 * agent_access` (Text only when that is Off too).
 	 */
 	toggle(workspaceId: string): void {
 		const configured = this.ports.configured();

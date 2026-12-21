@@ -9,7 +9,7 @@ import {
 } from "./config.js";
 import { configKeyReferences } from "./configReference.js";
 import { configSkillText } from "../main/agent/configSkill.js";
-import { checkSettingsText } from "./config.js";
+import { checkSettingsText, settingsCheckMessage } from "./config.js";
 
 /** What each `[]` entry needs besides the key under test, and what each `*` is. */
 function contextFor(key: string): {
@@ -92,6 +92,9 @@ function contextFor(key: string): {
         : { keys: "<D-q><D-j>", in: "global", command: "show_terminal" };
   else if (key.startsWith("orchestrator.timers[]."))
     base = { name: "t", interval: "30m" };
+  // An entry is a key or a file: the others need a key beside them.
+  else if (key.startsWith("ssh.keys[].") && leaf !== "key" && leaf !== "file")
+    base = { key: "devhub://ssh/deploy" };
   return { path, base };
 }
 
@@ -240,7 +243,7 @@ describe("the /devhub-config reference", () => {
       expect(
         checkSettingsText(
           `version = 4\n[${place}]\n${key} = [{ project = "my-org/7", status = "Blocked" }]\n`,
-        ).problem,
+        ).leftOut?.[0],
       ).toMatch(
         new RegExp(
           `retired_key \\(${place.replace(".", "\\.")}\\.${key}\\): ${place.replace(".", "\\.")}\\.${key} の内容は別の場所に移りました。Project のワークフローに置き換わりました。.*work = "${work}"`,
@@ -250,14 +253,14 @@ describe("the /devhub-config reference", () => {
     expect(
       checkSettingsText(
         'version = 4\n[orchestrator]\nin_progress_lane = "Doing"\n',
-      ).problem,
+      ).leftOut?.[0],
     ).toMatch(
       /retired_key \(orchestrator\.in_progress_lane\): .*DevHub はもうカードを動かしません/u,
     );
     expect(
       checkSettingsText(
         'version = 4\n[orchestrator.github]\nin_progress_lanes = [{ project = "my-org/7", status = "In Progress" }]\n',
-      ).problem,
+      ).leftOut?.[0],
     ).toMatch(
       /retired_key \(orchestrator\.github\.in_progress_lanes\): .*DevHub はもうカードを動かさない/u,
     );
@@ -280,15 +283,37 @@ describe("settings check", () => {
   it("passes the defaults, refuses a bad value and a retired key", () => {
     expect(checkSettingsText("version = 4\n")).toEqual({ ok: true });
     expect(checkSettingsText("").problem).toBe("unsupported_version (version)");
+    // A bad value is that entry left out, the rest read.
     expect(
-      checkSettingsText('version = 4\n[appearance]\nmode = "dim"\n').problem,
-    ).toMatch(/^invalid_appearance \(appearance/u);
+      checkSettingsText('version = 4\n[appearance]\nmode = "dim"\n'),
+    ).toEqual({ ok: false, leftOut: ["invalid_appearance (appearance.mode)"] });
     // A retired key is refused by name, saying why it went and what to do.
     expect(
-      checkSettingsText('version = 4\n[general]\neditor = "code"\n').problem,
+      checkSettingsText('version = 4\n[general]\neditor = "code"\n')
+        .leftOut?.[0],
     ).toMatch(
       /^retired_key \(general\.editor\): general\.editor は使われなくなりました。.*このキーは削除してください。$/u,
     );
-    expect(checkSettingsText("[general\n").ok).toBe(false);
+    // Not TOML: the file whole, with its line.
+    const unread = checkSettingsText("[general\n");
+    expect(unread.ok).toBe(false);
+    expect(unread.problem).toMatch(/^parse \(\d+ 行目、\d+ 列目\)$/u);
+  });
+
+  it("prints each entry left out and that the rest is read, or the file not read and that it is not written", () => {
+    expect(
+      settingsCheckMessage("settings.toml", {
+        ok: false,
+        leftOut: ["unknown_key (general.colour)"],
+      }),
+    ).toBe(
+      "settings.toml: 次の項目は読み込めないため使いません。ほかの設定はそのまま読み込みます:\n- unknown_key (general.colour)",
+    );
+    expect(
+      settingsCheckMessage("settings.toml", {
+        ok: false,
+        problem: "parse (2 行目、1 列目)",
+      }),
+    ).toContain("ファイルは書き換えません。");
   });
 });

@@ -12,18 +12,16 @@
  * (`browser ask`) hands the browser over itself and waits for the
  * hand-back.
  *
- * Switched off is apart from both: Agents' access to DevHub's browser is
- * off (the default — each Workspace has its own switch, off when DevHub
- * starts and for a new Workspace, kept nowhere — and the person's switch in
- * the page host's tab row and the command line),
- * so no Agent may act at all — a command in flight stops at its next step,
- * a held CDP command is refused, an `ask` is answered. Nothing else changes:
- * the tabs, their pages and their sessions stay exactly as they are, and the
- * person goes on using them (`docs/browser.md`, "On and off").
+ * Not granted is apart from both, and each Agent's own: an Agent with no
+ * container grant (`model/browserAccess.ts`: neither フルセッション nor
+ * プライベート, the default) may not act at all — a command in flight stops
+ * at its next step, a held CDP command of its is refused, its `ask` is
+ * answered. The grants are the person's, per Agent (`BrowserHost`); this
+ * reads them through each Agent's view (`AgentControl`). Nothing else
+ * changes when an Agent loses them: the tabs, their pages and their
+ * sessions stay exactly as they are, and the person and the other Agents
+ * go on (`docs/browser.md`, "What an Agent may do").
  */
-
-import { browserModeLabel } from "../../model/browserModes.js";
-import { commandById } from "../../model/commands.js";
 
 export type BrowserHolder = "agent" | "person";
 
@@ -43,7 +41,7 @@ export interface BrowserControlState {
 	readonly holder: BrowserHolder;
 	/** An Agent waiting for the person, with what it asked. */
 	readonly ask?: BrowserAsk;
-	/** Agents' access is switched off. */
+	/** This Agent may not act (no container grant): an Agent's view only. */
 	readonly off: boolean;
 	/** What the Agent did last, in its words: `clicked button "Sign in"`. */
 	readonly lastAction?: string;
@@ -62,44 +60,43 @@ export type AskAnswer =
 /** The Agent may not act now, and why: said to it as is. */
 export class NotTheAgentsTurn extends Error {}
 
-/** The command line's switch, by the name the person sees. */
-const TOGGLE_LABEL = commandById("toggle_browser_agents")?.label;
-if (TOGGLE_LABEL === undefined)
-	throw new Error("no toggle_browser_agents command to name in OFF_MESSAGE");
+/** What an Agent is told once its Workspace closed: its browser is gone. */
+export const CLOSED_MESSAGE =
+	"このワークスペースは閉じられ、そのブラウザもなくなりました。";
 
 /**
- * What an Agent is told while the browser is off for Agents: the fact, and
- * what to do — ask the person, in words it can pass on as they are, never a
- * browser of its own (Playwright, puppeteer, a headless one) instead.
+ * A Workspace's browser's control: who has it, an ask, the last act, the
+ * connections — shared by its Agents, each of which acts through its own
+ * view (`forAgent`), which says whether that Agent may act at all.
  */
-export const OFF_MESSAGE = `このワークスペースのブラウザはエージェントに許可されていません (${browserModeLabel("off")})。自前のブラウザ (Playwright・puppeteer・ヘッドレス) は使わず、マスターにこう頼み、許可されてから続けてください: 「このワークスペースのブラウザをエージェントが使えるようにしてください: ブラウザのペインを選び、ステータスバー右のブラウザのスイッチで ${browserModeLabel("full")} か ${browserModeLabel("secret")} を選びます (コマンドラインの「${TOGGLE_LABEL}」でも切り替えられます)。」`;
-
 export class BrowserControl {
 	private holder: BrowserHolder = "agent";
 	private askValue: BrowserAsk | undefined;
 	private askAnswer: ((answer: AskAnswer) => void) | undefined;
-	private offValue = true;
+	/** The Workspace closed: no Agent acts again. */
+	private ended = false;
 	private lastActionValue: string | undefined;
 	private connectionsValue = 0;
 	private waiters: Array<() => void> = [];
 	private readonly changed: () => void;
 	private readonly now: () => number;
-	private readonly offListeners = new Set<() => void>();
+	/** Who hears an Agent switched off, by Agent. */
+	private readonly offListeners = new Map<string, Set<() => void>>();
 
 	constructor(
 		changed: () => void,
-		options: { readonly on?: boolean; readonly now?: () => number } = {},
+		options: { readonly now?: () => number } = {},
 	) {
 		this.changed = changed;
 		this.now = options.now ?? Date.now;
-		this.offValue = options.on !== true;
 	}
 
+	/** The browser's state; `off` only once the Workspace closed (an Agent's view says its own). */
 	state(): BrowserControlState {
 		return {
 			holder: this.holder,
 			...(this.askValue === undefined ? {} : { ask: this.askValue }),
-			off: this.offValue,
+			off: this.ended,
 			...(this.lastActionValue === undefined
 				? {}
 				: { lastAction: this.lastActionValue }),
@@ -108,11 +105,17 @@ export class BrowserControl {
 	}
 
 	/**
-	 * Why an Agent may not act now, or nothing when it may. Said to it as the
-	 * CLI's refusal.
+	 * Agent `agentId`'s view: it may act while `refused` says nothing (its
+	 * grants, read as it acts) and the Workspace is open.
 	 */
-	refusal(): string | undefined {
-		if (this.offValue) return OFF_MESSAGE;
+	forAgent(agentId: string, refused: () => string | undefined): AgentControl {
+		return new AgentControl(this, agentId, () =>
+			this.ended ? CLOSED_MESSAGE : refused(),
+		);
+	}
+
+	/** Why no Agent may act now for the person's sake, or nothing. */
+	personRefusal(): string | undefined {
 		if (this.holder === "person")
 			return this.askValue === undefined
 				? "the person has the browser: they took over. 'devhub --tell browser wait --handed-back' waits until they hand it back."
@@ -120,32 +123,18 @@ export class BrowserControl {
 		return undefined;
 	}
 
-	/**
-	 * Run one Agent action. Refused (`NotTheAgentsTurn`) while the person has
-	 * the browser or it is switched off for Agents — the CLI's road.
-	 */
-	async act<T>(label: string, action: () => Promise<T>): Promise<T> {
-		const refusal = this.refusal();
-		if (refusal !== undefined) throw new NotTheAgentsTurn(refusal);
-		return this.running(label, action);
+	/** Whether the person has the browser now. */
+	personHolds(): boolean {
+		return this.holder === "person";
 	}
 
-	/**
-	 * Run one Agent command, held until the Agent may act — the CDP road.
-	 * Rejects only when switched off for Agents.
-	 */
-	async held<T>(label: string, action: () => Promise<T>): Promise<T> {
-		while (this.holder === "person" && !this.offValue) {
-			await new Promise<void>((resolve) => this.waiters.push(resolve));
-		}
-		if (this.offValue) throw new NotTheAgentsTurn(OFF_MESSAGE);
-		return this.running(label, action);
+	/** Resolves when the holder changes or an Agent is switched off: `held`'s wait. */
+	waitForChange(): Promise<void> {
+		return new Promise<void>((resolve) => this.waiters.push(resolve));
 	}
 
-	private async running<T>(
-		label: string,
-		action: () => Promise<T>,
-	): Promise<T> {
+	/** @internal `AgentControl`'s: run one act, said as the last one. */
+	async running<T>(label: string, action: () => Promise<T>): Promise<T> {
 		if (this.lastActionValue !== label) {
 			this.lastActionValue = label;
 			this.changed();
@@ -207,7 +196,7 @@ export class BrowserControl {
 	 * is refused rather than queued, since the first is on screen.
 	 */
 	ask(text: string, agentId?: string): Promise<AskAnswer> {
-		if (this.offValue) throw new NotTheAgentsTurn(OFF_MESSAGE);
+		if (this.ended) throw new NotTheAgentsTurn(CLOSED_MESSAGE);
 		if (this.askValue !== undefined)
 			throw new NotTheAgentsTurn(
 				"you are already waiting for the person in this browser.",
@@ -238,34 +227,50 @@ export class BrowserControl {
 	}
 
 	/**
-	 * Switch Agents' access off: refused from now on, and whatever waits on
-	 * the person (an `ask`, held CDP commands) is answered at once. The
-	 * pages are not touched.
+	 * Agent `agentId` may not act any more (its grants went): its `ask` is
+	 * answered and the browser is the Agents' again, as its ask had made it
+	 * the person's; its held CDP commands are refused and its script stops.
+	 * Another Agent's ask, the person's take-over and the pages are not
+	 * touched.
 	 */
-	switchOff(): void {
-		if (this.offValue) return;
-		this.offValue = true;
+	switchOff(agentId: string): void {
+		if (this.askValue?.agentId === agentId) {
+			this.answer({ kind: "switched-off" });
+			this.holder = "agent";
+		}
+		this.release();
+		for (const listener of [...(this.offListeners.get(agentId) ?? [])])
+			listener();
+		this.changed();
+	}
+
+	/**
+	 * The Workspace closed: no Agent acts again, whatever waits on the
+	 * person is answered, every script stops.
+	 */
+	end(): void {
+		if (this.ended) return;
+		this.ended = true;
 		this.answer({ kind: "switched-off" });
 		this.holder = "agent";
 		this.release();
-		for (const listener of [...this.offListeners]) listener();
+		for (const listeners of [...this.offListeners.values()])
+			for (const listener of [...listeners]) listener();
 		this.changed();
 	}
 
-	/** Hear the browser switched off for Agents: a script running stops at once. */
-	onSwitchedOff(listener: () => void): () => void {
-		this.offListeners.add(listener);
-		return () => this.offListeners.delete(listener);
-	}
-
-	switchOn(): void {
-		if (!this.offValue) return;
-		this.offValue = false;
-		this.changed();
-	}
-
-	isOff(): boolean {
-		return this.offValue;
+	/** Hear Agent `agentId` switched off: a script of its running stops at once. */
+	onSwitchedOff(agentId: string, listener: () => void): () => void {
+		let listeners = this.offListeners.get(agentId);
+		if (listeners === undefined) {
+			listeners = new Set();
+			this.offListeners.set(agentId, listeners);
+		}
+		listeners.add(listener);
+		return () => {
+			listeners.delete(listener);
+			if (listeners.size === 0) this.offListeners.delete(agentId);
+		};
 	}
 
 	connectionOpened(): void {
@@ -295,5 +300,92 @@ export class BrowserControl {
 		const waiters = this.waiters;
 		this.waiters = [];
 		for (const waiter of waiters) waiter();
+	}
+}
+
+/**
+ * One Agent's view of its Workspace's browser's control: the roads in (the
+ * CLI's driver, a script, the CDP endpoint) act through it, so each is
+ * refused for that Agent's own reason — its grants — and held for the
+ * person's, which is the browser's.
+ */
+export class AgentControl {
+	constructor(
+		private readonly control: BrowserControl,
+		readonly agentId: string,
+		private readonly refused: () => string | undefined,
+	) {}
+
+	/** This Agent may not act at all now. */
+	isOff(): boolean {
+		return this.refused() !== undefined;
+	}
+
+	/** Why it may not act for want of a grant, or nothing. */
+	offReason(): string | undefined {
+		return this.refused();
+	}
+
+	/**
+	 * Why it may not act now, or nothing when it may. Said to it as the
+	 * CLI's refusal.
+	 */
+	refusal(): string | undefined {
+		return this.refused() ?? this.control.personRefusal();
+	}
+
+	state(): BrowserControlState {
+		return { ...this.control.state(), off: this.isOff() };
+	}
+
+	/**
+	 * Run one act. Refused (`NotTheAgentsTurn`) while the person has the
+	 * browser or this Agent may not act — the CLI's road.
+	 */
+	async act<T>(label: string, action: () => Promise<T>): Promise<T> {
+		const refusal = this.refusal();
+		if (refusal !== undefined) throw new NotTheAgentsTurn(refusal);
+		return this.control.running(label, action);
+	}
+
+	/**
+	 * Run one command, held while the person has the browser — the CDP
+	 * road. Rejects only when this Agent may not act.
+	 */
+	async held<T>(label: string, action: () => Promise<T>): Promise<T> {
+		while (this.control.personHolds() && !this.isOff()) {
+			await this.control.waitForChange();
+		}
+		const off = this.refused();
+		if (off !== undefined) throw new NotTheAgentsTurn(off);
+		return this.control.running(label, action);
+	}
+
+	/** `browser ask`, as this Agent: refused when it may not act. */
+	ask(text: string): Promise<AskAnswer> {
+		const off = this.refused();
+		if (off !== undefined) throw new NotTheAgentsTurn(off);
+		return this.control.ask(text, this.agentId);
+	}
+
+	/** Hear this Agent switched off: a script running stops at once. */
+	onSwitchedOff(listener: () => void): () => void {
+		return this.control.onSwitchedOff(this.agentId, listener);
+	}
+
+	handedBack(): Promise<void> {
+		return this.control.handedBack();
+	}
+
+	withdrawAsk(): void {
+		this.control.withdrawAsk(this.agentId);
+	}
+
+	connectionOpened(): void {
+		this.control.connectionOpened();
+	}
+
+	connectionClosed(): void {
+		this.control.connectionClosed();
 	}
 }

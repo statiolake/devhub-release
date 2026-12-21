@@ -1,9 +1,10 @@
 /**
  * Google Chrome's and Microsoft Edge's profiles on this computer, and the
- * cookie store of one of them, read (`docs/browser.md`, "Importing cookies
- * from Chrome or Edge"). macOS and Linux; the stable channel of each.
+ * cookie store and saved-password stores of one of them, read
+ * (`docs/browser.md`, "Importing cookies and passwords from Chrome or
+ * Edge"). macOS and Linux; the stable channel of each.
  *
- * The store is read from a **copy**: the browser may hold the file while
+ * A store is read from a **copy**: the browser may hold the file while
  * it runs. The copy is made in a directory of its own only this user can
  * open, read once, and deleted before anything else is done with what was
  * read, whether the read worked or not. Values stay encrypted here; what
@@ -12,7 +13,7 @@
 
 import { copyFile, mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 export type ChromiumBrowserId = "chrome" | "edge";
 
@@ -62,7 +63,7 @@ export function isImportPlatform(
 	return platform === "darwin" || platform === "linux";
 }
 
-/** One profile of one browser that has a cookie store. */
+/** One profile of one browser that has a cookie store or a password store. */
 export interface ChromiumProfile {
 	readonly browser: ChromiumBrowser;
 	/** Its folder's name: `Default`, `Profile 1`. */
@@ -71,8 +72,13 @@ export interface ChromiumProfile {
 	readonly name: string;
 	/** The account signed in to the browser, when one is. */
 	readonly account?: string;
-	/** Its cookie store. */
-	readonly cookies: string;
+	/** Its cookie store, when it has one. */
+	readonly cookies?: string;
+	/**
+	 * Its saved-password stores that are there: `Login Data` (the profile's)
+	 * first, then `Login Data For Account` (the signed-in account's).
+	 */
+	readonly logins: readonly string[];
 }
 
 /** A browser's profiles folder on this platform. */
@@ -93,8 +99,8 @@ export function browserDirectory(
 }
 
 /**
- * Every profile of Chrome and Edge with a cookie store, from each
- * browser's `Local State`. A browser that is not here (no `Local State`)
+ * Every profile of Chrome and Edge with a cookie store or a password
+ * store, from each browser's `Local State`. A browser that is not here (no `Local State`)
  * has none; one whose `Local State` cannot be read as one is a failure.
  */
 export async function chromiumProfiles(
@@ -114,9 +120,16 @@ export async function chromiumProfiles(
 			throw error;
 		}
 		for (const profile of profilesOfLocalState(text, localState)) {
-			const cookies = await cookieStoreOf(join(root, profile.directory));
-			if (cookies === undefined) continue;
-			found.push({ browser, ...profile, cookies });
+			const folder = join(root, profile.directory);
+			const cookies = await cookieStoreOf(folder);
+			const logins = await loginStoresOf(folder);
+			if (cookies === undefined && logins.length === 0) continue;
+			found.push({
+				browser,
+				...profile,
+				...(cookies === undefined ? {} : { cookies }),
+				logins,
+			});
 		}
 	}
 	return found;
@@ -180,6 +193,23 @@ async function cookieStoreOf(profile: string): Promise<string | undefined> {
 	return newest?.path;
 }
 
+/** The password stores Chromium keeps in a profile's folder, in this order. */
+export const LOGIN_STORES = ["Login Data", "Login Data For Account"] as const;
+
+async function loginStoresOf(profile: string): Promise<readonly string[]> {
+	const found: string[] = [];
+	for (const name of LOGIN_STORES) {
+		const path = join(profile, name);
+		try {
+			await stat(path);
+			found.push(path);
+		} catch (error) {
+			if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+		}
+	}
+	return found;
+}
+
 /** One row of the store, its value still as stored. */
 export interface StoredCookie {
 	readonly hostKey: string;
@@ -221,16 +251,18 @@ export const openSqlite: OpenDatabase = (path) => {
 };
 
 /**
- * Read a cookie store through a copy deleted at once. The journal files
- * beside it are copied too, so what the browser wrote last is read.
+ * Read a SQLite store of the browser's through a copy deleted at once. The
+ * journal files beside it are copied too, so what the browser wrote last
+ * is read.
  */
-export async function readCookieStore(
+async function readCopy<T>(
 	file: string,
-	open: OpenDatabase = openSqlite,
-): Promise<CookieStore> {
-	const directory = await mkdtemp(join(tmpdir(), "devhub-cookies-"));
+	open: OpenDatabase,
+	read: (database: ReturnType<OpenDatabase>) => T,
+): Promise<T> {
+	const directory = await mkdtemp(join(tmpdir(), "devhub-browser-store-"));
 	try {
-		const copy = join(directory, "Cookies");
+		const copy = join(directory, basename(file));
 		await copyFile(file, copy);
 		for (const suffix of ["-wal", "-journal"]) {
 			try {
@@ -241,7 +273,7 @@ export async function readCookieStore(
 		}
 		const database = open(copy);
 		try {
-			return readOpened(database);
+			return read(database);
 		} finally {
 			database.close();
 		}
@@ -250,12 +282,25 @@ export async function readCookieStore(
 	}
 }
 
-function readOpened(database: ReturnType<OpenDatabase>): CookieStore {
-	const query = (sql: string) => {
+/** Read a cookie store through a copy deleted at once. */
+export function readCookieStore(
+	file: string,
+	open: OpenDatabase = openSqlite,
+): Promise<CookieStore> {
+	return readCopy(file, open, readOpened);
+}
+
+/** A statement's rows, with integers as bigints. */
+function queryOf(database: ReturnType<OpenDatabase>) {
+	return (sql: string) => {
 		const statement = database.prepare(sql);
 		statement.setReadBigInts(true);
 		return statement.all();
 	};
+}
+
+function readOpened(database: ReturnType<OpenDatabase>): CookieStore {
+	const query = queryOf(database);
 	const meta = query("SELECT value FROM meta WHERE key = 'version'")[0];
 	const metaVersion = Number.parseInt(String(meta?.value ?? ""), 10);
 	if (!Number.isInteger(metaVersion)) {
@@ -306,4 +351,58 @@ function readOpened(database: ReturnType<OpenDatabase>): CookieStore {
 			partitioned: String(row.partition_key ?? "") !== "",
 		})),
 	};
+}
+
+/**
+ * One saved password of a store (`logins`, as Chromium's
+ * `login_database.cc` declares it), its value still as stored. "Never
+ * save" entries (`blacklisted_by_user`) are not read.
+ */
+export interface StoredLogin {
+	/** What the password is for: `https://example.com/` for a form, other schemes for apps and federation. */
+	readonly signonRealm: string;
+	/** The page the form was on. */
+	readonly originUrl: string;
+	readonly username: string;
+	readonly encrypted: Uint8Array;
+}
+
+/** Read a password store (`Login Data`, `Login Data For Account`) through a copy deleted at once. */
+export function readLoginStore(
+	file: string,
+	open: OpenDatabase = openSqlite,
+): Promise<readonly StoredLogin[]> {
+	return readCopy(file, open, readLogins);
+}
+
+function readLogins(database: ReturnType<OpenDatabase>): StoredLogin[] {
+	const query = queryOf(database);
+	const columns = new Set(
+		query("PRAGMA table_info(logins)").map((column) => String(column.name)),
+	);
+	const missing = [
+		"origin_url",
+		"signon_realm",
+		"username_value",
+		"password_value",
+	].filter((name) => !columns.has(name));
+	if (missing.length > 0) {
+		throw new Error(
+			`パスワードのデータベースの形式が想定と違います（列 ${missing.join(", ")} がありません）`,
+		);
+	}
+	const never = columns.has("blacklisted_by_user")
+		? " WHERE blacklisted_by_user = 0"
+		: "";
+	return query(
+		`SELECT origin_url, signon_realm, username_value, password_value FROM logins${never}`,
+	).map((row) => ({
+		signonRealm: String(row.signon_realm ?? ""),
+		originUrl: String(row.origin_url ?? ""),
+		username: String(row.username_value ?? ""),
+		encrypted:
+			row.password_value instanceof Uint8Array
+				? row.password_value
+				: new Uint8Array(),
+	}));
 }

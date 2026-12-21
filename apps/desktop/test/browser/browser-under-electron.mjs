@@ -73,7 +73,6 @@ const { CdpEndpoint } = await import(new URL("cdpEndpoint.js", OUT).href);
 const { BrowserDriver } = await import(new URL("driver.js", OUT).href);
 const { parseBrowserWords } = await import(new URL("cliCommand.js", OUT).href);
 const { AuditLog } = await import(new URL("audit.js", OUT).href);
-const { OFF_MESSAGE } = await import(new URL("control.js", OUT).href);
 const { handlePermissions } = await import(new URL("session.js", OUT).href);
 const { BrowserHost } = await import(new URL("browserHost.js", OUT).href);
 const { BrowserComments } = await import(
@@ -210,6 +209,8 @@ let atPress = async () => ({});
 
 /** The answers of the site's `/held-` pages, each sent only when the test says. */
 const held = [];
+/** Each dialog a page asked the person (`dialogs.ask`), newest last. */
+const dialogAsks = [];
 
 /** A made-up site: a sign-in, a 2FA page, a page behind it, a popup that posts to its opener, a frame counter. */
 function site() {
@@ -234,6 +235,19 @@ function site() {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify(answer));
       });
+      return;
+    }
+    if (url.pathname === "/dialogs-strict") {
+      // A site's strict policy: no inline script but its own, no eval,
+      // Trusted Types. The page's prompt is still Chromium's.
+      res.writeHead(200, {
+        "content-type": "text/html",
+        "content-security-policy":
+          "default-src 'none'; script-src 'nonce-n1'; require-trusted-types-for 'script'",
+      });
+      res.end(
+        `<title>Strict</title><script nonce="n1">window.strict=prompt('Strict?','s')</script>`,
+      );
       return;
     }
     if (url.pathname === "/launch-302") {
@@ -283,6 +297,14 @@ function site() {
       "/linked": `<title>Linked</title><h1 style="margin:0;background:#c00;color:#fff;height:200px">Linked page</h1>`,
       "/frames": `<title>Frames</title><p id=n>0</p><script>let n=0;(function tick(){n++;document.getElementById("n").textContent=String(n);requestAnimationFrame(tick)})()</script>`,
       "/later": `<title>Later</title><p>waiting</p>`,
+      // A page's own dialogs (`pageDialogs.ts`): what each answered is kept.
+      // A prompt as the page's first script runs, before anything of the
+      // page's: Chromium's own `prompt` is there already (`preload/tabPage.ts`).
+      "/dialogs-early": `<title>Early</title><script>window.early=prompt('Early?')</script>`,
+      // A frame on another site whose own page prompts: a subframe runs no
+      // preload, and its `prompt` is Chromium's.
+      "/dialogs-frame": `<title>Frame dialogs</title><iframe src="http://localhost:${String(req.headers.host).split(":")[1]}/dialogs" width=400 height=200></iframe>`,
+      "/dialogs": `<title>Dialogs</title><button onclick="window.said=confirm('Delete it?')">Confirm</button><button onclick="window.typed=prompt('Name?','alice')">Prompt</button><button onclick="alert('Saved');window.alerted=true">Alert</button>`,
       // Links to another app, by every road a page has.
       "/apps": `<title>Apps</title><a id=plain href="zoommtg://a/join">plain</a><a id=blank target=_blank href="zoommtg://b/join">new window</a><button id=script onclick="location.href='zoommtg://c/join'">script</button><a id=redirect href="/to-app">redirect</a><button id=open onclick="window.open('zoommtg://d/join')">open</button><button id=late onclick="setTimeout(()=>{location.href='zoommtg://t/join'},50)">late</button>`,
       // A launcher page ("Slack にリダイレクトしています…"): drawn, then
@@ -338,24 +360,28 @@ const slots = new Map();
 let standaloneViews;
 /** Where the document last said each standalone browser's page is. */
 let standalonePlaces = [];
-/** The standalone pages whose still is asked for or sent, by where it was taken. */
-const standaloneStills = new Map();
+/** Each standalone page laid last: the document's place, and where it was laid. */
+const standaloneLaid = new Map();
 function relayStandalone() {
   if (standaloneViews === undefined) return;
   const pages = [];
   const held = new Set();
   for (const browser of standalone.values())
     for (const tab of browser.operated().keys()) held.add(tab.contents);
+  standaloneLaid.clear();
   for (const place of standalonePlaces) {
     const tab = standalone
       .get(place.workspaceId)
       ?.tabs()
       .find((one) => one.id === place.tab && one.popupWindow === undefined);
     if (tab === undefined || tab.contents.isDestroyed()) continue;
+    const fine = tab.problem === undefined;
+    standaloneLaid.set(tab.contents, place);
     pages.push({
       contents: tab.contents,
       rect: place.rect,
-      visible: place.show !== "picture" && tab.problem === undefined,
+      visible: place.show === "live" && fine,
+      covered: place.show === "covered" && fine,
     });
   }
   standaloneViews.lay(pages, (contents) => held.has(contents));
@@ -404,6 +430,8 @@ async function frontFollows(workspaceId) {
     );
   }
   if (fronts.get(workspaceId) === front) return;
+  // The window may have gone while the operator was told (the run's end).
+  if (ui.isDestroyed()) return;
   fronts.set(workspaceId, front);
   await ui.webContents.executeJavaScript(
     `window.testFront(${JSON.stringify(workspaceId)}, ${JSON.stringify(front)}); 1`,
@@ -479,7 +507,47 @@ function turnEnded(browser) {
   browser.operationsChanged();
 }
 
-function workspaceBrowser(audit, on = true) {
+/** Both container grants (`model/browserAccess.ts`): every container. */
+const BOTH = ["full_session", "private"];
+
+/** What an Agent short of `needed` is told, as the host's refusal says it. */
+const notGranted = (needed) =>
+  `このエージェントには DevHub のブラウザ${needed === undefined ? "" : `の「${needed}」`}が許可されていません`;
+
+/**
+ * Agent `id`'s view of `browser` and its driver, as the host builds them
+ * (`BrowserHost.run`): it may do what `grants` says, which `grant`
+ * changes as the person's popup does (`BrowserHost.setGrant`): with no
+ * container grant left the Agent is switched off.
+ */
+function agentOf(browser, id = "a1", grants = BOTH) {
+  let now = grants;
+  const view = new AgentBrowser(
+    browser,
+    () => now,
+    { id, label: "Tester" },
+    notGranted,
+  );
+  const driver = new BrowserDriver(
+    view,
+    () => view.control.offReason(),
+    () => now,
+  );
+  return {
+    view,
+    driver,
+    grant(next) {
+      now = next;
+      if (next.includes("full_session") || next.includes("private")) return;
+      browser.control.switchOff(id);
+      // Its pages are not operated any more, as the host hands them over
+      // (`BrowserHost.setGrant`, `pages_handed_over`).
+      if ([...browser.operated().values()].includes(id)) turnEnded(browser);
+    },
+  };
+}
+
+function workspaceBrowser(audit) {
   browsersMade += 1;
   const workspaceId = browsersMade === 1 ? "w1" : `w${String(browsersMade)}`;
   const holder = {};
@@ -499,6 +567,7 @@ function workspaceBrowser(audit, on = true) {
     pages: {
       make: (partition) => standaloneViews.make(partition),
       end: (contents) => standaloneViews.end(contents),
+      preferences: () => standaloneViews.preferences(),
     },
     // The link under the pointer, as the host says it to the document.
     targetUrl: (tab, url) => {
@@ -509,7 +578,6 @@ function workspaceBrowser(audit, on = true) {
           url,
         });
     },
-    agentsOn: on,
     changed: () => {
       if (holder.browser === undefined) return;
       // The person has it, or Agents are off: no page is operated
@@ -551,6 +619,16 @@ function workspaceBrowser(audit, on = true) {
     cameForward: () => undefined,
     zoomFor: () => 1,
     zoomStep: () => undefined,
+    // A page's dialog, as the pane's question (`BrowserHost.askDialog`).
+    dialogs: {
+      ask: (tab, dialog, answer) => {
+        const asked = { tab: tab.id, dialog, answer, withdrawn: false };
+        dialogAsks.push(asked);
+        return () => {
+          asked.withdrawn = true;
+        };
+      },
+    },
   });
   holder.browser = browser;
   operations.set(browser, operated);
@@ -712,29 +790,8 @@ async function main() {
     standalonePlaces = wire.pages.filter((one) =>
       standalone.has(one.workspaceId),
     );
-    // A covered page's still, taken and sent, as the host sends its own
-    // (`BrowserHost.placed`).
-    for (const place of standalonePlaces) {
-      const tab = standalone
-        .get(place.workspaceId)
-        ?.tabs()
-        .find((one) => one.id === place.tab);
-      if (tab === undefined) continue;
-      const at = JSON.stringify(place.rect);
-      if (place.show === "live") standaloneStills.delete(tab.contents);
-      else if (standaloneStills.get(tab.contents) !== at) {
-        standaloneStills.set(tab.contents, at);
-        void standaloneViews.still(tab.contents).then((url) => {
-          if (url === undefined || !standaloneStills.has(tab.contents)) return;
-          if (ui.isDestroyed()) return;
-          ui.webContents.send(CHANNELS.browserStill, {
-            workspaceId: place.workspaceId,
-            tab: tab.id,
-            url,
-          });
-        });
-      }
-    }
+    // A covered page is hidden and its still taken by the views
+    // (`tabViews.ts`, rule f), sent below (`stillTaken`).
     relayStandalone();
     currentHost?.receivers.get(CHANNELS.browserPlaces)?.(event, {
       pages: wire.pages.filter((one) => !standalone.has(one.workspaceId)),
@@ -797,7 +854,24 @@ async function main() {
     overlayPage: () => {
       throw new Error("the standalone browsers lay no overlay view");
     },
+    // DevHub's tab preload, bundled for this test (`build-page.mjs`).
+    tabPreload: () => fileURLToPath(new URL("../../preload/tabPage.js", OUT)),
     seenChanged: () => undefined,
+    // A covered page's still, sent as the host sends its own
+    // (`BrowserHost.sendStill`); the standalone pages are laid at the
+    // document's own pixels.
+    stillTaken: (contents, url, rect) => {
+      const place = standaloneLaid.get(contents);
+      if (ui.isDestroyed() || place === undefined) return;
+      if (place.show !== "covered") return;
+      if (JSON.stringify(place.rect) !== JSON.stringify(rect)) return;
+      ui.webContents.send(CHANNELS.browserStill, {
+        workspaceId: place.workspaceId,
+        tab: place.tab,
+        rect: place.rect,
+        url,
+      });
+    },
   });
   // The document's renderer going, or hanging, ends the run said: every
   // test after it would wait on a document that cannot answer.
@@ -836,12 +910,8 @@ async function main() {
   );
 
   const browser = workspaceBrowser(audit);
-  const driver = new BrowserDriver(
-    browser,
-    () => (browser.control.isOff() ? OFF_MESSAGE : undefined),
-    () => "full",
-    () => "ask",
-  );
+  const tester = agentOf(browser);
+  const driver = tester.driver;
 
   // A page an Agent works on is a page in front (`agentHold.ts`); the rest
   // follows the platform's power saving. First in the run: while any page
@@ -917,12 +987,7 @@ async function main() {
   await test("a page an Agent works on is a page in front, whatever DevHub's window: shown or kept or its popup, its frames and timers at their rate, told it is visible and focused, a script waiting on them done, the Agent's screenshot and click answered; let go in a hidden window, throttled and told hidden at once", async () => {
     assert.equal(heldPageCount(), 0, "no page held before this test");
     const own = workspaceBrowser(audit);
-    const agent = new BrowserDriver(
-      own,
-      () => undefined,
-      () => "full",
-      () => "ask",
-    );
+    const agent = agentOf(own, "a-front").driver;
     await showPage(own.workspaceId, { x: 0, y: 0, width: 800, height: 600 });
     const shown = await own.openTab(`${base}/cursor`);
     const kept = await own.openTab(`${base}/frames`, {
@@ -1300,7 +1365,7 @@ async function main() {
   });
 
   const endpoint = new CdpEndpoint({
-    browserFor: (agentId) => (agentId === "a1" ? browser : undefined),
+    browserFor: (agentId) => (agentId === "a1" ? tester.view : undefined),
     version: {
       product: `Chrome/${process.versions.chrome}`,
       jsVersion: process.versions.v8,
@@ -1933,6 +1998,20 @@ async function main() {
     const opened = await context.newPage();
     await opened.goto(`${base}/later`);
     assert.equal(await opened.title(), "Later");
+    // A page's prompt over CDP: Chromium's own dialog event, Playwright's
+    // answer, and DevHub's question of it answered with it.
+    await opened.goto(`${base}/dialogs`);
+    const asksBefore = dialogAsks.length;
+    opened.once("dialog", (dialog) => {
+      assert.equal(dialog.type(), "prompt");
+      assert.equal(dialog.defaultValue(), "alice");
+      void dialog.accept("erin");
+    });
+    await opened.getByRole("button", { name: "Prompt" }).click();
+    assert.equal(await opened.evaluate(() => window.typed), "erin");
+    assert.equal(dialogAsks.length, asksBefore + 1);
+    assert.equal(dialogAsks.at(-1).dialog.message, "Name?");
+    assert.equal(dialogAsks.at(-1).withdrawn, true);
     await playwright.close();
   });
 
@@ -2011,7 +2090,7 @@ async function main() {
   }, 120);
 
   await test("a link opened for the person is a tab in front at once, with its address, however slow its server; an Agent has it once its page has committed (#330)", async () => {
-    const view = new AgentBrowser(browser, () => true, {
+    const view = new AgentBrowser(browser, () => BOTH, {
       id: "agent-slow-link",
       label: "Tester",
     });
@@ -2105,11 +2184,11 @@ async function main() {
     const before = browser.tabs().map((tab) => tab.contents.getURL());
     const waiting = run(driver, ["wait-for", "--text", "never on any page"]);
     await sleep(200);
-    browser.control.switchOff();
-    await assert.rejects(waiting, /エージェントに許可されていません/u);
+    tester.grant([]);
+    await assert.rejects(waiting, /DevHub のブラウザが許可されていません/u);
     await assert.rejects(
       run(driver, ["snapshot"]),
-      /エージェントに許可されていません/u,
+      /DevHub のブラウザが許可されていません/u,
     );
     const cdpOff = await cdp(url).catch(() => undefined);
     cdpOff?.close();
@@ -2119,14 +2198,14 @@ async function main() {
       "no tab closed, reloaded or navigated",
     );
     assert.ok(browser.tabs().every((tab) => !tab.contents.isDestroyed()));
-    browser.control.switchOn();
+    tester.grant(BOTH);
     const snapshot = (await run(driver, ["snapshot", "--tab", "0"])).message;
     assert.match(snapshot, /Welcome alice/u);
   });
 
   await test("the take-over hands the browser to the person; the CLI is refused and a CDP command waits for the hand-back", async () => {
     let release;
-    const driving = browser.control.act(
+    const driving = tester.view.control.act(
       "click",
       () => new Promise((resolve) => (release = resolve)),
     );
@@ -2260,18 +2339,19 @@ async function main() {
     assert.equal(again.container, 1, "the smallest free number is reused");
     assert.equal(await heading(again), "Signed out", "and it starts clean");
     // An Agent reaches containers of its own, by name, from the CLI and a
-    // script; the full session is held back from it by the mode, never
+    // script; the full session is held back from it by its grants, never
     // from the person.
-    const asked = { full: false };
-    const view = new AgentBrowser(browser, () => asked.full, {
-      id: "agent-containers",
-      label: "Tester",
-    });
+    const asked = { grants: ["private"] };
+    const view = new AgentBrowser(
+      browser,
+      () => asked.grants,
+      { id: "agent-containers", label: "Tester" },
+      notGranted,
+    );
     const own = new BrowserDriver(
       view,
-      () => undefined,
-      () => "full",
-      () => "ask",
+      () => view.control.offReason(),
+      () => asked.grants,
     );
     const cli = await run(own, [
       "tabs",
@@ -2313,24 +2393,24 @@ async function main() {
     );
     await assert.rejects(
       view.openTab("about:blank", { named: "full" }),
-      /ブラウザのモードが Full である必要がある/u,
+      /「full_session」が許可されていません/u,
     );
     assert.equal(
       view.tabs().some((tab) => tab.container === 0),
       false,
-      "Secret Only: the full session's tabs are not listed to an Agent",
+      "プライベートだけ: the full session's tabs are not listed to an Agent",
     );
     const mine = await browser.openTab("about:blank", { container: 0 });
     assert.equal(
       mine.container,
       0,
-      "the person opens the full session whatever the mode",
+      "the person opens the full session whatever an Agent may do",
     );
-    asked.full = true;
+    asked.grants = BOTH;
     assert.equal(
       view.tabs().some((tab) => tab.id === mine.id),
       true,
-      "Full: the Agent sees it",
+      "フルセッションも: the Agent sees it",
     );
     browser.closeTab(mine.id);
     // The Agent ended: its containers go with it.
@@ -2431,12 +2511,12 @@ async function main() {
   });
 
   await test("a script: refused whole when switched off, paused by a take-over, stopped at once by the switch", async () => {
-    browser.control.switchOff();
+    tester.grant([]);
     await assert.rejects(
       run(driver, ["run", "-"], `return 1;`),
-      /エージェントに許可されていません/u,
+      /DevHub のブラウザが許可されていません/u,
     );
-    browser.control.switchOn();
+    tester.grant(BOTH);
 
     const paused = run(
       driver,
@@ -2478,13 +2558,13 @@ async function main() {
       const started = Date.now();
       const running = run(driver, ["run", "-"], script);
       await sleep(300);
-      browser.control.switchOff();
+      tester.grant([]);
       await assert.rejects(
         running,
-        /止めた: このワークスペースのブラウザはエージェントに許可されていません/u,
+        /止めた: このエージェントには DevHub のブラウザが許可されていません/u,
       );
       assert.ok(Date.now() - started < 3000, "stopped at once");
-      browser.control.switchOn();
+      tester.grant(BOTH);
     }
   });
 
@@ -2537,20 +2617,16 @@ async function main() {
     }
   });
 
-  await test("Agents switched on with no tab open, an Agent opens one", async () => {
-    const empty = workspaceBrowser(audit, false);
-    const agent = new BrowserDriver(
-      empty,
-      () => (empty.control.isOff() ? OFF_MESSAGE : undefined),
-      () => "full",
-      () => "ask",
-    );
+  await test("an Agent granted the browser with no tab open opens one", async () => {
+    const empty = workspaceBrowser(audit);
+    const emptyAgent = agentOf(empty, "a1", []);
+    const agent = emptyAgent.driver;
     assert.equal(empty.tabs().length, 0);
     await assert.rejects(
       run(agent, ["tabs", "new", `${base}/later`]),
-      /エージェントに許可されていません/u,
+      /DevHub のブラウザが許可されていません/u,
     );
-    empty.control.switchOn();
+    emptyAgent.grant(BOTH);
     const opened = await run(agent, ["tabs", "new", `${base}/later`]);
     assert.match(opened.message, /タブ \(0\) で .* を開いた/u);
     assert.equal(empty.tabs()[0].contents.getTitle(), "Later");
@@ -2560,12 +2636,8 @@ async function main() {
 
   await test("the Agent's cursor: over the page, never in it; at the element at 100% and 150% and after a scroll; gone on a take-over and when off", async () => {
     const shown = workspaceBrowser(audit);
-    const agent = new BrowserDriver(
-      shown,
-      () => (shown.control.isOff() ? OFF_MESSAGE : undefined),
-      () => "full",
-      () => "ask",
-    );
+    const shownAgent = agentOf(shown);
+    const agent = shownAgent.driver;
     await showPage(shown.workspaceId, { x: 0, y: 0, width: 800, height: 600 });
     await run(agent, ["navigate", `${base}/cursor`]);
     const tab = shown.tabs()[0];
@@ -2720,7 +2792,7 @@ async function main() {
     shown.control.handBack();
     await click();
     assert.equal(shown.cursor.current().shown, true);
-    shown.control.switchOff();
+    shownAgent.grant([]);
     assert.equal(shown.cursor.current().shown, false, "hidden when off");
     shown.setZoom(tab, 1);
     await hidePage(shown.workspaceId);
@@ -2730,12 +2802,8 @@ async function main() {
 
   await test("the Agent's cursor gets there first: it glides to the element and is drawn on it as the page hears the press; not in the Agent's screenshot; a jump under Reduce Motion", async () => {
     const shown = workspaceBrowser(audit);
-    const agent = new BrowserDriver(
-      shown,
-      () => (shown.control.isOff() ? OFF_MESSAGE : undefined),
-      () => "full",
-      () => "ask",
-    );
+    const shownAgent = agentOf(shown);
+    const agent = shownAgent.driver;
     await showPage(shown.workspaceId, { x: 0, y: 0, width: 800, height: 600 });
     await run(agent, ["navigate", `${base}/glide`]);
     const tab = shown.tabs()[0];
@@ -3503,12 +3571,8 @@ async function main() {
 
   await test("a renderer that goes is the tab's problem; an Agent is told, and a reload brings the page back", async () => {
     const shown = workspaceBrowser(audit);
-    const agent = new BrowserDriver(
-      shown,
-      () => (shown.control.isOff() ? OFF_MESSAGE : undefined),
-      () => "full",
-      () => "ask",
-    );
+    const shownAgent = agentOf(shown);
+    const agent = shownAgent.driver;
     await showPage(shown.workspaceId, RECT);
     const tab = await shown.openTab(`${base}/app`);
     await waitFor("the page on screen", () => inPlace(tab));
@@ -3653,7 +3717,9 @@ async function main() {
       failed: (error) => {
         throw error;
       },
-      browserConfig: () => ({ mode: "full" }),
+      // Every Agent may use both containers, as `[browser] agent_access`
+      // says it.
+      browserConfig: () => ({ agentAccess: BOTH }),
     });
     const handlers = new Map();
     const receivers = new Map();
@@ -3677,8 +3743,6 @@ async function main() {
   await test("each Workspace has its own browser: tabs, order, front tab, history, secret containers; a link lands in its own; Agents see their own", async () => {
     const userData = join(scratch, "per-workspace");
     const { host } = hostOn(userData, { agentA: "wA", agentB: "wB" });
-    host.setMode("wA", "full");
-    host.setMode("wB", "full");
     await host.openLink("wA", `${base}/a1`);
     await host.openLink("wA", `${base}/a2`);
     const a = host.browser("wA");
@@ -3776,7 +3840,6 @@ async function main() {
     const pageUrl = pathToFileURL(join(site, "index.html")).href;
     const outsidePage = pathToFileURL(join(here, "outside.html")).href;
     const { host } = hostOn(join(scratch, "local-files"), { agentL: "wL" });
-    host.setMode("wL", "full");
     const shown = host.browser("wL");
     // The one grant: main opens it, in the folder's own profile.
     await host.openFile("wL", pageUrl, site);
@@ -3886,7 +3949,6 @@ async function main() {
 
   await test("a popup window is a page for the Agent through the CLI: listed with its opener, read, clicked; it posts to its opener and closes, and is gone from the list", async () => {
     const { host } = hostOn(join(scratch, "popup-cli"), { agentP: "wP" });
-    host.setMode("wP", "full");
     const cli = (words) =>
       host.run("agentP", parseBrowserWords(words), {
         local: true,
@@ -3954,7 +4016,6 @@ async function main() {
     };
     const { host } = hostOn(join(scratch, "apps"));
     try {
-      host.setMode("wX", "full");
       await host.openLink("wX", `${base}/apps`);
       const tab = host.browser("wX").activeTab();
       await loaded(tab, "Apps");
@@ -4075,7 +4136,6 @@ async function main() {
       readFileSync(launched, "utf8").split("\n").filter(Boolean);
     const { host } = hostOn(join(scratch, "launchers"));
     try {
-      host.setMode("wX", "full");
       await host.openLink("wX", `${base}/launchers`);
       const browser = host.browser("wX");
       const tab = browser.activeTab();
@@ -4325,28 +4385,32 @@ async function main() {
     await restart();
     const second = hostOn(userData).host;
     const againA = second.browser("wA");
-    // Each made again on its page, and that page loaded: a tab's element
-    // first loads its own empty page, and a script run in it is lost when
-    // the tab's page replaces it.
-    const onItsPage = (browser, count) =>
-      browser.tabs().length === count &&
-      browser
-        .tabs()
-        .every(
-          (tab) =>
-            tab.contents.getTitle() === "Zoom" && !tab.contents.isLoading(),
-        );
-    await waitFor("A's pages", () => onItsPage(againA, keptA));
+    // Each made again at once with its kept page and title, and nothing
+    // loaded until it is shown (#389).
+    assert.equal(againA.tabs().length, keptA);
+    for (const tab of againA.tabs()) {
+      assert.equal(tab.unloaded?.title, "Zoom", "listed as it was kept");
+      assert.equal(tab.contents.getURL(), "", "nothing loaded in it");
+    }
+    // Shown, each loads its page: a tab's element first loads its own
+    // empty page, and a script run in it is lost when the tab's page
+    // replaces it.
+    const onItsPage = (tab) =>
+      tab.unloaded === undefined &&
+      tab.contents.getTitle() === "Zoom" &&
+      !tab.contents.isLoading();
     for (const tab of againA.tabs()) {
       await seen("wA", tab, second);
+      await waitFor("A's page", () => onItsPage(tab));
       assert.ok(
         Math.abs((await first(tab)) - wheeled) < 1e-3,
         "A's restored tab starts at A's zoom",
       );
     }
     const againB = second.browser("wB");
-    await waitFor("B's page", () => onItsPage(againB, 1));
+    assert.equal(againB.tabs().length, 1);
     await seen("wB", againB.tabs()[0], second);
+    await waitFor("B's page", () => onItsPage(againB.tabs()[0]));
     assert.equal(await first(againB.tabs()[0]), 1, "B's at 100 %");
     second.forget("wA");
     assert.equal(
@@ -4428,19 +4492,28 @@ async function main() {
     a.activate(a.tabs()[1].id); // a1 in front
     await first.openLink("wB", `${base}/b1`);
     await first.browser("wB").openTab(`${base}/secret`, { container: 2 });
+    // Each page loaded, so its title is the one kept.
+    await waitFor("every page loaded", () =>
+      [...a.tabs(), ...first.browser("wB").tabs()].every(
+        (tab) => tab.contents.getTitle() !== "" && !tab.contents.isLoading(),
+      ),
+    );
     const kept = JSON.parse(
       readFileSync(join(userData, "browser.json"), "utf8"),
     );
-    // Each tab's id is kept too: a pane of the tree names its tab by it.
+    // Each tab's id is kept too: a pane of the tree names its tab by it;
+    // and its title: the strip names it by it until it is loaded again.
     const idsA = a.tabs().map((tab) => tab.id);
     assert.deepEqual(kept.tabs.wA, {
       urls: [`${base}/a3`, `${base}/a1`, `${base}/a2`],
       ids: idsA,
+      titles: a.tabs().map((tab) => tab.contents.getTitle()),
       front: 1,
     });
     assert.deepEqual(kept.tabs.wB, {
       urls: [`${base}/b1`],
       ids: [first.browser("wB").tabs()[0].id],
+      titles: [first.browser("wB").tabs()[0].contents.getTitle()],
       front: -1,
     });
     // DevHub quits: tabs going with it are not closed by the person.
@@ -4457,34 +4530,43 @@ async function main() {
     await restart();
     const second = hostOn(userData).host;
     const againA = second.browser("wA");
-    // A tab is there once its view is made: one after another, each
-    // first on an empty page and then on its own.
-    const onAPage = (tab) =>
-      tab.contents.getURL() !== "about:blank" && !tab.contents.isLoading();
-    await waitFor(
-      "A's pages",
-      () =>
-        againA.tabs().length === kept.tabs.wA.urls.length &&
-        againA.tabs().every(onAPage),
-    );
+    // Every tab is there at once, with its kept page and title, and none
+    // of them loaded until it is shown (#389).
     assert.deepEqual(
-      againA.tabs().map((tab) => tab.contents.getURL()),
-      [`${base}/a3`, `${base}/a1`, `${base}/a2`],
+      againA.tabs().map((tab) => againA.shownPage(tab)),
+      kept.tabs.wA.urls.map((url, index) => ({
+        url,
+        title: kept.tabs.wA.titles[index],
+      })),
     );
     assert.deepEqual(
       againA.tabs().map((tab) => tab.id),
       idsA,
       "each tab under its own id again",
     );
-    assert.equal(againA.activeTab(), againA.tabs()[1]);
-    await loaded(againA.activeTab(), "/a1");
-    const againB = second.browser("wB");
-    await waitFor(
-      "B's page",
-      () => againB.tabs().length > 0 && againB.tabs().every(onAPage),
+    assert.ok(
+      againA
+        .tabs()
+        .every(
+          (tab) => tab.unloaded !== undefined && tab.contents.getURL() === "",
+        ),
+      "none loaded",
     );
+    assert.equal(againA.activeTab(), againA.tabs()[1]);
+    // Shown, the tab in front loads its page; the others stay unloaded.
+    await showPage("wA", RECT);
+    await loaded(againA.activeTab(), "/a1");
+    assert.equal(againA.activeTab().contents.getURL(), `${base}/a1`);
+    assert.ok(
+      [againA.tabs()[0], againA.tabs()[2]].every(
+        (tab) => tab.unloaded !== undefined,
+      ),
+      "a tab not shown is not loaded",
+    );
+    await hidePage("wA");
+    const againB = second.browser("wB");
     assert.deepEqual(
-      againB.tabs().map((tab) => tab.contents.getURL()),
+      againB.tabs().map((tab) => againB.shownPage(tab).url),
       [`${base}/b1`],
       "B's own tab, and no secret container's",
     );
@@ -4501,7 +4583,7 @@ async function main() {
     second.forget("wB");
   });
 
-  await test("a link clicked before a Workspace's browser has opened its kept tabs again opens at once, in front, its tab after them (#217, #296)", async () => {
+  await test("a link clicked before a Workspace's browser is made opens at once, in front, its tab after the kept ones, which stay unloaded; a link to a kept tab's page is that tab, loaded (#217, #296, #389)", async () => {
     const userData = join(scratch, "link-at-restore");
     const first = hostOn(userData).host;
     // Kept tabs on a slow server: each commits 700 ms after it is asked for.
@@ -4538,11 +4620,8 @@ async function main() {
       "the link's tab is in front",
     );
     const urls = (browser) =>
-      browser.tabs().map((tab) => tab.requested ?? tab.contents.getURL());
-    await waitFor(
-      "the kept tabs opened again",
-      () => againA.tabs().length === 4,
-    );
+      browser.tabs().map((tab) => browser.shownPage(tab).url);
+    assert.equal(againA.tabs().length, 4, "the kept tabs are there at once");
     assert.deepEqual(
       urls(againA),
       [
@@ -4558,24 +4637,32 @@ async function main() {
     await sleep(500);
     assert.equal(againA.activeTab().contents.getURL(), `${base}/clicked`);
     assert.equal(againA.tabs().length, 4);
+    assert.ok(
+      againA
+        .tabs()
+        .slice(0, 3)
+        .every((tab) => tab.unloaded !== undefined),
+      "no kept tab loaded",
+    );
 
     // A link to a page one of the kept tabs shows: that tab, brought
     // forward, under the id it had — not a second tab of the same page.
     await second.openLink("wB", `${base}/m1`);
     const againB = second.browser("wB");
-    // The link waits for its own tab only; the one after it is still to come.
-    await waitFor(
-      "B's kept tabs opened again",
-      () => againB.tabs().length >= 2,
-    );
     assert.deepEqual(urls(againB), [`${base}/m1`, `${base}/m2`]);
     assert.deepEqual(
       againB.tabs().map((tab) => tab.id),
       idsB,
     );
-    assert.equal(againB.activeTab().contents.getURL(), `${base}/m1`);
+    assert.equal(againB.activeTab(), againB.tabs()[0]);
+    // The link loads its tab's page; the other kept tab stays unloaded.
+    await waitFor(
+      "the kept tab the link names loaded",
+      () => againB.activeTab().contents.getURL() === `${base}/m1`,
+    );
     await sleep(500);
     assert.equal(againB.activeTab().contents.getURL(), `${base}/m1`);
+    assert.notEqual(againB.tabs()[1].unloaded, undefined);
     second.forget("wA");
     second.forget("wB");
   });
@@ -4724,14 +4811,10 @@ async function main() {
     wrap(ui.webContents, ["focus"], "webContents");
     wrap(app, ["focus"], "app");
     const own = workspaceBrowser(audit);
-    const agent = new BrowserDriver(
-      own,
-      () => (own.control.isOff() ? OFF_MESSAGE : undefined),
-      () => "full",
-      () => "ask",
-    );
+    const ownAgent = agentOf(own);
+    const agent = ownAgent.driver;
     const ownEndpoint = new CdpEndpoint({
-      browserFor: (agentId) => (agentId === "a9" ? own : undefined),
+      browserFor: (agentId) => (agentId === "a9" ? ownAgent.view : undefined),
       version: {
         product: `Chrome/${process.versions.chrome}`,
         jsVersion: process.versions.v8,
@@ -5275,6 +5358,157 @@ async function main() {
       await hidePage(shown.workspaceId);
       shown.dispose();
     }
+  });
+
+  await test("a page's dialogs are DevHub's questions, never a native box: the Agent is told and answers, or the person does; other verbs wait; each is logged", async () => {
+    const browser = workspaceBrowser(audit);
+    const { driver } = agentOf(browser);
+    await run(driver, ["navigate", `${base}/dialogs`]);
+    await run(driver, ["wait-for", "--load"]);
+    const page = (await run(driver, ["snapshot"])).message;
+    const tab = browser.tabs()[0];
+    // A confirm: the click's answer is the dialog, the page waits on it.
+    const clicked = await run(driver, [
+      "click",
+      "--ref",
+      refOf(page, "button", "Confirm"),
+    ]);
+    assert.match(
+      clicked.message,
+      /\[ダイアログ\].*確認ダイアログ \(confirm\).*"Delete it\?"/u,
+    );
+    assert.equal(dialogAsks.at(-1).dialog.type, "confirm");
+    assert.equal(dialogAsks.at(-1).dialog.agentId, "a1");
+    await assert.rejects(
+      run(driver, ["snapshot"]),
+      /ダイアログの答えを待って/u,
+    );
+    const answered = await run(driver, ["handle-dialog", "--dismiss"]);
+    assert.match(answered.message, /キャンセルで答えた/u);
+    assert.equal(dialogAsks.at(-1).withdrawn, true);
+    assert.equal(await tab.contents.executeJavaScript("window.said"), false);
+    // A prompt answered with text: Electron's own throws "prompt() is not
+    // supported." in a page's main frame; the tab preload gives it back.
+    assert.equal(
+      await tab.contents.executeJavaScript(
+        "try { prompt.toString().includes('not supported') } catch (e) { String(e) }",
+      ),
+      false,
+    );
+    await run(driver, ["click", "--ref", refOf(page, "button", "Prompt")]);
+    assert.equal(dialogAsks.at(-1).dialog.type, "prompt");
+    assert.equal(dialogAsks.at(-1).dialog.message, "Name?");
+    assert.equal(dialogAsks.at(-1).dialog.defaultText, "alice");
+    await run(driver, ["handle-dialog", "--accept", "--prompt-text", "bob"]);
+    assert.equal(await tab.contents.executeJavaScript("window.typed"), "bob");
+    // An alert answered by the person in the pane.
+    await run(driver, ["click", "--ref", refOf(page, "button", "Alert")]);
+    dialogAsks.at(-1).answer(true, undefined);
+    await waitFor("the alert answered", () =>
+      tab.contents.executeJavaScript("window.alerted === true"),
+    );
+    assert.equal(browser.dialog(tab), undefined);
+    const log = audit.lines("a1").map((one) => one.action);
+    assert.ok(log.includes("dialog"));
+    assert.ok(log.includes("handle-dialog"));
+    const typed = audit
+      .lines("a1")
+      .find((one) => one.action === "handle-dialog" && one.textLength === 3);
+    assert.ok(typed, "the prompt's answer is logged by its length only");
+    assert.ok(!JSON.stringify(audit.lines("a1")).includes('"bob"'));
+    // The page's prompt adds nothing to its globals, and gives the page no
+    // way to DevHub: it is a function of two strings, and only that.
+    assert.equal(
+      await tab.contents.executeJavaScript(
+        "['ipcRenderer','devhubPromptHandover','require','process'].filter((one) => one in window).join(',')",
+      ),
+      "",
+    );
+    // A prompt as the page's first script runs: asked, and answered.
+    const asksBefore = dialogAsks.length;
+    void tab.contents.loadURL(`${base}/dialogs-early`).catch(() => undefined);
+    await waitFor(
+      "the early prompt asked",
+      () =>
+        dialogAsks.length > asksBefore &&
+        dialogAsks.at(-1).dialog.message === "Early?",
+    );
+    dialogAsks.at(-1).answer(true, "dave");
+    await waitFor(
+      "the early prompt answered",
+      async () =>
+        (await tab.contents.executeJavaScript("window.early")) === "dave",
+    );
+    // A page under a strict policy (no eval, no inline script but its
+    // own, Trusted Types): the same prompt.
+    const strictBefore = dialogAsks.length;
+    void tab.contents.loadURL(`${base}/dialogs-strict`).catch(() => undefined);
+    await waitFor(
+      "the strict page's prompt asked",
+      () =>
+        dialogAsks.length > strictBefore &&
+        dialogAsks.at(-1).dialog.message === "Strict?",
+    );
+    dialogAsks.at(-1).answer(true, "frank");
+    await waitFor(
+      "the strict page's prompt answered",
+      async () =>
+        (await tab.contents.executeJavaScript("window.strict")) === "frank",
+    );
+    // A popup with features (a window of its own) and a link to a new tab:
+    // each page's prompt, from its first script, is asked and answered.
+    await run(driver, ["navigate", `${base}/dialogs`]);
+    await run(driver, ["wait-for", "--load"]);
+    for (const [how, open] of [
+      [
+        "a popup's window",
+        "window.w = window.open('/dialogs-early', 'dialogs-popup', 'width=300,height=300'); 1",
+      ],
+      [
+        "a new tab",
+        "const a = document.createElement('a'); a.href = '/dialogs-early'; a.target = '_blank'; document.body.append(a); a.click(); 1",
+      ],
+    ]) {
+      const before = dialogAsks.length;
+      const tabsBefore = new Set(browser.tabs().map((one) => one.id));
+      await tab.contents.executeJavaScript(open, true);
+      await waitFor(
+        `${how}'s prompt asked`,
+        () =>
+          dialogAsks.length > before &&
+          dialogAsks.at(-1).dialog.message === "Early?",
+      );
+      assert.equal(dialogAsks.length, before + 1, `${how}: asked once`);
+      const opened = browser.tabs().find((one) => !tabsBefore.has(one.id));
+      assert.ok(opened, `${how} is a tab of the browser`);
+      assert.equal(dialogAsks.at(-1).tab, opened.id);
+      dialogAsks.at(-1).answer(true, "gina");
+      await waitFor(
+        `${how}'s prompt answered`,
+        async () =>
+          (await opened.contents.executeJavaScript("window.early")) === "gina",
+      );
+      browser.closeTab(opened.id);
+    }
+    // A cross-origin frame's prompt: Chromium's own there, the same question,
+    // of the frame's site.
+    await run(driver, ["navigate", `${base}/dialogs-frame`]);
+    await run(driver, ["wait-for", "--load"]);
+    const frame = await waitFor("the frame loaded", () =>
+      tab.contents.mainFrame.frames.find((one) => one.url.endsWith("/dialogs")),
+    );
+    const framed = frame.executeJavaScript("prompt('Frame?', 'x')");
+    await waitFor(
+      "the frame's prompt asked",
+      () => dialogAsks.at(-1).dialog.message === "Frame?",
+    );
+    assert.equal(dialogAsks.at(-1).dialog.type, "prompt");
+    assert.equal(dialogAsks.at(-1).dialog.defaultText, "x");
+    assert.match(dialogAsks.at(-1).dialog.site, /^http:\/\/localhost:/u);
+    dialogAsks.at(-1).answer(true, "carol");
+    assert.equal(await framed, "carol");
+    browser.closeTab(tab.id);
+    driver.dispose();
   });
 
   await test("the document raised no failure of its own", async () => {

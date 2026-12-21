@@ -100,8 +100,9 @@ selection does not move the phone: the page's router is its selection.
 **What the phone asks does exactly what the desktop does.** A call on the
 list is never refused because it came from the phone (a command line other
 than the phone's commands is: below). A call whose effect is drawn on the
-desktop — a sheet (`openModal`), a native dialog (choosing a container,
-saving slides, dropping an Orchestrator fork with the person's words), a
+desktop — a sheet (`openModal`) or the quick pick (choosing a container,
+dropping an Orchestrator fork with the person's words), a native dialog
+(saving slides), a
 file in the Editor, an Agent carried on in a terminal — runs there, the
 desktop shows it, and the phone says that it happened on the desktop. The
 security model is the sign-in, the origin and Host checks, and no secret in
@@ -119,11 +120,18 @@ On the list:
   `leave_orchestrator_view`, `navigate_history`) never leave the phone: they
   move its router, so a tap on the phone never moves the window.
 - **Conversation**: everything the window's conversation pane reaches but
-  attaching (which is the stream's): commands (messages with pictures, MCP
-  included), rewind, drafts, the CLI's defaults, `/resume`, MCP sign-ins,
+  attaching (which is the stream's): commands (messages with pictures and
+  MCP included), rewind, drafts, the CLI's defaults, `/resume`, MCP sign-ins,
   continuing in a terminal or the GUI, restarting a session, the 5-hour
   limit's answer, and an answer's files: resolving paths, reading embeds,
   opening a file (on the desktop).
+- **Not an Agent's goal.** A `conversation.command` of kind `goal` (set,
+  pause, resume or clear, from the composer's `/goal` or the goal bar's
+  buttons) is refused before anything runs (`PHONE_GOAL_REFUSAL`,
+  `main/web/webCalls.ts`), with words that say to do it in the desktop's
+  DevHub, and that ordinary messages still go from the phone. The goal came
+  after the phone's surface, which gains no capability: the bar is still
+  drawn, a press says so.
 - **Sidebar and Agents' pages**: `openModal`, `closeWorkspace`,
   `continueAgent`, `attachContainer`, `runAgentAction`, `answerAgentFailure`
   (a remedy on an Agent's failure notice), `devhubSessionAgent`,
@@ -200,25 +208,28 @@ left side first, each usable there: a set of choices as a segmented
 control, a switch, a command, a card opened under its row. A finger has no
 tooltip, so each row says its item's under it.
 
-A conversation's items are its switches (hold the Orchestrator's
-instructions while it is held) and what its Workspace lets its Agents do
-(statiolake/project-items#239) — on the phone only: it has no terminal or
-browser to focus, where the window's bar shows each (#312):
+An Agent's page's items are its conversation's switches (hold the
+Orchestrator's instructions while it is held) and what the Agent may do
+(statiolake/project-items#239):
 
-- the **terminals' access**, **Full access**, **Text only** or **Off**
-  (`docs/terminal-permission.md`);
-- the **browser's mode**, **Full**, **Secret Only** or **Off**
-  (`docs/browser.md`, "On and off"). Off is the browser's kill switch — a
-  command or `browser run` script in flight stops at its next step, held
-  commands are refused, an ask is answered, the Workspace's Agents' CDP
-  connections close; the tabs stay as they are. There is no stop apart
-  from Off. Under it the sheet says which Agents are using the browser
-  now (the pages they act on, `WorkspaceWire.touches`), or that none is;
-  the window's tooltip says the same.
+- its Workspace's **terminals' access**, **Full access**, **Text only** or
+  **Off** (`docs/terminal-permission.md`) — on the phone only: it has no
+  terminal to focus, where the window's bar shows it (#312);
+- the Agent's own **browser grants** (`docs/browser.md`, "What an Agent
+  may do"), the same item as on its page in the window: its card checks
+  **フルセッション** and **プライベート** for this Agent. Unchecking both
+  stops this Agent at once — a command or `browser run` script of its in
+  flight stops at its next step, its held commands are refused, its ask is
+  answered, its CDP connections close; the tabs stay as they are. The
+  third grant, sending files without the person confirming, is set on the
+  desktop only: the phone sets no more than the Workspace's browser mode
+  let it before grants were per Agent. The row says whether the Agent is
+  acting on a browser page now.
 
 Both are set with the window's own call (`setAgentAccess`, naming the
-Workspace), and the snapshot says them back (`WorkspaceWire.agentAccess`),
-so the phone and the window draw them from the one fact.
+Workspace, and the Agent for a grant), and the snapshot says them back
+(`WorkspaceWire.agentAccess`, `AgentWire.grants`), so the phone and
+the window draw them from the one fact.
 
 ## When the page cannot start, or stops
 

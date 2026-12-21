@@ -12,7 +12,8 @@
  * - 直接会話中 (`direct`): the person talks with its member directly
  *   (`TaskAgent.directTalk`), and the loop holds what goes to it;
  * - 確認中 (`checking`): a leader turn about it (screening, the start ask,
- *   the person's answer);
+ *   the person's answer), or the screener reading its escalation (DevHub's
+ *   own screening before the leader's: never 放置 while it reads);
  * - 回答待ち (`answer`): its escalation is on the board, for the person, or
  *   a trouble stands on it, blocking or separate — never both: what
  *   stands is `forMaster`'s (`awaitsMaster`); only the master handles either;
@@ -129,6 +130,8 @@ export interface TaskStateFacts {
   readonly direct?: boolean;
   /** A leader turn about it: running, or accepted and waiting. */
   readonly leader: boolean;
+  /** The screener reading its escalation now (`model/screener.ts`). */
+  readonly screener?: boolean;
   /** An escalation of it waits on the board for the person, or a trouble on it (`forMaster`, `awaitsMaster`). */
   readonly answer: boolean;
   /** Why the loop keeps it waiting; absent: it does not. */
@@ -149,7 +152,7 @@ export function taskStateOf(facts: TaskStateFacts): TaskState {
     return { kind: "waiting", why: facts.waitReason };
   if (facts.member) return { kind: "processing" };
   if (facts.direct === true) return { kind: "direct" };
-  if (facts.leader) return { kind: "checking" };
+  if (facts.leader || facts.screener === true) return { kind: "checking" };
   if (facts.answer) return { kind: "answer" };
   if (
     facts.waitReason?.kind === "cards" &&

@@ -6,8 +6,9 @@
 
 import type { BrowserPageProblemWire } from "../../ipc/contract.js";
 import type { AuditLog } from "./audit.js";
-import type { BrowserControl } from "./control.js";
+import type { AgentControl } from "./control.js";
 import type { DebuggerMux } from "./debuggerMux.js";
+import type { PageDialog } from "./pageDialogs.js";
 import type { TabDisposition } from "./pagePolicy.js";
 
 /** One tab: a page in DevHub's profile (or a secret one): a view main lays over the window (`tabViews.ts`), or a popup's own window. */
@@ -63,6 +64,28 @@ export interface BrowserTab {
 	 * when the next navigation starts.
 	 */
 	problem?: BrowserPageProblemWire;
+	/**
+	 * A tab kept from the last run, not loaded yet (#389): its page's
+	 * address and title as they were kept, and nothing loaded in its
+	 * contents. It loads once it is shown (the tab on screen in a pane) or
+	 * an Agent reaches it (`WorkspaceBrowser.ready`), and is never
+	 * `unloaded` again. Until then a list says it as it was kept (`pageOf`).
+	 */
+	unloaded?: { readonly url: string; readonly title: string };
+}
+
+/**
+ * What a tab's page is, as a list says it: its address and title, the
+ * kept ones while it is not loaded yet (`BrowserTab.unloaded`). Reading it
+ * loads nothing.
+ */
+export function pageOf(tab: BrowserTab): {
+	readonly url: string;
+	readonly title: string;
+} {
+	if (tab.unloaded !== undefined) return tab.unloaded;
+	if (tab.contents.isDestroyed()) return { url: "", title: "" };
+	return { url: tab.contents.getURL(), title: tab.contents.getTitle() };
 }
 
 export interface BrowserDownload {
@@ -80,6 +103,11 @@ export interface BrowserDownload {
 	readonly agent: boolean;
 	/** Why it did not start, when it could not be saved at all. */
 	readonly failure?: string;
+	/**
+	 * Paused while the person is asked whether its site may download
+	 * (`DOWNLOAD_PERMISSION`): nothing is saved until they allow it.
+	 */
+	readonly waiting?: true;
 }
 
 /**
@@ -109,15 +137,24 @@ export interface FileRequest {
 	readonly gone?: AbortSignal;
 }
 
-/** One Workspace's browser, as the roads in see it. */
+/** One Workspace's browser, as an Agent's roads in see it (`AgentBrowser`). */
 export interface WorkspaceBrowser {
 	readonly workspaceId: string;
-	readonly control: BrowserControl;
+	/** The Agent's view of the browser's control: its own grants, the browser's holder. */
+	readonly control: AgentControl;
 	readonly audit: AuditLog;
 	/** In the strip's order. */
 	tabs(): readonly BrowserTab[];
 	/** The tab in front, the one the person sees. */
 	activeTab(): BrowserTab | undefined;
+	/**
+	 * The one gate of every Agent's road to a tab's page (a verb, a
+	 * screenshot, a script's page): a tab not loaded yet
+	 * (`BrowserTab.unloaded`) is loaded first, and this waits for that
+	 * load. Settled at once for a tab that is loaded. Listing the tabs
+	 * never goes through it: a list loads nothing.
+	 */
+	ready(tab: BrowserTab): Promise<void>;
 	/** Open a tab loading `url`, in front unless its disposition says behind. */
 	openTab(
 		url: string,
@@ -149,6 +186,24 @@ export interface WorkspaceBrowser {
 	 * files sent; a refusal says why nothing was.
 	 */
 	sendFiles(tab: BrowserTab, request: FileRequest): Promise<readonly string[]>;
+	/**
+	 * The JavaScript dialog a tab's page holds open, waiting for its
+	 * answer (`pageDialogs.ts`); none: the page is not asking.
+	 */
+	dialog(tab: BrowserTab): PageDialog | undefined;
+	/**
+	 * This Agent answers the dialog of a tab's page, by `road`: OK
+	 * (`accept`, with `text` for a prompt; none keeps its default) or
+	 * cancel. Throws when the page holds none. The dialog it answered.
+	 */
+	answerDialog(
+		tab: BrowserTab,
+		accept: boolean,
+		text: string | undefined,
+		road: "cli" | "cdp" | "script",
+	): PageDialog;
+	/** Hear a dialog a tab's page opens. */
+	onDialog(listener: (tab: BrowserTab, dialog: PageDialog) => void): () => void;
 	/** The kept profile's cookies, for `Storage.getCookies`. */
 	cookies(): Promise<readonly Electron.Cookie[]>;
 	setCookies(cookies: readonly Electron.CookiesSetDetails[]): Promise<void>;

@@ -37,7 +37,7 @@ const KEY = "sk-ant-api03-SECRETVALUE";
 const facts: ApiLineFacts = {
   apiSwitch: true,
   keyRegistered: true,
-  apiKeySecret: "anthropic-api-key",
+  apiKey: "devhub://local/anthropic-api-key",
   limitUsd: 100,
   credit: { from: NOW, spendUsd: 23.4, limitUsd: 100, remainingUsd: 76.6 },
   platform: "darwin",
@@ -204,7 +204,7 @@ describe("the API part of the Usage popup", () => {
   });
 
   it("opens how to register a key, with the command and Copy, by keyboard", async () => {
-    const register = registerKey("anthropic-api-key", "darwin");
+    const register = registerKey("devhub://work/anthropic-api-key", "darwin");
     const { container } = popup([apiMeter({ kind: "no-api-key", register })]);
     const how = screen.getByRole("button", { name: "（登録方法…）" });
     expect(how.tagName).toBe("BUTTON");
@@ -219,14 +219,14 @@ describe("the API part of the Usage popup", () => {
     fireEvent.click(consoleLink);
     expect(opened).toEqual(["https://platform.claude.com/settings/keys"]);
     expect(dialog).toHaveTextContent(
-      "pbpaste | devhub --tell secrets set anthropic-api-key",
+      "pbpaste | devhub --tell secrets set devhub://work/anthropic-api-key",
     );
     const copy = screen.getByRole("button", { name: "コピー" });
     expect(copy.tabIndex).toBe(0);
     fireEvent.click(copy);
     await vi.waitFor(() => expect(copy).toHaveTextContent("コピーしました"));
     expect(copied).toEqual([
-      "pbpaste | devhub --tell secrets set anthropic-api-key",
+      "pbpaste | devhub --tell secrets set devhub://work/anthropic-api-key",
     ]);
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -237,7 +237,8 @@ describe("the API part of the Usage popup", () => {
   it("names the stdin form off macOS", () => {
     const register = registerKey(undefined, "linux");
     expect(register).toMatchObject({
-      command: "devhub --tell secrets set anthropic-api-key",
+      command: "devhub --tell secrets set devhub://local/anthropic-api-key",
+      setting: 'api_keys = ["devhub://local/anthropic-api-key"]',
       stdin: true,
       consoleUrl: "https://platform.claude.com/settings/keys",
     });

@@ -127,7 +127,10 @@ describe("model-facing prose calls everyone by role", () => {
 	const GLOSSARY = /マスター=人/u;
 	const texts: Record<string, string> = {
 		...Object.fromEntries(
-			CHARTER_ROLES.map((role) => [`charter:${role}`, charterFor(role)]),
+			CHARTER_ROLES.map((role) => [
+				`charter:${role}`,
+				charterFor(role, "devhub"),
+			]),
 		),
 		orchestratorSkill: orchestratorSkillText("devhub"),
 		devhubSkill: devhubSkillText("devhub"),

@@ -1358,11 +1358,12 @@ describe("a question, drawn as the conversation draws a message", () => {
       document.querySelector<HTMLElement>(".orchestrator-graph-popover");
     const before = popover();
     expect(before).not.toBeNull();
+    // A picture placed in the body, drawn in place once its bytes are read.
     const thumbnail = await waitFor(() => {
       const found = before!.querySelector<HTMLElement>(
-        ".conversation-image-open",
+        ".conversation-diagram-picture",
       );
-      expect(found).not.toBeNull();
+      expect(found?.querySelector("img[src]")).not.toBeNull();
       return found!;
     });
     const clicked = vi.fn();
@@ -1903,40 +1904,40 @@ describe("a question, drawn as the conversation draws a message", () => {
     expect(thread.querySelector("textarea")).not.toBeNull();
   });
 
-  it("draws its attachments as a message's: a row of thumbnails under their captions, not a 添付 section", async () => {
+  it("draws its pictures where the body places them, and lists nothing under it", async () => {
     const thread = open();
-    const row = await within(thread).findByRole("group", {
-      name: "添付",
-    });
-    await waitFor(() => {
-      expect(row.querySelectorAll(".conversation-image-open img")).toHaveLength(
-        2,
-      );
-    });
+    // An escalation from before every attachment had to be placed: its
+    // `## 添付` section is ordinary Markdown, its pictures drawn in place.
     expect(
-      [...row.querySelectorAll(".conversation-image-open")].map((button) =>
-        button.getAttribute("title"),
-      ),
-    ).toEqual(["staging での再試行", "backoff.png"]);
-    expect(row.querySelector(".conversation-image-caption")).toHaveTextContent(
-      "staging での再試行",
-    );
-    expect(within(thread).queryByRole("heading", { name: "添付" })).toBeNull();
-    // Nothing mouse-only: the thumbnail is a button (Return opens it), and
-    // Shift+F10 on it puts its menu up.
-    const thumbnail = row.querySelector<HTMLElement>(
-      ".conversation-image-open",
-    )!;
-    fireEvent.keyDown(thumbnail, { key: "F10", shiftKey: true });
-    expect(showContextMenu).toHaveBeenCalledWith(
-      expect.objectContaining({
-        items: [
-          { id: "open", label: "開く" },
-          { id: "copy-image", label: "画像をコピー" },
-          { id: "save-image", label: "画像を保存…" },
-        ],
-      }),
-    );
+      within(thread).getByRole("heading", { name: "添付" }),
+    ).toBeInTheDocument();
+    await waitFor(() => {
+      expect(
+        thread.querySelectorAll(".conversation-diagram-picture"),
+      ).toHaveLength(2);
+    });
+    expect(within(thread).queryByRole("group", { name: "添付" })).toBeNull();
+    expect(thread.querySelector(".conversation-image-open")).toBeNull();
+  });
+
+  it("says over the body that its raiser judged no visual could help", () => {
+    motion(true);
+    const task = askingTask(12, {
+      title: "設定の既定値",
+      escalations: [
+        questionWire({
+          id: 12,
+          taskId: 12,
+          question: { markdown: "既定値を 30 秒にしてよいか", at: NOW },
+          noVisualAppropriate: true,
+        }),
+      ],
+    });
+    mount({ ...BOARD, answer: [task] });
+    openFull(document.querySelector<HTMLElement>('[data-task-id="12"]')!);
+    expect(
+      document.querySelector(".orchestrator-thread .orchestrator-no-visual"),
+    ).toHaveTextContent(/視覚資料なし/u);
   });
 
   it("links a path found in any of the task's folders, opens it in the Workspace that holds it, and copies it from its menu", async () => {
@@ -1947,12 +1948,18 @@ describe("a question, drawn as the conversation draws a message", () => {
     const inWorkspace = await within(thread).findByTitle(
       "/w/payments/src/auth/retry.ts をエディタで開く",
     );
+    // Every relative candidate of the body, its 添付 section's file names
+    // among them (ordinary Markdown now), asked of each folder.
     expect(resolveEscalationPaths).toHaveBeenCalledWith("/w/wt", [
       "src/auth/login.ts",
       "src/auth/retry.ts",
+      "retry.png",
+      "backoff.png",
     ]);
     expect(resolveEscalationPaths).toHaveBeenCalledWith("/w/payments", [
       "src/auth/retry.ts",
+      "retry.png",
+      "backoff.png",
     ]);
     fireEvent.click(inWorkspace);
     expect(openLinkedFile).toHaveBeenCalledWith(
@@ -4655,28 +4662,33 @@ describe("the グラフ tab", () => {
     const field = within(foot).getByRole("textbox", {
       name: "%3 についての指示",
     });
-    // A pasted picture: a thumbnail over the field, with its own Remove.
+    // A pasted picture: a thumbnail over the field, with its own Remove,
+    // and placed in the words by its name, where the person moves it.
     fireEvent.paste(field, { clipboardData: { files: [shot()] } });
     const remove = await within(foot).findByRole("button", {
       name: "shot.png を削除",
     });
-    // Removed from the keyboard: the keys go back to the field.
+    expect(field).toHaveValue("![shot](shot.png)\n");
+    // Removed from the keyboard: the keys go back to the field, and its
+    // place in the words goes with it.
     remove.focus();
     fireEvent.click(remove);
     expect(
       within(foot).queryByRole("button", { name: "shot.png を削除" }),
     ).toBeNull();
     expect(field).toHaveFocus();
+    expect(field).toHaveValue("");
+    fireEvent.change(field, { target: { value: "この画面の崩れを先に" } });
     fireEvent.paste(field, { clipboardData: { files: [shot()] } });
     await within(foot).findByRole("button", { name: "shot.png を削除" });
-    fireEvent.change(field, { target: { value: " この画面の崩れを先に " } });
+    expect(field).toHaveValue("この画面の崩れを先に\n\n![shot](shot.png)\n");
     await act(async () => {
       fireEvent.keyDown(field, { key: "Enter", ...SUBMIT });
       await Promise.resolve();
     });
     expect(sendOrchestratorInstruction).toHaveBeenCalledWith(
       3,
-      "この画面の崩れを先に",
+      "この画面の崩れを先に\n\n![shot](shot.png)",
       [{ name: "shot.png", bytes: expect.any(Uint8Array) }],
     );
     const [[, , pictures]] = sendOrchestratorInstruction.mock
@@ -4812,7 +4824,7 @@ describe("the グラフ tab", () => {
     expect(within(foot).queryByRole("status")).toBeNull();
   });
 
-  it("sends an option pressed with only pictures attached as the option, the pictures its supplement", async () => {
+  it("sends an option pressed with only pictures attached: the option, the pictures placed as its supplement", async () => {
     mount(richQuestion());
     toGraph();
     fireEvent.click(
@@ -4831,16 +4843,14 @@ describe("the グラフ tab", () => {
     const option = within(
       within(foot).getByLabelText("クイック返信"),
     ).getAllByRole("button")[0]!;
-    // Free Send takes words: pictures alone go with an option.
-    expect(
-      within(foot).getByRole("button", { name: "!1 に回答を送信" }),
-    ).toBeDisabled();
     fireEvent.click(option);
     const [call] = answerEscalation.mock.calls as unknown as [
       [number, string, string, { name: string }[]],
     ];
     expect(call[0]).toBe(1);
-    expect(call[1]).toBe(call[2]);
+    // The words are the picture's place; the option goes as the answer.
+    expect(call[1]).toBe("![shot](shot.png)\n");
+    expect(call[2]).toEqual(expect.any(String));
     expect(call[3]).toEqual([
       { name: "shot.png", bytes: expect.any(Uint8Array) },
     ]);

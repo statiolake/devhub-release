@@ -29,17 +29,11 @@ export interface DevhubProduct {
 	/**
 	 * The binaries the app build bundles (`scripts/fetch-binaries.mjs`,
 	 * `docs/bundled-binaries.md`): each `<tool>Version`, and per `<os>-<arch>`
-	 * an upstream's URL and sha256 (the tools release is found by its tag
-	 * on the checkout's own repository, immutable, not pinned). The app reads only the versions at runtime;
-	 * what it runs and delivers is in `out/`, and nothing is downloaded.
-	 *
-	 * `tools` is DevHub's own release (`scripts/build_tools.py`) holding tmux,
-	 * bash and, from tools-4, OpenSSH. `toolsVersion` is the release this
-	 * tree builds; `toolsDownloadVersion`, when stated, the earlier one it
-	 * bundles instead (`runtime/bundledSsh.ts`, `bundlesOpenssh`).
+	 * an upstream's URL and sha256. tmux, bash and OpenSSH are DevHub's own,
+	 * built with the app (`scripts/build_tools.py`), so only their versions
+	 * are stated. The app reads only the versions at runtime; what it runs
+	 * and delivers is in `out/`, and nothing is downloaded.
 	 */
-	readonly toolsVersion?: string;
-	readonly toolsDownloadVersion?: string;
 	readonly tmuxVersion?: string;
 	/** The bash Claude Code runs in: delivered to hosts, and in the app here (`out/bash`). */
 	readonly bashVersion?: string;

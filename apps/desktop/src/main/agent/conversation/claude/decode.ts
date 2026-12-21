@@ -38,6 +38,7 @@ import {
 } from "../../../../model/conversation.js";
 import { type Elicitation, formFields } from "../elicitation.js";
 import { ProtocolMismatch } from "../protocolAdapter.js";
+import type { AgentGoal } from "../../../../model/goal.js";
 import {
 	NOTICE_WORDS,
 	type NoticeWords,
@@ -311,6 +312,12 @@ export type ClaudeLine =
 			readonly message: Extract<ClaudeLine, { type: "assistant" | "user" }>;
 	  }
 	| { readonly type: "unused" }
+	/**
+	 * The session's goal as the CLI reports it (`active_goal`, the Agent
+	 * SDK's `SDKActiveGoalMessage`): set and not yet met, or none once it is
+	 * cleared or met.
+	 */
+	| { readonly type: "goal"; readonly goal: AgentGoal | undefined }
 	/** A system event of a subtype DevHub has never heard of. */
 	| {
 			readonly type: "reported";
@@ -627,6 +634,31 @@ class Fields {
 	}
 }
 
+/**
+ * `active_goal`'s `value`: the condition `/goal` set, how many checks found
+ * it unmet (`iterations`) and the last one's reason; `null` for none. Claude
+ * reports no status: a goal it holds is being worked toward.
+ */
+function decodeGoal(
+	value: JsonValue | undefined,
+	f: Fields,
+): AgentGoal | undefined {
+	if (value === null || value === undefined) return undefined;
+	const goal = f.object(value, "active_goal.value");
+	return {
+		objective: f.string(goal.condition, "active_goal.value.condition"),
+		status: "active",
+		tokensUsed: undefined,
+		tokenBudget: undefined,
+		timeUsedSeconds: undefined,
+		checks: f.number(goal.iterations, "active_goal.value.iterations"),
+		lastReason: f.optionalString(
+			goal.last_reason,
+			"active_goal.value.last_reason",
+		),
+	};
+}
+
 function parse(line: string, fields: Fields, side: string): JsonObject {
 	let value: JsonValue;
 	try {
@@ -724,17 +756,18 @@ export function decodeReceived(
 		//   draws one by one;
 		// - transcript_mirror: for a SessionStore host, not exposed to SDK
 		//   consumers;
-		// - autocompact_state, active_goal: levels for a cloud worker's
-		//   indicators, which DevHub does not draw;
+		// - autocompact_state: a level for a cloud worker's indicator, which
+		//   DevHub does not draw;
 		// - session_notice: coordination notices of sealed helper sessions.
 		case "keep_alive":
 		case "command_lifecycle":
 		case "tool_use_summary":
 		case "transcript_mirror":
 		case "autocompact_state":
-		case "active_goal":
 		case "session_notice":
 			return { type: "unused" };
+		case "active_goal":
+			return { type: "goal", goal: decodeGoal(raw.value, f) };
 		default:
 			return { type: "unknown", key: type, raw };
 	}

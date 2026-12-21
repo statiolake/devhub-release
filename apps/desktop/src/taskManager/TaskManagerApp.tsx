@@ -41,6 +41,7 @@ import { failureWords, subscribeToUnhandled } from "../shell/failure";
 import { StatusPage } from "../shell/statusBar/registry";
 import { usePageNotices } from "../shell/pageNotices/registry";
 import { PageNoticesHere } from "../shell/pageNotices/PageNoticesHere";
+import { Dialog } from "../shell/components/shell/Dialog";
 
 /** How often a visible window asks again. */
 export const REFRESH_MS = 2_000;
@@ -383,6 +384,8 @@ function TaskManagerWindow({ client }: { client: TaskManagerApi }) {
   const [toggled, setToggled] = useState<ReadonlySet<string>>(new Set());
   const [selected, setSelected] = useState<string>();
   const [copied, setCopied] = useState(false);
+  // The row whose 終了… was pressed: asked in this window, never a native box.
+  const [killing, setKilling] = useState<TaskRowWire>();
 
   const rows = useMemo(
     () => (snapshot ? visibleRows(snapshot.rows, sort, toggled) : []),
@@ -411,10 +414,26 @@ function TaskManagerWindow({ client }: { client: TaskManagerApi }) {
                 : { kind: "agent", agentId: row.agentId },
             );
           case "kill":
-            return client.kill(row.pid ?? 0);
+            setKilling(row);
+            return undefined;
         }
       })();
       void Promise.resolve(done).then(
+        () => {
+          refresh();
+        },
+        (error: unknown) => {
+          setMessage(failureWords(error));
+        },
+      );
+    },
+    [client, refresh],
+  );
+
+  const kill = useCallback(
+    (row: TaskRowWire) => {
+      setKilling(undefined);
+      void client.kill(row.pid ?? 0).then(
         () => {
           refresh();
         },
@@ -599,6 +618,51 @@ function TaskManagerWindow({ client }: { client: TaskManagerApi }) {
           </div>
         </>
       )}
+      {killing === undefined ? null : (
+        <KillQuestion
+          row={killing}
+          onKill={() => {
+            kill(killing);
+          }}
+          onCancel={() => {
+            setKilling(undefined);
+          }}
+        />
+      )}
     </div>
+  );
+}
+
+/**
+ * Ending a process, asked in this window the way DevHub asks
+ * (`Dialog`): the consequence once, the answer that destroys never what
+ * Return takes.
+ */
+function KillQuestion({
+  row,
+  onKill,
+  onCancel,
+}: {
+  readonly row: TaskRowWire;
+  readonly onKill: () => void;
+  readonly onCancel: () => void;
+}) {
+  const under =
+    row.processCount > 1
+      ? `、その下のプロセス ${String(row.processCount - 1)} 個`
+      : "";
+  return (
+    <Dialog
+      title={`「${row.label}」を終了しますか？`}
+      question={`プロセス ${String(row.pid ?? "")} (${formatBytes(row.memoryBytes)}${under}) に SIGTERM を送ります。実行中の処理は失われます。`}
+      note={
+        row.detail === undefined ? undefined : (
+          <span className="mac-caption">{row.detail}</span>
+        )
+      }
+      answers={{ destructive: { id: "kill", label: "終了" } }}
+      onChoose={onKill}
+      onCancel={onCancel}
+    />
   );
 }

@@ -8,30 +8,25 @@
  * is too low" — and the next key goes on, whatever account the Agent's
  * subscription is.
  *
- * Each key is one secret of DevHub's store, by label: `work` is
- * `anthropic-api-key.work`, on macOS the Keychain item (service)
- * `devhub.anthropic-api-key.work`, account `devhub` (`secretStore.ts`). The
- * key itself never passes through main: the bridge reads it from where its
- * source says, as it does for `api_key_secret`.
+ * Each key is a secret reference of `[claude] api_keys`
+ * (`devhub://work/anthropic-api-key`), and the reference is what the log
+ * lines and notices name it by. One key is a list of one: no pool, and a
+ * refusal for credit is the API's being out (`ApiSpend.creditExhausted`).
  *
  * A refused key is out for `REFUSED_FOR_MS` (credit can be added in the
  * Console meanwhile), or until DevHub restarts. With every key out, the API
  * is out as before (`ApiSpend.creditExhausted`).
  */
 
-import { apiKeyPoolSecret, type ClaudeConfig } from "../../model/config.js";
-import type { SecretStore } from "../secrets/secretStore.js";
-import { apiKeySource, type ApiKeySource } from "./apiKeySource.js";
+import type { ClaudeConfig } from "../../model/config.js";
+import { secretRef } from "../../model/secretRef.js";
+import type { ApiKeySource } from "./apiKeySource.js";
 
 /** How long a key refused for credit stays out before it is tried again. */
 export const REFUSED_FOR_MS = 6 * 60 * 60 * 1000;
 
 export interface ApiKeyPoolOptions {
-	readonly claude: () => Pick<
-		ClaudeConfig,
-		"api_keys" | "api_key_secret" | "api_key_env"
-	>;
-	readonly store: Pick<SecretStore, "locate">;
+	readonly claude: () => Pick<ClaudeConfig, "api_keys">;
 	/** Whether a key can be read from the source now (`KeyProbe`); absent: it can. */
 	readonly readable?: (source: ApiKeySource) => boolean;
 	readonly now: () => number;
@@ -40,18 +35,18 @@ export interface ApiKeyPoolOptions {
 
 export class ApiKeyPool {
 	readonly #options: ApiKeyPoolOptions;
-	/** Labels refused for credit, with when. */
+	/** References refused for credit, with when. */
 	readonly #refused = new Map<string, number>();
-	/** The label each Agent's bridge was launched with. */
+	/** The reference each Agent's bridge was launched with. */
 	readonly #launched = new Map<string, string>();
 
 	constructor(options: ApiKeyPoolOptions) {
 		this.#options = options;
 	}
 
-	/** Whether `[claude] api_keys` names a pool. */
+	/** Whether `[claude] api_keys` names a pool: more than one key. */
 	get pooled(): boolean {
-		return this.#options.claude().api_keys.length > 0;
+		return this.#options.claude().api_keys.length > 1;
 	}
 
 	#isOut(label: string): boolean {
@@ -65,10 +60,10 @@ export class ApiKeyPool {
 	}
 
 	#source(label: string): ApiKeySource {
-		return this.#options.store.locate(apiKeyPoolSecret(label));
+		return secretRef(label);
 	}
 
-	/** The label in use now: the first neither refused nor unreadable. */
+	/** The reference in use now: the first neither refused nor unreadable. */
 	currentLabel(): string | undefined {
 		const readable = this.#options.readable ?? (() => true);
 		return this.#options
@@ -79,12 +74,13 @@ export class ApiKeyPool {
 	}
 
 	/**
-	 * Where the key is now: the pool's current key, or with no pool the one
-	 * `api_key_secret` / `api_key_env` names. Undefined: none left.
+	 * The key now: the pool's current key, or with no pool the one key.
+	 * Undefined: none named, or none left.
 	 */
 	source(): ApiKeySource | undefined {
 		if (!this.pooled) {
-			return apiKeySource(this.#options.claude(), this.#options.store);
+			const [only] = this.#options.claude().api_keys;
+			return only === undefined ? undefined : this.#source(only);
 		}
 		const label = this.currentLabel();
 		return label === undefined ? undefined : this.#source(label);
@@ -98,7 +94,7 @@ export class ApiKeyPool {
 		return source;
 	}
 
-	/** The label an Agent's bridge runs with, when pooled. */
+	/** The reference an Agent's bridge runs with, when pooled. */
 	labelOf(agentId: string): string | undefined {
 		return this.#launched.get(agentId);
 	}

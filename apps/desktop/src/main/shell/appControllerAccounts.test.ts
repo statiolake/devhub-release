@@ -141,8 +141,8 @@ function controller(fields: object) {
 				journal: new NoticeJournal({ write: () => undefined }),
 				copy: () => undefined,
 			}),
-			// What a snapshot says each Workspace's Agents may do (`agentAccess`).
-			browsers: { mode: () => "off" },
+			// What a snapshot says each Agent may do (`BrowserHost.grants`).
+			browsers: { grants: () => [] },
 			terminalAccess: new TerminalAccessStore({
 				configured: () => "off",
 				changed: () => undefined,
@@ -257,7 +257,7 @@ describe("AppController and Claude accounts", () => {
 			new Map(),
 			"gui",
 			undefined,
-			new Map([["ANTHROPIC_API_KEY", "anthropic-api-key"]]),
+			new Map([["ANTHROPIC_API_KEY", "devhub://local/anthropic-api-key"]]),
 		);
 		const { coordinator, finish } = launching(keyed);
 		finish();

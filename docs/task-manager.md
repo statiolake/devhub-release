@@ -182,8 +182,9 @@ process's `/proc/<pid>/status`, and `getAppMetrics`. A window nobody can see cos
 
 End… is offered only on a process that is not one of DevHub's own — never
 main, the GPU, a utility, a renderer, the PTY
-server or one of its clients. Main asks first, as a sheet on the window, saying
-what it is, its pid and its memory. It then checks the pid is a row the last
+server or one of its clients. The window asks first, in its own dialog
+(`Dialog`, never a native box), saying what it is, its pid, its memory and
+its command line; 終了 is never what Return takes. Main then checks the pid is a row the last
 snapshot offered End on and still runs the command line that row showed — a
 pid reused in between is somebody else's process and is left alone — and
 sends that one process SIGTERM.

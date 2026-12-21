@@ -165,6 +165,12 @@ export interface DropInput {
   insert(text: string): void;
   /** Pictures attached as a message's: an input that takes them (a composer). */
   readonly attach?: (files: readonly File[]) => void;
+  /**
+   * The Workspace its words are about, when it is not the page's (a task's
+   * composer on the Orchestrator's page): where a copy of dropped files
+   * goes (`agentDrop.ts`).
+   */
+  readonly workspaceId?: string;
 }
 
 const INPUT_ATTRIBUTE = "data-drop-input";
@@ -197,6 +203,9 @@ export function useDropInput(
     if (element === null) return;
     return registerDropInput(element, {
       quoting: latest.current.quoting,
+      get workspaceId() {
+        return latest.current.workspaceId;
+      },
       insert: (text) => {
         latest.current.insert(text);
       },

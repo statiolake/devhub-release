@@ -35,6 +35,7 @@ import type {
 } from "../../ipc/contract";
 import type { FileRange } from "../../ipc/conversation";
 import type { CliSetting } from "../../model/cliDefaults";
+import type { GoalRequest } from "../../model/goal";
 import {
   UNREAD_TRANSCRIPT,
   TranscriptFold,
@@ -181,6 +182,8 @@ export function ConversationPane({
       interrupt: () => bridge.conversation.interrupt(agentId),
       cancelLimitResume: () => bridge.conversation.cancelLimitResume(agentId),
       stopTask: (task: string) => bridge.conversation.stopTask(agentId, task),
+      goal: (request: GoalRequest) =>
+        bridge.conversation.goal(agentId, request),
       runInBackground: (call: EntryId | undefined) =>
         bridge.conversation.runInBackground(agentId, call),
       answer: (request: RequestId, answer: RequestAnswer) =>

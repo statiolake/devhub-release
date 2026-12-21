@@ -65,22 +65,25 @@ describe("what starts unchecked", () => {
 });
 
 describe("the sheet's rows", () => {
-  it("counts each site's cookies, in name order, and checks the ordinary ones", () => {
-    const rows = cookieSiteRows([
-      ".github.com",
-      "github.com",
-      "accounts.google.com",
-      ".google.com",
-      "example.co.jp",
-    ]);
+  it("counts each site's cookies and passwords, in name order, and checks each kind the ordinary ones have", () => {
+    const rows = cookieSiteRows(
+      [
+        ".github.com",
+        "github.com",
+        "accounts.google.com",
+        ".google.com",
+        "example.co.jp",
+      ],
+      ["github.com", "accounts.google.com", "console.example.test"],
+    );
     expect(rows).toEqual([
-      { site: "example.co.jp", cookies: 1 },
-      { site: "github.com", cookies: 2 },
-      { site: "google.com", cookies: 2, sensitive: "identity" },
+      { site: "example.co.jp", cookies: 1, passwords: 0 },
+      { site: "example.test", cookies: 0, passwords: 1 },
+      { site: "github.com", cookies: 2, passwords: 1 },
+      { site: "google.com", cookies: 2, passwords: 1, sensitive: "identity" },
     ]);
-    expect([...initiallyChecked(rows)]).toEqual([
-      "example.co.jp",
-      "github.com",
-    ]);
+    const checked = initiallyChecked(rows);
+    expect([...checked.cookies]).toEqual(["example.co.jp", "github.com"]);
+    expect([...checked.passwords]).toEqual(["example.test", "github.com"]);
   });
 });

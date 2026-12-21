@@ -2336,6 +2336,10 @@ function rereadConverted(
  *   version 9 until the report's special actions, statiolake/project-items#189):
  *   on a report raised on an event it was what 「再試行」 is now (`retry`), on
  *   any other it closed the report (`close`); converted so, a line each.
+ * - **A ledger row told on the master's rung** (written by a trouble's
+ *   「閉じる」 before statiolake/project-items#392, `closedOnMastersRung`):
+ *   its rungs dropped, so its ladder starts again from its first
+ *   responder, as a report closed now leaves it; a line each.
  */
 function withoutLeftovers(value: Record<string, unknown>): {
   readonly value: Record<string, unknown>;
@@ -2482,7 +2486,34 @@ function withoutLeftovers(value: Record<string, unknown>): {
         return [report];
       }),
     };
+  const standings = list(value["standings"]);
+  if (standings.some(closedOnMastersRung))
+    out = {
+      ...out,
+      standings: standings.map((one) => {
+        if (!closedOnMastersRung(one)) return one;
+        const { rungs: _rungs, ...rest } = one;
+        void _rungs;
+        said.push(
+          `the ledger's ${String(rest["kind"])} on ${String(rest["subject"])} (${String(rest["marks"])}), kept told on the master's rung since its trouble was closed, starts its ladder again from its first responder: 「閉じる」 makes a report as if it had never been raised.`,
+        );
+        return rest;
+      }),
+    };
   return { value: out, said, notices };
+}
+
+/**
+ * Whether stored ledger row `one` was left told on the master's rung by
+ * its trouble's 「閉じる」 (before statiolake/project-items#392): no rung of
+ * the master's is recorded any more (`RungTold`).
+ */
+function closedOnMastersRung(one: unknown): one is Record<string, unknown> {
+  return (
+    isRecord(one) &&
+    Array.isArray(one["rungs"]) &&
+    one["rungs"].some((rung) => isRecord(rung) && rung["to"] === "master")
+  );
 }
 
 /**

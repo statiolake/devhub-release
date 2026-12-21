@@ -13,10 +13,7 @@
  *
  * No sshd, no bundled ssh, or a test user with no login shell is a failure,
  * never a skip: this is the only place the pinned binary meets a server
- * before a person's Mac does. The one exception is a build whose
- * `product.json` declares a tools release without OpenSSH
- * (`bundlesOpenssh`): it has no ssh to test, and is tested instead for
- * refusing every SSH Workspace, saying why, with an ssh on the PATH.
+ * before a person's Mac does.
  */
 
 import { execFile, spawn, type ChildProcess } from "node:child_process";
@@ -39,11 +36,7 @@ import { makeSocketDir } from "../../model/testScratch.js";
 import { devhubProduct } from "../product.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
-import {
-	bundledSshPath,
-	bundledToolsRelease,
-	bundlesOpenssh,
-} from "./bundledSsh.js";
+import { bundledSshPath } from "./bundledSsh.js";
 import { SshRuntime, sshOptionArgv } from "./ssh.js";
 import {
 	controlDirectorySwept,
@@ -51,7 +44,6 @@ import {
 	forgetSshClients,
 	onSshNotice,
 	reportsOpenssh,
-	sshClientReady,
 } from "./sshClient.js";
 import { readTailscaleCheck } from "./tailscaleCheck.js";
 import { TmuxTerminalRuntime } from "../terminal/tmux.js";
@@ -65,7 +57,6 @@ import { bundledTmux } from "../terminal/bundledTmux.js";
 const SSHD = "/usr/sbin/sshd";
 const SSH = bundledSshPath();
 const VERSION = devhubProduct().opensshVersion ?? "";
-const BUNDLED = bundlesOpenssh();
 
 let scratch: string;
 let sshd: ChildProcess | undefined;
@@ -178,7 +169,6 @@ function exec(runtime: SshRuntime, argv: readonly string[]) {
 
 beforeAll(async () => {
 	forgetSshClients();
-	if (!BUNDLED) return;
 	// Failures, never skips.
 	accessSync(SSH, constants.X_OK);
 	if (!existsSync(SSHD)) {
@@ -287,20 +277,7 @@ afterAll(async () => {
 		await rm(scratch, { recursive: true, force: true });
 });
 
-describe.runIf(!BUNDLED)("a build declared without DevHub's ssh", () => {
-	it("has none, and refuses an SSH Workspace saying why, never running the PATH's", async () => {
-		expect(existsSync(SSH)).toBe(false);
-		await expect(sshClientReady(SSH, VERSION, process.env)).rejects.toThrow(
-			new RegExp(
-				`has no ssh .* never one from the PATH\\. It was built with DevHub's ` +
-					`tools-${bundledToolsRelease()}, which has no OpenSSH`,
-				"u",
-			),
-		);
-	});
-});
-
-describe.runIf(BUNDLED)("DevHub's own ssh, against a real sshd", () => {
+describe("DevHub's own ssh, against a real sshd", () => {
 	it("is the pinned OpenSSH, and runs with nothing from the environment", async () => {
 		const said = await run(SSH, ["-V"], {});
 		expect(said.code).toBe(0);

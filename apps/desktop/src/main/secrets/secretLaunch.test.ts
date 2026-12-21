@@ -1,62 +1,66 @@
 /**
- * A profile's secrets on their way to a program: the reader's rule and the
- * check before a start are one rule, and a profile becomes its program's
- * environment in one place (`profileProcess`).
+ * A profile's secrets on their way to a program: resolved by main, placed
+ * in a file of DevHub's own directory on the machine (`placeSecret`), read
+ * and deleted by the reader in front of the program (`secretReaderLines`),
+ * and a profile made its program's environment in one place
+ * (`profileProcess`).
  */
 
-import { spawn, spawnSync, type execFile } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
 	chmodSync,
 	existsSync,
 	mkdirSync,
-	mkdtempSync,
 	readdirSync,
 	readFileSync,
-	rmSync,
 	statSync,
 	symlinkSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
-import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { ownGroup, signalGroup } from "../ownedProcess.testKit.js";
 import { ORCHESTRATOR_LAUNCH_ID } from "../../model/domain.js";
+import { makeScratchDir, removeScratchDir } from "../../model/testScratch.js";
 import { shellQuote } from "../runtime/quote.js";
-import type { SecretLocation } from "./secretStore.js";
+import { SecretRefused } from "./resolver.js";
+import { SecretValue } from "./secretValue.js";
+import type { SecretRef } from "../../model/secretRef.js";
 import {
 	placeSecret,
 	profileProcess,
-	secretUnreadable,
+	SWEEP_MINUTES,
 	withSecretReader,
 	type ProcessProfile,
 } from "./secretLaunch.js";
 
 const VALUE = "sk-test-DEVHUB-launch-secret";
+const secret = (text = VALUE) => new SecretValue(text);
 
 let scratch: string;
 beforeEach(() => {
-	scratch = mkdtempSync(join(tmpdir(), "devhub-secret-launch-"));
+	scratch = makeScratchDir("secret-launch");
 });
 afterEach(() => {
-	rmSync(scratch, { recursive: true, force: true });
+	removeScratchDir(scratch);
 });
 
 /** What the reader in front of a program gives it as `$K`, and what it said. */
-function readByReader(location: SecretLocation): {
+function readByReader(path: string): {
 	readonly code: number | null;
 	readonly value: string;
 	readonly said: string;
 } {
 	const [file, ...args] = withSecretReader(
 		["/bin/sh", "-c", 'printf %s "$K"'],
-		{ K: location },
+		{ K: path },
 	);
 	const run = spawnSync(file!, args, { encoding: "utf8" });
 	return { code: run.status, value: run.stdout, said: run.stderr };
 }
 
-describe("the reader and the check before a start", () => {
+describe("the reader in front of a program", () => {
 	const cases: readonly (readonly [string, (path: string) => void, boolean])[] =
 		[
 			[
@@ -81,14 +85,6 @@ describe("the reader and the check before a start", () => {
 				false,
 			],
 			[
-				"a 0700 file",
-				(path) => {
-					writeFileSync(path, VALUE, { mode: 0o600 });
-					chmodSync(path, 0o700);
-				},
-				false,
-			],
-			[
 				"a symlink to a 0600 file",
 				(path) => {
 					writeFileSync(`${path}.real`, VALUE, { mode: 0o600 });
@@ -96,82 +92,42 @@ describe("the reader and the check before a start", () => {
 				},
 				false,
 			],
-			["a directory", (path) => mkdirSync(path, { mode: 0o700 }), false],
 			[
 				"an empty file",
-				(path) => writeFileSync(path, "\n", { mode: 0o600 }),
+				(path) => writeFileSync(path, "", { mode: 0o600 }),
 				false,
 			],
 			["nothing", () => undefined, false],
 		];
 
-	it.each(cases)("agree on %s", async (_, make, taken) => {
-		const path = join(scratch, "key");
-		make(path);
-		const location: SecretLocation = { kind: "file", path };
-		const why = await secretUnreadable(location);
-		expect(why === undefined).toBe(taken);
-		const read = readByReader(location);
-		if (taken) {
-			expect(read).toEqual({ code: 0, value: VALUE, said: "" });
-		} else {
-			expect(read.code).not.toBe(0);
-			expect(read.value).toBe("");
-			expect(read.said).toContain(
-				`DevHub は ファイル ${path} から K を読めなかったため`,
-			);
-		}
-		expect(read.said).not.toContain(VALUE);
-	});
+	it.each(cases)(
+		"takes %s or refuses it, and deletes it either way",
+		(_, make, taken) => {
+			const path = join(scratch, "slot.K");
+			make(path);
+			const read = readByReader(path);
+			if (taken) {
+				expect(read).toEqual({ code: 0, value: VALUE, said: "" });
+			} else {
+				expect(read.code).not.toBe(0);
+				expect(read.value).toBe("");
+				expect(read.said).toContain(
+					`DevHub が K を渡すファイル ${path} を読めなかったため`,
+				);
+				expect(read.said).toContain("コマンドを始めませんでした");
+			}
+			expect(read.said).not.toContain(VALUE);
+			expect(existsSync(path)).toBe(false);
+		},
+	);
 
-	it("put the value in no argv: the reader's lines name where, not what", () => {
-		const path = join(scratch, "key");
+	it("puts the value in no argv: the reader's lines name where, not what", () => {
+		const path = join(scratch, "slot.K");
 		writeFileSync(path, VALUE, { mode: 0o600 });
-		const argv = withSecretReader(["prog", "--flag"], {
-			K: { kind: "file", path },
-		});
+		const argv = withSecretReader(["prog", "--flag"], { K: path });
 		expect(argv.join("\0")).not.toContain(VALUE);
 		expect(argv.slice(-2)).toEqual(["prog", "--flag"]);
 		expect(withSecretReader(["prog"], {})).toEqual(["prog"]);
-	});
-
-	it("ask the Keychain for the value itself, and let it go", async () => {
-		const security = vi.fn(
-			(
-				_file: string,
-				args: readonly string[],
-				_options: unknown,
-				done: (error: Error | null, stdout: string) => void,
-			) => {
-				done(null, args.includes("-w") ? `${VALUE}\n` : "");
-			},
-		);
-		const keychain: SecretLocation = {
-			kind: "keychain",
-			service: "devhub.openai-key",
-		};
-		expect(
-			await secretUnreadable(keychain, security as unknown as typeof execFile),
-		).toBeUndefined();
-		expect(security.mock.calls[0]?.[1]).toEqual([
-			"find-generic-password",
-			"-s",
-			"devhub.openai-key",
-			"-w",
-		]);
-		const empty = vi.fn(
-			(
-				_file: string,
-				_args: readonly string[],
-				_options: unknown,
-				done: (error: Error | null, stdout: string) => void,
-			) => {
-				done(null, "\n");
-			},
-		);
-		expect(
-			await secretUnreadable(keychain, empty as unknown as typeof execFile),
-		).toBe("空です");
 	});
 });
 
@@ -181,26 +137,31 @@ describe("a profile as its program's environment", () => {
 		displayName: "Codex",
 		env: new Map([["OPENAI_BASE_URL", "https://example.test"]]),
 		args: [],
-		secrets: new Map(),
+		secretEnv: new Map(),
 		...over,
 	});
-	const store = (path: (name: string) => string) => ({
-		label: "file",
-		locate: (name: string): SecretLocation => ({
-			kind: "file",
-			path: path(name),
-		}),
-		get: () => Promise.resolve(VALUE),
+	const resolver = (answer: (ref: SecretRef) => SecretValue) => ({
+		resolve: (ref: SecretRef, why: string) => {
+			try {
+				return Promise.resolve(answer(ref));
+			} catch (failure: unknown) {
+				return Promise.reject(
+					new SecretRefused(`${why}: ${(failure as Error).message}`),
+				);
+			}
+		},
 	});
 	const nowhere = () => {
 		throw new Error("a profile without secrets asks nothing of the machine");
 	};
 
 	it("is its env, and asks nothing of the machine, without secrets", async () => {
-		expect(await profileProcess(profile(), nowhere, undefined)).toEqual({
-			env: { OPENAI_BASE_URL: "https://example.test" },
-			secrets: {},
-		});
+		expect(await profileProcess(profile(), nowhere, "slot", undefined)).toEqual(
+			{
+				env: { OPENAI_BASE_URL: "https://example.test" },
+				secrets: {},
+			},
+		);
 	});
 
 	it("takes an empty value under a key's name: it takes an inherited key away", async () => {
@@ -208,6 +169,7 @@ describe("a profile as its program's environment", () => {
 			await profileProcess(
 				profile({ env: new Map([["OPENAI_API_KEY", ""]]) }),
 				nowhere,
+				"slot",
 				undefined,
 			),
 		).toEqual({ env: { OPENAI_API_KEY: "" }, secrets: {} });
@@ -219,72 +181,100 @@ describe("a profile as its program's environment", () => {
 		[{ args: ["--api-key=sk-x"] }, "the argument --api-key"],
 		[{ args: ["--token", "x"] }, "the argument --token"],
 	] as const)(
-		"refuses a key given as plain text (%o), by what gives it",
+		"refuses a key given as plain text (%o), by what gives it, saying to use secret_env",
 		async (over, named) => {
-			await expect(
-				profileProcess(profile(over), nowhere, undefined),
-			).rejects.toThrow(
-				new RegExp(
-					`^The profile Codex gives a key as plain text \\(${named}\\), so DevHub will not start it\\. .*devhub --tell secrets set`,
-					"u",
-				),
+			const failure = await profileProcess(
+				profile(over),
+				nowhere,
+				"slot",
+				undefined,
+			).then(
+				() => undefined,
+				(error: unknown) => error as Error,
+			);
+			expect(failure?.message).toContain(named);
+			expect(failure?.message).toContain("secret_env");
+			expect(failure?.message).toContain(
+				"コマンドラインの「クリップボードをシークレットとして保存…」で devhub://",
 			);
 		},
 	);
 
 	it("refuses the orchestrator's sessions for a key in [orchestrator] env, in its own words", async () => {
-		await expect(
-			profileProcess(
-				profile({
-					id: ORCHESTRATOR_LAUNCH_ID,
-					displayName: "Orchestrator",
-					env: new Map([["GH_TOKEN", "ghp-x"]]),
-				}),
-				nowhere,
-				undefined,
-			),
-		).rejects.toThrow(
-			/^\[orchestrator\] env gives a key as plain text \(env GH_TOKEN\), so DevHub will not start the orchestrator's sessions\./u,
+		const failure = await profileProcess(
+			profile({
+				id: ORCHESTRATOR_LAUNCH_ID,
+				displayName: "Orchestrator",
+				env: new Map([["GH_TOKEN", "ghp-x"]]),
+			}),
+			nowhere,
+			"slot",
+			undefined,
+		).then(
+			() => undefined,
+			(error: unknown) => error as Error,
 		);
+		expect(failure?.message).toContain("[orchestrator]");
+		expect(failure?.message).toContain("env GH_TOKEN");
 	});
 
-	it("says where each secret is on this Mac, read by the reader's rule first", async () => {
-		const path = join(scratch, "openai-key");
-		writeFileSync(path, VALUE, { mode: 0o600 });
+	it("resolves each reference and places it under the slot, saying only where", async () => {
+		const home = join(scratch, "home");
+		mkdirSync(home);
+		const asked: string[] = [];
 		const started = await profileProcess(
-			profile({ secrets: new Map([["OPENAI_API_KEY", "openai-key"]]) }),
-			() => ({ id: "local", where: "", exec: nowhere }),
-			store((name) => join(scratch, name)),
+			profile({
+				secretEnv: new Map([["OPENAI_API_KEY", "devhub://work/openai-key"]]),
+			}),
+			() => hostAt(home),
+			"agent-1",
+			resolver((ref) => {
+				asked.push(ref.uri);
+				return secret();
+			}),
 		);
-		expect(started.secrets).toEqual({
-			OPENAI_API_KEY: { kind: "file", path },
-		});
+		const path = join(home, ".devhub", "secrets", "agent-1.OPENAI_API_KEY");
+		expect(asked).toEqual(["devhub://work/openai-key"]);
+		expect(started.secrets).toEqual({ OPENAI_API_KEY: path });
+		expect(readFileSync(path, "utf8")).toBe(VALUE);
 		expect(JSON.stringify(started)).not.toContain(VALUE);
 	});
 
-	it("refuses one the reader would not take, by the variable, the place and the fix", async () => {
-		const path = join(scratch, "openai-key");
-		writeFileSync(path, VALUE, { mode: 0o600 });
-		chmodSync(path, 0o644);
+	it("refuses one the resolver cannot resolve, naming the profile, the variable and why", async () => {
+		// The machine is asked where it is (the refusal names it), and given
+		// nothing.
+		const home = join(scratch, "home");
+		mkdirSync(home);
 		await expect(
 			profileProcess(
-				profile({ secrets: new Map([["OPENAI_API_KEY", "openai-key"]]) }),
-				() => ({ id: "local", where: "", exec: nowhere }),
-				store((name) => join(scratch, name)),
+				profile({
+					secretEnv: new Map([
+						["OPENAI_API_KEY", "op://Private/OpenAI/credential"],
+					]),
+				}),
+				() => hostAt(home),
+				"slot",
+				resolver(() => {
+					throw new Error("1Password はまだ読めません");
+				}),
 			),
 		).rejects.toThrow(
-			`ファイル ${path} から OPENAI_API_KEY を読めなかったため (${path} はほかの人も読み書きできます (mode 0644)。DevHub はシークレットを 0600 のファイルからだけ読みます)、DevHub は Codex を始めませんでした (置くには: pbpaste | devhub --tell secrets set openai-key)`,
+			/Codex を始めませんでした。Codex の secret_env\.OPENAI_API_KEY: 1Password はまだ読めません/u,
 		);
+		expect(existsSync(join(home, ".devhub"))).toBe(false);
 	});
 
-	it("refuses secrets where there is no store", async () => {
+	it("refuses secrets before DevHub can resolve them", async () => {
 		await expect(
 			profileProcess(
-				profile({ secrets: new Map([["OPENAI_API_KEY", "openai-key"]]) }),
+				profile({
+					secretEnv: new Map([["OPENAI_API_KEY", "devhub://local/openai-key"]]),
+				}),
 				nowhere,
+				"slot",
 				undefined,
 			),
-		).rejects.toThrow("シークレットストアがありません");
+		).rejects.toThrow("シークレットを読む仕組みがまだ用意されていない");
 	});
 });
 
@@ -375,25 +365,58 @@ function hostAt(
 	} as unknown as Parameters<typeof placeSecret>[0];
 }
 
-describe("a secret's copy on another machine", () => {
-	it("is written whole by launches at once, the last one staying, and nothing else left", async () => {
+describe("a secret placed for a launch", () => {
+	const FILE = "slot-1.OPENAI_API_KEY";
+
+	it("is written whole by placements at once, the last one staying, and nothing else left", async () => {
 		const home = join(scratch, "home");
 		mkdirSync(home);
 		const values = ["a", "b", "c", "d", "e", "f"].map(
 			(letter) => `sk-${letter.repeat(4096)}`,
 		);
 		const placed = await Promise.all(
-			values.map((value) => placeSecret(hostAt(home), "openai-key", value)),
+			values.map((value) => placeSecret(hostAt(home), FILE, secret(value))),
 		);
-		const path = join(home, ".devhub", "secrets", "openai-key");
-		expect(new Set(placed.map((each) => JSON.stringify(each)))).toEqual(
-			new Set([JSON.stringify({ kind: "file", path })]),
-		);
+		const path = join(home, ".devhub", "secrets", FILE);
+		expect(new Set(placed)).toEqual(new Set([path]));
 		expect(values).toContain(readFileSync(path, "utf8"));
 		expect(statSync(path).mode & 0o777).toBe(0o600);
-		expect(readdirSync(join(home, ".devhub", "secrets"))).toEqual([
-			"openai-key",
-		]);
+		expect(readdirSync(join(home, ".devhub", "secrets"))).toEqual([FILE]);
+	});
+
+	it("is read and deleted by the reader of the launch it was placed for", async () => {
+		const home = join(scratch, "home");
+		mkdirSync(home);
+		const path = await placeSecret(hostAt(home), FILE, secret());
+		const read = readByReaderAs("OPENAI_API_KEY", path);
+		expect(read).toEqual({ code: 0, value: VALUE, said: "" });
+		expect(readdirSync(join(home, ".devhub", "secrets"))).toEqual([]);
+	});
+
+	it(`sweeps a delivery left for more than ${String(SWEEP_MINUTES)} minutes, and keeps a fresh one`, async () => {
+		const home = join(scratch, "home");
+		const secrets = join(home, ".devhub", "secrets");
+		mkdirSync(secrets, { recursive: true, mode: 0o700 });
+		chmodSync(join(home, ".devhub"), 0o700);
+		const stale = join(secrets, "old-slot.OPENAI_API_KEY");
+		const fresh = join(secrets, "new-slot.OPENAI_API_KEY");
+		writeFileSync(stale, VALUE, { mode: 0o600 });
+		writeFileSync(fresh, VALUE, { mode: 0o600 });
+		const long = new Date(Date.now() - (SWEEP_MINUTES + 5) * 60_000);
+		utimesSync(stale, long, long);
+		await placeSecret(hostAt(home), FILE, secret());
+		expect(readdirSync(secrets).sort()).toEqual(
+			[FILE, "new-slot.OPENAI_API_KEY"].sort(),
+		);
+	});
+
+	it("refuses a name that is not a delivery file's", async () => {
+		const home = join(scratch, "home");
+		mkdirSync(home);
+		for (const bad of ["../x.K", "openai-key", "a/b.K", ".hidden.K"])
+			await expect(placeSecret(hostAt(home), bad, secret())).rejects.toThrow(
+				"is not a delivery file's name",
+			);
 	});
 
 	it("is refused, and nothing kept, when less of it arrives than was sent", async () => {
@@ -401,11 +424,7 @@ describe("a secret's copy on another machine", () => {
 		mkdirSync(home);
 		const length = `${String(Buffer.byteLength(VALUE))}\n`;
 		await expect(
-			placeSecret(
-				hostAt(home, { cut: length.length + 5 }),
-				"openai-key",
-				VALUE,
-			),
+			placeSecret(hostAt(home, { cut: length.length + 5 }), FILE, secret()),
 		).rejects.toThrow(
 			`DevHub が送ったシークレットは ${String(Buffer.byteLength(VALUE))} バイトで、届いたのは 5 バイトだったため、何も保存しませんでした`,
 		);
@@ -416,7 +435,7 @@ describe("a secret's copy on another machine", () => {
 		const home = join(scratch, "home");
 		mkdirSync(home);
 		await expect(
-			placeSecret(hostAt(home, { cut: 1 }), "openai-key", VALUE),
+			placeSecret(hostAt(home, { cut: 1 }), FILE, secret()),
 		).rejects.toThrow("DevHub がシークレットの前に長さを送らなかった");
 		expect(readdirSync(join(home, ".devhub", "secrets"))).toEqual([]);
 	});
@@ -428,8 +447,8 @@ describe("a secret's copy on another machine", () => {
 			"-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n-----END PRIVATE KEY-----\n";
 		const failure = await placeSecret(
 			hostAt(home, { instead: Buffer.from(pem) }),
-			"openai-key",
-			VALUE,
+			FILE,
+			secret(),
 		).then(
 			() => undefined,
 			(error: unknown) => error as Error,
@@ -442,29 +461,22 @@ describe("a secret's copy on another machine", () => {
 		expect(readdirSync(join(home, ".devhub", "secrets"))).toEqual([]);
 	});
 
-	it("is refused where a directory has the secret's name", async () => {
+	it("is refused where a directory has the file's name", async () => {
 		const home = join(scratch, "home");
-		mkdirSync(join(home, ".devhub", "secrets", "openai-key"), {
-			recursive: true,
-		});
+		mkdirSync(join(home, ".devhub", "secrets", FILE), { recursive: true });
 		chmodSync(join(home, ".devhub"), 0o700);
 		chmodSync(join(home, ".devhub", "secrets"), 0o700);
-		await expect(
-			placeSecret(hostAt(home), "openai-key", VALUE),
-		).rejects.toThrow(
-			`${join(home, ".devhub", "secrets", "openai-key")} はディレクトリです`,
+		await expect(placeSecret(hostAt(home), FILE, secret())).rejects.toThrow(
+			`${join(home, ".devhub", "secrets", FILE)} はディレクトリです`,
 		);
-		expect(readdirSync(join(home, ".devhub", "secrets"))).toEqual([
-			"openai-key",
-		]);
 	});
 
 	it("leaves nothing behind when the connection hangs up while it is sent", async () => {
 		const home = join(scratch, "home");
 		mkdirSync(home);
 		await expect(
-			placeSecret(hostAt(home, { hangUp: true }), "openai-key", VALUE),
-		).rejects.toThrow("DevHub はシークレット openai-key を");
+			placeSecret(hostAt(home, { hangUp: true }), FILE, secret()),
+		).rejects.toThrow(`DevHub はシークレットを渡すファイル ${FILE} を`);
 		expect(readdirSync(join(home, ".devhub", "secrets"))).toEqual([]);
 	});
 
@@ -473,15 +485,6 @@ describe("a secret's copy on another machine", () => {
 		mkdirSync(home);
 		const bin = join(scratch, "bin");
 		mkdirSync(bin);
-		// The hang-up (to the whole group, as a dropped connection's) comes
-		// the moment the copy's file exists: made by a helper (`mktemp`, as
-		// the script once did, ended before it said the name), or, made,
-		// while the value is read into it.
-		writeFileSync(
-			join(bin, "mktemp"),
-			'#!/bin/sh\n: > "$HOME/.devhub/secrets/.devhub-secret.made"\nls -a "$HOME/.devhub/secrets" > "$HOME/seen"\nkill -HUP 0\necho "$HOME/.devhub/secrets/.devhub-secret.made"\n',
-			{ mode: 0o755 },
-		);
 		writeFileSync(
 			join(bin, "cat"),
 			'#!/bin/sh\nls -a "$HOME/.devhub/secrets" > "$HOME/seen"\nkill -HUP 0\nexit 0\n',
@@ -489,13 +492,15 @@ describe("a secret's copy on another machine", () => {
 		);
 		const failure = await placeSecret(
 			hostAt(home, { bin }),
-			"openai-key",
-			VALUE,
+			FILE,
+			secret(),
 		).then(
 			() => undefined,
 			(error: unknown) => error,
 		);
-		expect(String(failure)).toContain("DevHub はシークレット openai-key を");
+		expect(String(failure)).toContain(
+			`DevHub はシークレットを渡すファイル ${FILE} を`,
+		);
 		expect(readFileSync(join(home, "seen"), "utf8")).toMatch(
 			/\.devhub-secret\./u,
 		);
@@ -506,17 +511,32 @@ describe("a secret's copy on another machine", () => {
 		const marker = join(scratch, "ran");
 		const home = join(scratch, "odd home it's $HOME `touch ran`");
 		mkdirSync(home);
-		const placed = await placeSecret(hostAt(home), "openai-key", VALUE);
-		const path = join(home, ".devhub", "secrets", "openai-key");
-		expect(placed).toEqual({ kind: "file", path });
+		const placed = await placeSecret(hostAt(home), FILE, secret());
+		const path = join(home, ".devhub", "secrets", FILE);
+		expect(placed).toBe(path);
 		expect(readFileSync(path, "utf8")).toBe(VALUE);
 		// A directory others can read is said by its whole name.
 		chmodSync(join(home, ".devhub", "secrets"), 0o755);
-		await expect(
-			placeSecret(hostAt(home), "openai-key", VALUE),
-		).rejects.toThrow(
+		await expect(placeSecret(hostAt(home), FILE, secret())).rejects.toThrow(
 			`chmod 700 ${shellQuote(join(home, ".devhub", "secrets"))}`,
 		);
 		expect(existsSync(marker)).toBe(false);
 	});
 });
+
+/** `readByReader` for any variable. */
+function readByReaderAs(
+	name: string,
+	path: string,
+): {
+	readonly code: number | null;
+	readonly value: string;
+	readonly said: string;
+} {
+	const [file, ...args] = withSecretReader(
+		["/bin/sh", "-c", `printf %s "$${name}"`],
+		{ [name]: path },
+	);
+	const run = spawnSync(file!, args, { encoding: "utf8" });
+	return { code: run.status, value: run.stdout, said: run.stderr };
+}

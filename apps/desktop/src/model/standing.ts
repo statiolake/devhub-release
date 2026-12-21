@@ -272,12 +272,12 @@ export interface Standing {
 
 /**
  * A rung told: to whom, when, and what was said (the leader's audit quotes
- * the member's). The master's is recorded once the master closed its trouble
- * report quietly (「閉じる」, `TroubleHandling`): the ladder is over for
- * this event, told to nobody again while it stands as it is.
+ * the member's). The master's rung is no telling but the trouble DevHub
+ * raises (`unsettledEvent`), and it is never recorded here: a report
+ * handled, by either button, starts the ladder again (`TroubleHandling`).
  */
 export interface RungTold {
-  readonly to: "member" | "leader" | "master";
+  readonly to: "member" | "leader";
   readonly at: number;
   readonly text: string;
   /**
@@ -331,7 +331,6 @@ export function nextRung(
   if (row.rungs?.at(-1)?.failed === true) return undefined;
   const last = row.rungs?.at(-1)?.to;
   if (last === undefined) return STANDING_KINDS[row.kind].first;
-  if (last === "master") return undefined;
   const rule = STANDING_KINDS[row.kind];
   if (rule.once === true || rule.oneOff === true) return undefined;
   return last === "member" ? "leader" : "master";
@@ -611,9 +610,7 @@ function standingFrom(one: unknown): Standing | undefined {
     ? rungs.flatMap((one: unknown): RungTold[] => {
         if (typeof one !== "object" || one === null) return [];
         const rung = one as Record<string, unknown>;
-        return (rung["to"] === "member" ||
-          rung["to"] === "leader" ||
-          rung["to"] === "master") &&
+        return (rung["to"] === "member" || rung["to"] === "leader") &&
           typeof rung["at"] === "number" &&
           typeof rung["text"] === "string"
           ? [
@@ -652,7 +649,6 @@ function standingFrom(one: unknown): Standing | undefined {
 const RUNG_WORDS: Readonly<Record<RungTold["to"], string>> = {
   member: "メンバー",
   leader: "リーダー",
-  master: "マスター",
 };
 
 /** Task `id`'s rows of `rows`. */
@@ -778,7 +774,6 @@ export function lastWordsSection(
       .map((line) => (line === "" ? ">" : `> ${line}`))
       .join("\n");
   const parts = rungs.flatMap((rung, index) => {
-    if (rung.to === "master") return [];
     const who = RUNG_WORDS[rung.to];
     // Named by its name, a link to it; one whose name is not known any
     // more is its role alone (never its id).

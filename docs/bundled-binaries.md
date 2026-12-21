@@ -11,7 +11,7 @@ tool's `program`, `process.execPath` — never by a bare name looked up on a
 PATH. What is left is named by a literal, and every such literal is either the
 operating system's (the POSIX bootstrap and base utilities, macOS's own tools)
 or the person's (their shell, their git and its credentials, the Agent CLIs
-they chose). ssh is DevHub's own since tools-4: the person's ssh
+they chose). ssh is DevHub's own: the person's ssh
 _configuration_ is read (`~/.ssh/config`, their keys and agent), their ssh
 _program_ is not run. The guard test `src/main/bundledBinaries.test.ts`
 scans the runtime sources for every literal program in an `argv`, a `file`, a
@@ -33,20 +33,20 @@ reason in the guard test's `AGENT_RUNS`:
 
 ## What DevHub carries
 
-| binary                                                                                                                                                                                                                 | here (this Mac)                                                                                                                                                                                                                                                                                                    | on an SSH host                                                                                                                                                                                                             |
-| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Electron 44.12.2 (its Node, 24.23.0, runs main and every utility process: process host, pty host, conversation engine; and the login-environment printer and `Runtime.nodeProgram()` here as `ELECTRON_RUN_AS_NODE=1`) | the app                                                                                                                                                                                                                                                                                                            | —                                                                                                                                                                                                                          |
-| Node 24.22.3 (the extension host on a host or in a container, `Runtime.nodeProgram()`)                                                                                                                                 | — (Electron's, above)                                                                                                                                                                                                                                                                                              | delivered from `out/host-tools`, `~/.devhub-server/node/<v>[-glibc-217\|-musl]/bin/node`: the build the host's C library runs (`-glibc-217` on every x64 glibc host), chosen there (see [Node on a host](#node-on-a-host)) |
-| bash 5.3.20                                                                                                                                                                                                            | `out/bash`: DevHub's tools release (`scripts/build_bash.py`); macOS links libSystem only, signed by packaging                                                                                                                                                                                                      | delivered from `out/host-tools`, `~/.devhub-server/bash/<v>` (static, musl)                                                                                                                                                |
-| tmux 3.7c+devhub.1 (3.7c and the upstream fixes in `scripts/tmux-patches/`)                                                                                                                                            | `out/tmux`: DevHub's tools release (`scripts/build_tmux.py`); macOS links libSystem only, signed by packaging. `runtimes.tmux` is retired                                                                                                                                                                          | delivered from `out/host-tools`, `~/.devhub-server/tmux/<v>` (static, musl)                                                                                                                                                |
-| OpenSSH 10.6p2, the client (every ssh an SSH Workspace runs, `runtime/ssh.ts`), with LibreSSL 4.4.1 and zlib 1.4 linked in                                                                                             | `out/openssh/bin/ssh` and `out/openssh/libexec/ssh-pkcs11-helper`: DevHub's tools release (`scripts/build_openssh.py`); macOS links the OS's libraries only (Kerberos from its framework), Linux glibc and the OS's MIT Kerberos (`libgssapi_krb5.so.2`) dynamically; signed by packaging; `runtime/bundledSsh.ts` | — (never sent to a host: a host's sshd is the host's)                                                                                                                                                                      |
-| ripgrep 15.2.0 (the Editor's search, `main/editorHost/search.ts`)                                                                                                                                                      | `out/rg/rg`: ripgrep's own release (Apple Silicon build), signed by packaging; `Runtime.rgProgram()`, `runtime/bundledRg.ts`                                                                                                                                                                                       | delivered from `out/host-tools`, `~/.devhub-server/rg/<v>/rg` (ripgrep's static musl build)                                                                                                                                |
-| the `devhub` command (Go)                                                                                                                                                                                              | `out/cli/<os>-<arch>/devhub`, exec'd by the launcher                                                                                                                                                                                                                                                               | delivered, `~/.devhub-server/devhub/<digest>`                                                                                                                                                                              |
-| libghostty-vt                                                                                                                                                                                                          | `out/vt/ghostty-vt.wasm`                                                                                                                                                                                                                                                                                           | —                                                                                                                                                                                                                          |
-| node-pty                                                                                                                                                                                                               | its N-API prebuild in `node_modules`                                                                                                                                                                                                                                                                               | —                                                                                                                                                                                                                          |
-| Claude Code of the Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`, pinned in `apps/desktop/package.json`)                                                                                                          | its platform package in `node_modules`, `@anthropic-ai/claude-agent-sdk-<os>-<arch>/claude` (darwin-arm64 in the app; darwin-x64, linux-x64 where built there), resolved by the SDK itself                                                                                                                         | — (the SDK backend is this Mac's only)                                                                                                                                                                                     |
-| helpers                                                                                                                                                                                                                | `out/native/devhub-exec-clean`, `devhub-footprint`, `devhub-input-source` (C, built by `build:native`)                                                                                                                                                                                                             | —                                                                                                                                                                                                                          |
-| speech recogniser (whisper.cpp v1.9.4, ~9 MB)                                                                                                                                                                          | `Resources/whisper/devhub-whisper{,-server}`; its model is **not** bundled — see below                                                                                                                                                                                                                             | —                                                                                                                                                                                                                          |
+| binary                                                                                                                                                                                                                 | here (this Mac)                                                                                                                                                                                                                                                                                                | on an SSH host                                                                                                                                                                                                             |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Electron 44.12.2 (its Node, 24.23.0, runs main and every utility process: process host, pty host, conversation engine; and the login-environment printer and `Runtime.nodeProgram()` here as `ELECTRON_RUN_AS_NODE=1`) | the app                                                                                                                                                                                                                                                                                                        | —                                                                                                                                                                                                                          |
+| Node 24.22.3 (the extension host on a host or in a container, `Runtime.nodeProgram()`)                                                                                                                                 | — (Electron's, above)                                                                                                                                                                                                                                                                                          | delivered from `out/host-tools`, `~/.devhub-server/node/<v>[-glibc-217\|-musl]/bin/node`: the build the host's C library runs (`-glibc-217` on every x64 glibc host), chosen there (see [Node on a host](#node-on-a-host)) |
+| bash 5.3.20                                                                                                                                                                                                            | `out/bash`: DevHub's own build (`scripts/build_bash.py`); macOS links libSystem only, signed by packaging                                                                                                                                                                                                      | delivered from `out/host-tools`, `~/.devhub-server/bash/<v>` (static, musl)                                                                                                                                                |
+| tmux 3.7c+devhub.1 (3.7c and the upstream fixes in `scripts/tmux-patches/`)                                                                                                                                            | `out/tmux`: DevHub's own build (`scripts/build_tmux.py`); macOS links libSystem only, signed by packaging. `runtimes.tmux` is retired                                                                                                                                                                          | delivered from `out/host-tools`, `~/.devhub-server/tmux/<v>` (static, musl)                                                                                                                                                |
+| OpenSSH 10.6p2, the client (every ssh an SSH Workspace runs, `runtime/ssh.ts`), with LibreSSL 4.4.1 and zlib 1.4 linked in                                                                                             | `out/openssh/bin/ssh` and `out/openssh/libexec/ssh-pkcs11-helper`: DevHub's own build (`scripts/build_openssh.py`); macOS links the OS's libraries only (Kerberos from its framework), Linux glibc and the OS's MIT Kerberos (`libgssapi_krb5.so.2`) dynamically; signed by packaging; `runtime/bundledSsh.ts` | — (never sent to a host: a host's sshd is the host's)                                                                                                                                                                      |
+| ripgrep 15.2.0 (the Editor's search, `main/editorHost/search.ts`)                                                                                                                                                      | `out/rg/rg`: ripgrep's own release (Apple Silicon build), signed by packaging; `Runtime.rgProgram()`, `runtime/bundledRg.ts`                                                                                                                                                                                   | delivered from `out/host-tools`, `~/.devhub-server/rg/<v>/rg` (ripgrep's static musl build)                                                                                                                                |
+| the `devhub` command (Go)                                                                                                                                                                                              | `out/cli/<os>-<arch>/devhub`, exec'd by the launcher                                                                                                                                                                                                                                                           | delivered, `~/.devhub-server/devhub/<digest>`                                                                                                                                                                              |
+| libghostty-vt                                                                                                                                                                                                          | `out/vt/ghostty-vt.wasm`                                                                                                                                                                                                                                                                                       | —                                                                                                                                                                                                                          |
+| node-pty                                                                                                                                                                                                               | its N-API prebuild in `node_modules`                                                                                                                                                                                                                                                                           | —                                                                                                                                                                                                                          |
+| Claude Code of the Claude Agent SDK (`@anthropic-ai/claude-agent-sdk`, pinned in `apps/desktop/package.json`)                                                                                                          | its platform package in `node_modules`, `@anthropic-ai/claude-agent-sdk-<os>-<arch>/claude` (darwin-arm64 in the app; darwin-x64, linux-x64 where built there), resolved by the SDK itself                                                                                                                     | — (the SDK backend is this Mac's only)                                                                                                                                                                                     |
+| helpers                                                                                                                                                                                                                | `out/native/devhub-exec-clean`, `devhub-footprint`, `devhub-input-source` (C, built by `build:native`)                                                                                                                                                                                                         | —                                                                                                                                                                                                                          |
+| speech recogniser (whisper.cpp v1.9.4, ~9 MB)                                                                                                                                                                          | `Resources/whisper/devhub-whisper{,-server}`; its model is **not** bundled — see below                                                                                                                                                                                                                         | —                                                                                                                                                                                                                          |
 
 ## Where they come from
 
@@ -54,38 +54,108 @@ All of it is put in the app when the app is built. Nothing is downloaded at
 runtime, for this Mac or for an SSH host — with one deliberate exception,
 the speech model, below.
 
-- **Built by DevHub, released per architecture.** tmux and bash have no good
-  upstream distribution: DevHub needs a static, musl-linked tmux with its own
+- **Built by DevHub, with the app.** tmux and bash have no good upstream
+  distribution: DevHub needs a static, musl-linked tmux with its own
   terminfo database, and a static bash with every upstream patch.
-  `scripts/build_tools.py` builds one architecture's of each, and
-  `.github/workflows/tools.yml` builds darwin-arm64, linux-x64 and
-  linux-arm64 on native runners and publishes them as one release,
-  `tools-<toolsVersion>`, from the CI of the repository that builds the app:
-  CI and the nightly call it first and publish the release when it is
-  missing (`docs/ci.md`). Each asset is
-  `devhub-tools-<toolsVersion>-<os>-<arch>.tar.gz`. The release is versioned
-  on its own (`toolsVersion`, in `apps/desktop/product.json`). Its bytes are
-  pinned nowhere in the tree: tools builds are not reproducible, so a pin
-  would hold for one repository's release only. Instead the release is
-  **immutable** (GitHub's "immutable releases" repository setting, which the
-  repository that publishes it must have on): once published, neither its
-  assets nor its tag can change, and `tools.yml` fails, saying so, when
-  GitHub does not report a release it publishes or finds as `immutable`.
-  The download is HTTPS, and a damaged tarball fails to unpack or fails the
-  sha256 its own `tools.json` states for each tool. The build looks for
-  the release on the checkout's own repository, read from `git remote
-get-url origin`, and then on its public mirror
-  (`apps/desktop/scripts/repository.mjs`, `docs/release-mirror.md`): no
-  repository is written in the tree. Each is asked anonymously, then with
-  `gh release download` when `gh` is logged in (`gh auth login`, or
-  `GH_TOKEN`), which a private repository needs. A download is cached per
-  repository and tag. When no repository can be told or none
-  has the asset, the build says why for each and builds this machine's
-  tools from source (`scripts/build_tools.py`), recorded as not a published
-  release, which packaging refuses; another architecture's it cannot
-  build, and it ends saying what to do.
-- **OpenSSH, built by DevHub, for this machine only.** Since tools-4 the
-  tools release also holds the OpenSSH client (`scripts/build_openssh.py`),
+  `scripts/build_tools.py` builds them, and the OpenSSH client (below), as
+  one tarball per target (darwin-arm64, linux-x64, linux-arm64), and every
+  build of the app runs it (`build:binaries`, `fetch-binaries.mjs`): the
+  tools are built in the same run as the app that bundles them, on CI and
+  on a developer's machine alike. There is no tools release, nothing is
+  downloaded for them, and no repository is asked: a build is made from its
+  own tree alone (`docs/release-mirror.md`).
+
+  A build is named by its **key**, the digest of every file that decides
+  what is built (`INPUTS` in `build_tools.py`: the four build scripts, which
+  pin every source by version and sha256, `check_baseline_cpu.py`, the tmux
+  patches and `scripts/tools-build.Dockerfile`). It is kept in the tools
+  cache, `~/.cache/devhub/tools` (`$XDG_CACHE_HOME`), as
+  `devhub-tools-<os>-<arch>-<key>.tar.gz`, and a later build of the same key
+  takes it from there; a change to any input is a new key and builds again.
+  The key is the files' contents, not where they are, so every checkout and
+  worktree on the machine shares the cache. Each tool's own tarball is kept
+  there too, under the key of what that tool's build reads (`tool_key`: the
+  files every tool reads, and its own), so a change to `build_bash.py`
+  builds bash again and takes tmux and OpenSSH from the cache.
+  The cache can be deleted at any time. CI keeps the same files in the
+  Actions cache under the same key (`build_tools.py --print-key`,
+  `tools.yml`).
+
+  Where each target is built is one rule: natively when it is the build
+  machine's own, otherwise in a Linux container of its architecture
+  (`tools-build.Dockerfile`, Ubuntu 24.04 with the musl toolchain), with
+  the same script running inside, as this machine's user (given an entry in
+  the container's passwd: ssh will not start for a uid without one). There is no cross-compiler: each tool's
+  build runs the binary it made, under emulation when it must.
+  - **On a Mac** darwin-arm64 is built natively (Xcode's command line
+    tools), and both Linux targets in Docker: linux-arm64 natively,
+    linux-x64 as `--platform linux/amd64` under Rosetta. Docker Desktop (or
+    another Docker that runs both) is required.
+  - **On Linux** its own architecture is built natively, which needs
+    `musl-tools`, `build-essential`, `patch`, `libkrb5-dev`, `bison` and
+    `pkg-config`
+    (`scripts/test-local.sh` installs them), and the other architecture in
+    Docker, emulated: the kernel must run that architecture's binaries
+    (`docker run --privileged --rm tonistiigi/binfmt --install all`, once).
+    darwin-arm64 is a Mac's only, and a Linux build carries none.
+  - **On CI** each target has a runner of its own architecture, so each is
+    built natively there, and handed to the jobs that build the app
+    (`docs/ci.md`); a macOS runner has no Docker.
+
+  When Docker is needed and missing, or its daemon does not answer, or the
+  image cannot run on this machine, the build ends, saying which and what
+  to install. A first build takes a few minutes per target natively, and
+  longer emulated; every later one with the same inputs, none.
+
+  What makes a build short:
+  - **Everything at once.** Every target not in the cache is built at the
+    same time (this machine's natively, each Linux one in its own
+    container), and within a target its three tools are built at the same
+    time, each by its build script in a process of its own: most of a
+    tool's build is configure, which runs one small program after another
+    on one CPU. Each `make` gets its share of the CPUs (`DEVHUB_MAKE_JOBS`).
+    The build takes as long as its slowest tool, not the sum of nine.
+  - **configure's answers are kept.** An autoconf configure keeps what it
+    found in a cache file; `build_tmux.configure` keeps each package's under
+    the digest of everything that decides it (the configure script, its
+    arguments, the variables it reads, the sha256 of every source of the
+    tool (a configure asks about the libraries built before it: OpenSSH's
+    about LibreSSL), the compiler, the OS build and, on Linux, the installed
+    packages) and hands it to the next configure that
+    would ask the same questions. One that fails on kept answers runs again
+    without them. zlib's configure is not autoconf's and is run as it is.
+  - **One place to build in.** Sources are unpacked and built in
+    `~/.cache/devhub/tools-work`, beside the cache, the same for every
+    checkout (so the kept answers apply across worktrees), and one build of
+    a target runs at a time (a lock in the cache): a second build of the
+    same target waits and then takes what the first one built.
+  - **Each tool its own log.** `tools-work/logs/<target>-<tool>.log`, and
+    for a container `tools-work/logs/<target>.log` with its tools' logs
+    under `tools-work/container-<target>/build/logs/`. The console says
+    which targets came from the cache, which tools are being built, how long
+    each took, and for a failure the target, the tool, its log and the
+    log's last lines. A failure does not stop the others: what they built
+    stays in the cache, and the next run builds only what failed.
+  - **On a Mac, list the build's app under Developer Tools.** macOS assesses
+    every program before it first runs it (syspolicyd, XProtect), and
+    configure links and runs thousands of new ones, so on a Mac where the
+    app the build runs under is not exempt, that assessment is most of the
+    darwin-arm64 build. Open System Settings > Privacy & Security >
+    Developer Tools and add and turn on that app: DevHub when the build runs
+    in a DevHub terminal or from an Agent in DevHub, otherwise the terminal
+    app it runs in. If the pane has no Developer Tools,
+    `sudo spctl developer-mode enable-terminal` adds it. Quit and reopen the
+    app afterwards. Before it builds darwin-arm64, `build_tools.py` times
+    the first and second start of a program it has just linked, and when
+    the first is much slower it says this, with these steps.
+
+  The tarball holds each tool's own tarball as its build script wrote it,
+  and `tools.json`, which names the key and the platform and, per tool, its
+  version, file and sha256; the app build checks every one against the key
+  and `product.json` before unpacking anything.
+
+- **OpenSSH, built by DevHub, for this machine only.** The tools build
+  also holds the OpenSSH client (`scripts/build_openssh.py`),
   and every ssh `SshRuntime` starts is that one, by its path
   (`runtime/bundledSsh.ts`, given to each runtime by `registry.ts`); a
   build without it has SSH Workspaces that fail, saying so, and never look
@@ -98,28 +168,21 @@ get-url origin`, and then on its public mirror
   against the C library dynamically: glibc on Linux, not musl like tmux,
   because it runs on the desktop, where an LDAP/sssd user's home is found
   through NSS and a PKCS#11 provider is `dlopen`ed. The Linux build may need
-  a glibc no newer than 2.39 (`GLIBC_CEILING`, the tools runners' own); it
+  a glibc no newer than 2.39 (`GLIBC_CEILING`, the tools runners' and the
+  build container's own); it
   cannot be held to Electron's 2.25 floor without an older build root, and
   is for development and CI on Linux, DevHub's own platform being macOS.
   What changes for the person, and why, is in `docs/remote-ssh.md`
   ("DevHub's own ssh").
-- **A tools change.** `toolsVersion` is the release this tree builds and
-  bundles: tools-5 now, OpenSSH included. A tools change bumps it, and the
-  first CI run on the mirror that sees the bump builds and publishes the new
-  release before any job that fetches it (`tools.yml`). Until then a
-  development checkout finds no release for it and builds this machine's
-  tools from source, saying so. `product.json` may state
-  `toolsDownloadVersion`, an earlier release, to bundle that one instead. Were
-  that ever a release without OpenSSH (before tools-4), it is declared so,
-  not inferred: `fetch-binaries.mjs` leaves `out/openssh` out and says so,
-  packaging and the smoke test expect none, `realSshd.test.ts` checks the
-  refusal instead, and every SSH Workspace fails with the reason
-  (`bundledSsh.ts`, `bundledSshMissing`): never the PATH's ssh.
+- **A tools change** is a change to one of the key's inputs: a new pin, a
+  patch, a build option. Nothing else is bumped. The next build of the app
+  anywhere builds the tools again, and the control directories' stamp
+  (`bundledSshBuild`, `docs/remote-ssh.md`) tells the new ssh from the old.
 - **ripgrep, from upstream.** ripgrep publishes exactly what DevHub needs
   (a static musl build for each Linux architecture and one for Apple
   Silicon, with checksums), so it is pinned from its own release
   (`rgVersion`, `rgDownloadUrls`, `rgDownloadSha256` in `product.json`) and
-  downloaded by `build:binaries` like the tools release, with retries
+  downloaded by `build:binaries`, with retries
   (`scripts/download.mjs`). Its archive puts the binary at the top
   (`toolBinaryPath("rg")` is `rg`, not `bin/rg`). The Editor's search runs
   this one and nothing on the PATH: if a build has none, the search says so
@@ -129,10 +192,11 @@ get-url origin`, and then on its public mirror
   compiled for baseline x86-64 (`-march=x86-64 -mtune=generic`: SSE2, no
   AVX) and baseline ARMv8.0-A (no LSE atomics), stated in
   `scripts/check_baseline_cpu.py` (`BASELINE_CFLAGS`) and never left to the
-  toolchain's default. tools-2 was built on a runner whose GCC defaulted to
-  `-march=x86-64-v3`, and its bash and tmux died of SIGILL on a Celeron
-  J4025 (issue #52). So the linux-x64 tools build on `ubuntu-24.04`, not
-  `ubuntu-latest`, and the release refuses a binary that does not start
+  toolchain's default. An earlier build was made on a runner whose GCC
+  defaulted to `-march=x86-64-v3`, and its bash and tmux died of SIGILL on a
+  Celeron J4025 (issue #52). So the linux-x64 tools build on `ubuntu-24.04`
+  (and in its image, `tools-build.Dockerfile`), not `ubuntu-latest`, and CI
+  refuses a binary that does not start
   under `qemu-x86_64 -cpu qemu64` / `qemu-aarch64 -cpu cortex-a53` or that
   holds any AVX/BMI or LSE instruction (`check_baseline_cpu.py --disasm`).
   CI starts every upstream host tool the same way on each architecture's
@@ -175,7 +239,7 @@ get-url origin`, and then on its public mirror
   for that one process; `docs/claude-billing.md`).
 - **Built with the app.** The `devhub` command (Go, `cli/`) is cross-compiled
   by every app build (`build:devhub-cli`) and stays out of the tools
-  release. It talks to the app it came with over the app's socket, and its
+  tarballs. It talks to the app it came with over the app's socket, and its
   version on a host is that build's digest, so it is part of the build,
   not a separately versioned tool. Building it from source for all three
   platforms takes seconds and needs nothing outside the repository. The
@@ -270,20 +334,20 @@ for a pypi package, downloaded at run time, is pinned in
 `main/languageServers/fetch.ts` instead): `<tool>Version`, and per
 `<os>-<arch>` its URL (`<tool>DownloadUrls`) and sha256
 (`<tool>DownloadSha256`) for `rg` and `node` (Linux only). DevHub's own tools
-release is named by `toolsVersion` alone (immutable, above), and
-`product.json` states the `tmuxVersion`, `bashVersion` and `opensshVersion`
-it must hold
+are built, not downloaded (above), and `product.json` states the
+`tmuxVersion`, `bashVersion` and `opensshVersion` they must be
 (`opensshVersion` is also what the app expects `ssh -V` to say). One step,
-`build:binaries` (`apps/desktop/scripts/fetch-binaries.mjs`), downloads all
-of them into `~/.cache/devhub/downloads`, checks each upstream one against its pin, and
+`build:binaries` (`apps/desktop/scripts/fetch-binaries.mjs`), runs
+`build_tools.py` and downloads the rest into `~/.cache/devhub/downloads`,
+checks each upstream one against its pin, and
 lays out:
 
 ```
 out/tmux, out/bash, out/rg       this machine's, unpacked (darwin-arm64 in the app)
 out/openssh                       this machine's ssh: bin/ssh, libexec/ssh-pkcs11-helper, licenses/
-out/host-tools/linux-x64/         tmux, bash, rg, node: one .tar.gz each, as published
+out/host-tools/linux-x64/         tmux, bash, rg, node: one .tar.gz each, as built or published
 out/host-tools/linux-arm64/       the same
-out/host-tools/manifest.json      per tool: version, binary path; per platform: file, sha256, directory
+out/host-tools/manifest.json      the tools' key; per tool: version, binary path; per platform: file, sha256, directory
 ```
 
 A warm cache builds without a network. `runtime/toolDelivery.ts`
@@ -323,16 +387,16 @@ Every place DevHub starts a program at runtime, with its category:
 
 ### The system's (category c)
 
-| program                                                                                                                                                                                                                                             | where                                                                                                                                               | why                                                                                                                                                                                                                                              |
-| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `rm`, `mv`, `test`, `sleep` as argv; `cat`, `tail`, `wc`, `mkfifo`, `kill`, `mkdir`, `chmod`, `mktemp`, `stty`, `printf`, `head`, `ls`, `id`, `uname`, `tar`, `env -0`, `awk`, `sed`, `sort`, `find`, `stat`, `date`, `readlink` inside the scripts | `conversation.ts` (`sleep` as a placeholder CLI), the host scripts, the shim                                                                        | POSIX base utilities, on whichever machine the runtime is. A host's layout is not known, so they are named, not pathed; DevHub relies on their POSIX behaviour only (and handles the GNU/BSD/busybox differences in `stat`, `date`, `sleep 0.1`) |
-| `ps`                                                                                                                                                                                                                                                | `tmux.ts` (an Agent pane's process tree, here or on a host), `resume.ts`'s pane script (else `/proc`)                                               | POSIX base utility                                                                                                                                                                                                                               |
-| `/bin/ps`                                                                                                                                                                                                                                           | `taskManagerReading.ts` (this Mac's Task Manager)                                                                                                   | macOS's own, by path                                                                                                                                                                                                                             |
-| `lsof`                                                                                                                                                                                                                                              | `resume.ts` (Codex's open rollout files where there is no `/proc`)                                                                                  | macOS base system (`/usr/sbin/lsof`); Linux reads `/proc`                                                                                                                                                                                        |
-| `/usr/sbin/sysctl`, `/usr/bin/vm_stat`                                                                                                                                                                                                              | `diagnostics/systemMemory.ts`                                                                                                                       | macOS's own memory readings                                                                                                                                                                                                                      |
-| `/usr/bin/security`                                                                                                                                                                                                                                 | `secrets/secretStore.ts`, `agent/apiKeySource.ts` (the key probe), `agent/conversation/claude/sdkBridgeMain.ts` (the SDK backend reads the API key) | the macOS Keychain: DevHub's secret store on macOS, where the Claude API key is kept (`devhub --tell secrets set`, `docs/claude-billing.md`)                                                                                                     |
-| `/usr/bin/open -a DevHub.app`                                                                                                                                                                                                                       | `cli/install.ts`'s launch command                                                                                                                   | macOS's launcher, starting the app itself                                                                                                                                                                                                        |
-| Electron's `shell.openExternal` / `openPath`                                                                                                                                                                                                        | links, files                                                                                                                                        | the system's handler for a URL or file, by design                                                                                                                                                                                                |
+| program                                                                                                                                                                                                                                             | where                                                                                                 | why                                                                                                                                                                                                                                              |
+| --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `rm`, `mv`, `test`, `sleep` as argv; `cat`, `tail`, `wc`, `mkfifo`, `kill`, `mkdir`, `chmod`, `mktemp`, `stty`, `printf`, `head`, `ls`, `id`, `uname`, `tar`, `env -0`, `awk`, `sed`, `sort`, `find`, `stat`, `date`, `readlink` inside the scripts | `conversation.ts` (`sleep` as a placeholder CLI), the host scripts, the shim                          | POSIX base utilities, on whichever machine the runtime is. A host's layout is not known, so they are named, not pathed; DevHub relies on their POSIX behaviour only (and handles the GNU/BSD/busybox differences in `stat`, `date`, `sleep 0.1`) |
+| `ps`                                                                                                                                                                                                                                                | `tmux.ts` (an Agent pane's process tree, here or on a host), `resume.ts`'s pane script (else `/proc`) | POSIX base utility                                                                                                                                                                                                                               |
+| `/bin/ps`                                                                                                                                                                                                                                           | `taskManagerReading.ts` (this Mac's Task Manager)                                                     | macOS's own, by path                                                                                                                                                                                                                             |
+| `lsof`                                                                                                                                                                                                                                              | `resume.ts` (Codex's open rollout files where there is no `/proc`)                                    | macOS base system (`/usr/sbin/lsof`); Linux reads `/proc`                                                                                                                                                                                        |
+| `/usr/sbin/sysctl`, `/usr/bin/vm_stat`                                                                                                                                                                                                              | `diagnostics/systemMemory.ts`                                                                         | macOS's own memory readings                                                                                                                                                                                                                      |
+| `/usr/bin/security`                                                                                                                                                                                                                                 | `secrets/secretStore.ts` (every read, write and probe of the store, run by main)                      | the macOS Keychain: DevHub's secret store on macOS, where `devhub://` references are kept (`devhub --tell secrets set`, `docs/secrets.md`)                                                                                                       |
+| `/usr/bin/open -a DevHub.app`                                                                                                                                                                                                                       | `cli/install.ts`'s launch command                                                                     | macOS's launcher, starting the app itself                                                                                                                                                                                                        |
+| Electron's `shell.openExternal` / `openPath`                                                                                                                                                                                                        | links, files                                                                                          | the system's handler for a URL or file, by design                                                                                                                                                                                                |
 
 ### The person's (category c)
 
@@ -340,6 +404,7 @@ Every place DevHub starts a program at runtime, with its category:
 | ------------------------------------------------------------------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `git` (`runtimes.git`)                                                                      | `shell/git.ts`, `repositoryStatus.ts`                                 | the person's repositories, config, hooks, signing and credential helpers                                                                                                                       |
 | `gh`                                                                                        | `shell/github.ts`                                                     | the person's GitHub sign-in                                                                                                                                                                    |
+| `op` (`runtimes.op`)                                                                        | `secrets/sources/op.ts`                                               | the person's 1Password CLI: their 1Password accounts and its app integration, which authorizes it (`docs/secrets.md`, "1Password")                                                             |
 | `go` (resolved on the place, `resolveProgram("go", PATH)`)                                  | `languageServers/golang.ts`                                           | builds a mason `pkg:golang` language server on the place it runs on (decision 25 of `editor-extensions.md`): the person's Go, which a Go server's place has by definition; DevHub carries none |
 | the Agent CLIs (`claude`, `codex`, a profile's `command`), their usage readers, MCP sign-in | `agentWiring.ts`, `hostCommand.ts`, `usageReaders.ts`, `mcpSignIn.ts` | the programs the person chose and keeps up to date; DevHub runs them by the path it resolved. A Claude Agent on its Agent SDK backend runs the SDK's bundled Claude Code instead (above)       |
 | a picker's command source (`[[workspace_sources]] command`)                                 | `workspacePicker.ts`                                                  | the person's own command, by their configuration                                                                                                                                               |

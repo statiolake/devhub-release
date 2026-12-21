@@ -7,7 +7,8 @@
  * `--bare` is never added: it reads an API key only, and a GUI Agent runs on
  * the owner's own sign-in exactly as the TUI does.
  *
- * Last comes DevHub's `--append-system-prompt` (`GUI_AGENT_INSTRUCTIONS`).
+ * Last comes DevHub's `--append-system-prompt` (`guiAgentInstructions`,
+ * naming the `/devhub` launcher on the Agent's machine, `devhubCli`).
  * Claude keeps only the last `--append-system-prompt` it is given, so one the
  * profile already passes is taken out and its text put first in DevHub's: the
  * person's words are kept, and DevHub's follow them. An
@@ -16,7 +17,7 @@
 
 import type { AgentSessionCommand } from "../../../terminal/ports.js";
 import { CLAUDE_BARE_FLAGS } from "../bare.js";
-import { GUI_AGENT_INSTRUCTIONS } from "../linkInstructions.js";
+import { guiAgentInstructions } from "../linkInstructions.js";
 
 export const CLAUDE_STRUCTURED_FLAGS: readonly string[] = [
 	"-p",
@@ -41,6 +42,8 @@ export function claudeStructuredCommand(
 	 * passes is the person's own and is kept.
 	 */
 	bare = false,
+	/** The `/devhub` launcher on the Agent's machine (`DevhubSkill.cli`), if one is written there. */
+	devhubCli?: string,
 ): AgentSessionCommand {
 	if (bare)
 		return {
@@ -54,7 +57,7 @@ export function claudeStructuredCommand(
 			...args,
 			...CLAUDE_STRUCTURED_FLAGS,
 			APPEND_SYSTEM_PROMPT,
-			[...appended, GUI_AGENT_INSTRUCTIONS].join("\n\n"),
+			[...appended, guiAgentInstructions(devhubCli)].join("\n\n"),
 		],
 	};
 }

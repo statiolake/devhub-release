@@ -3,14 +3,14 @@
  * CLI's place: DevHub's Electron as Node, this module, where the API key is,
  * and then the CLI's argv (`sdkBackendCommand`):
  *
- *     <electron> sdkBridgeMain.js --devhub-api-key <kind> <where> -- <claude args>
+ *     <electron> sdkBridgeMain.js --devhub-api-key file <path> -- <claude args>
  *
- * `<kind> <where>` is `keychain <service>`, `file <path>` or `env <NAME>`:
- * where the key is, never the key. It is read here, once, into the SDK's
- * `env` option only.
+ * `file <path>` is the file main placed the key in for this start
+ * (`placeSecret`): never the key. It is read here, once, and deleted at once,
+ * into the SDK's `env` option only.
  */
 
-import { execFile, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { promises as fs } from "node:fs";
 import { dirname } from "node:path";
 import { createInterface } from "node:readline";
@@ -24,11 +24,11 @@ import {
 	sdkEnvironment,
 } from "./sdkOptions.js";
 
-/** Where the key is, as the bridge's argv says it. */
-export type KeyPlace =
-	| { readonly kind: "keychain"; readonly service: string }
-	| { readonly kind: "file"; readonly path: string }
-	| { readonly kind: "env"; readonly name: string };
+/** Where the key is, as the bridge's argv says it: the file placed for this start. */
+export interface KeyPlace {
+	readonly kind: "file";
+	readonly path: string;
+}
 
 export { KEY_FLAG };
 
@@ -41,7 +41,7 @@ export function bridgeArgv(argv: readonly string[]): {
 	readonly fallback?: string;
 } {
 	const [flag, kind, where, ...rest] = argv;
-	const usage = `the SDK backend is started as ${KEY_FLAG} <keychain|file|env> <where> [${CLI_FLAG} <claude>] [${FALLBACK_FLAG} <file>] -- <claude arguments>`;
+	const usage = `the SDK backend is started as ${KEY_FLAG} file <path> [${CLI_FLAG} <claude>] [${FALLBACK_FLAG} <file>] -- <claude arguments>`;
 	if (flag !== KEY_FLAG || where === undefined) throw new Error(usage);
 	let program: string | undefined;
 	let fallback: string | undefined;
@@ -59,56 +59,32 @@ export function bridgeArgv(argv: readonly string[]): {
 		...(program === undefined ? {} : { program }),
 		...(fallback === undefined ? {} : { fallback }),
 	};
-	switch (kind) {
-		case "keychain":
-			return { place: { kind, service: where }, cli, ...extra };
-		case "file":
-			return { place: { kind, path: where }, cli, ...extra };
-		case "env":
-			return { place: { kind, name: where }, cli, ...extra };
-		default:
-			throw new Error(`${String(kind)} is not a place an API key is kept`);
-	}
+	if (kind !== "file")
+		throw new Error(
+			`${String(kind)} is not a place an API key is handed over in`,
+		);
+	return { place: { kind, path: where }, cli, ...extra };
 }
 
 /** Thrown when no key could be read: the bridge runs the CLI in its place. */
 export class NoApiKey extends Error {}
 
-/** The key, from where it is; refused, without it, when it cannot be read. */
-export async function readApiKey(
-	place: KeyPlace,
-	environment: Readonly<Record<string, string | undefined>> = process.env,
-): Promise<string> {
+/**
+ * The key, from the file main placed it in, which is deleted as it is read
+ * (whether or not it could be): refused, without it, when it cannot be read.
+ */
+export async function readApiKey(place: KeyPlace): Promise<string> {
 	let key: string | undefined;
-	switch (place.kind) {
-		case "env":
-			key = environment[place.name];
-			break;
-		case "file": {
-			const read = await readSecretFile(place.path);
-			if (read.kind === "refused") throw new NoApiKey(read.why);
-			key = read.kind === "read" ? read.text : undefined;
-			break;
-		}
-		case "keychain":
-			// A Keychain that asks the person may prompt; a denied or
-			// cancelled prompt is an error like a missing item: no key.
-			key = await new Promise<string | undefined>((resolve) => {
-				execFile(
-					"/usr/bin/security",
-					["find-generic-password", "-s", place.service, "-w"],
-					{ timeout: 10_000 },
-					(error, stdout) =>
-						resolve(error === null ? String(stdout) : undefined),
-				);
-			});
-			break;
+	try {
+		const read = await readSecretFile(place.path);
+		if (read.kind === "refused") throw new NoApiKey(read.why);
+		key = read.kind === "read" ? read.text : undefined;
+	} finally {
+		await fs.rm(place.path, { force: true }).catch(() => undefined);
 	}
 	key = key?.trim();
 	if (key === undefined || key === "")
-		throw new NoApiKey(
-			`no API key could be read from ${place.kind} ${place.kind === "keychain" ? place.service : place.kind === "file" ? place.path : place.name}`,
-		);
+		throw new NoApiKey(`no API key could be read from the file ${place.path}`);
 	return key;
 }
 

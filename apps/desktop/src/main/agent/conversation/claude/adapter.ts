@@ -114,6 +114,11 @@ import {
 	elicitationSubject,
 } from "../elicitation.js";
 import { todoPlan, toolTitle } from "../toolTitle.js";
+import {
+	goalLine,
+	type GoalControls,
+	type GoalRequest,
+} from "../../../../model/goal.js";
 import { FILE_TOOLS, toolInputDiff } from "../../../../model/toolInputDiff.js";
 import { droppedByBug } from "../../../../model/turns.js";
 import { PromptCacheTracker } from "./promptCache.js";
@@ -230,6 +235,9 @@ const PICKED: Readonly<
 	resume: "resume",
 	restart: "restart",
 	mcp: "mcp",
+	// Its own `/goal`, where the CLI lists it: read by DevHub and written at
+	// once as the CLI's `/goal` line (`model/goal.ts`), never held.
+	goal: "goal",
 };
 
 /**
@@ -761,7 +769,31 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				return [this.answerLine(command.request, command.answer)];
 			case "mcp":
 				return [this.controlRequest(this.mcpRequest(command.request))];
+			case "goal":
+				return [this.goalLine(command.request)];
 		}
+	}
+
+	/**
+	 * A goal request as Claude Code takes it: its own `/goal` command, a
+	 * condition or `clear`, written as the person's message. It runs at the
+	 * end of a turn that is running (the CLI's `/goal` waits for it, as any
+	 * command does). Claude has no pause or budget (`SessionFacts.goals`): a
+	 * request for one is DevHub's bug, since `goalRequestOf` refuses it.
+	 */
+	private goalLine(request: GoalRequest): string {
+		const controls = this.current.session.goals;
+		if (controls === undefined)
+			throw new Error("this Claude Code lists no /goal command");
+		if (
+			request.action === "pause" ||
+			request.action === "resume" ||
+			(request.action === "set" && request.tokenBudget !== undefined)
+		)
+			throw new Error(
+				`Claude Code's /goal takes no ${request.action === "set" ? "budget" : request.action}`,
+			);
+		return userLine(goalLine(request), [], "person", this.running());
 	}
 
 	/**
@@ -1266,6 +1298,16 @@ export class ClaudeAdapter implements ProtocolAdapter {
 		const next = { ...this.current.session, ...patch };
 		if (JSON.stringify(next) === JSON.stringify(this.current.session)) return;
 		this.emit({ type: "session", session: next });
+	}
+
+	/**
+	 * The goal this Claude Code has, if it lists its `/goal`: a condition set
+	 * and cleared, with no pause and no budget of the person's.
+	 */
+	private goalControls(): GoalControls | undefined {
+		return this.commands().some((command) => command.route === "goal")
+			? { pause: false, budget: false }
+			: undefined;
 	}
 
 	private commands(): readonly SlashCommand[] {
@@ -2044,6 +2086,12 @@ export class ClaudeAdapter implements ProtocolAdapter {
 			case "init":
 				this.announced = line.slashCommands;
 				this.modelPicked = false;
+				// Another session's goal is not this one's.
+				if (
+					line.sessionId !== this.current.session.sessionId &&
+					this.current.goal !== undefined
+				)
+					this.emit({ type: "goal", goal: undefined });
 				this.setSession({
 					agentVersion: line.version,
 					canRewind: resumesAtAMessage(line.version),
@@ -2058,6 +2106,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 						choices: MODES,
 					},
 					commands: this.commands(),
+					goals: this.goalControls(),
 				});
 				if (line.mcpServers !== undefined) {
 					// `system/init` does not say where a server is configured;
@@ -2171,6 +2220,10 @@ export class ClaudeAdapter implements ProtocolAdapter {
 				return;
 			case "rate_limit":
 				return this.takeRateLimit(line);
+			case "goal":
+				if (JSON.stringify(line.goal) !== JSON.stringify(this.current.goal))
+					this.emit({ type: "goal", goal: line.goal });
+				return;
 			case "unused":
 				return;
 			case "reported":
@@ -2247,6 +2300,7 @@ export class ClaudeAdapter implements ProtocolAdapter {
 						choices: MODES,
 					},
 					commands: this.commands(),
+					goals: this.goalControls(),
 				});
 				this.askMcpStatus();
 				return this.becomeReady();

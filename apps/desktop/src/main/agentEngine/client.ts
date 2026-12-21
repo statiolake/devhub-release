@@ -133,7 +133,7 @@ export interface ConversationServices {
 	/** Codex's developer instructions now. */
 	instructions(): string | undefined;
 	/** The SDK backend's launch for a Claude Agent on API billing now; absent or undefined: the CLI. */
-	backend?(): SdkLaunch | undefined;
+	backend?(): Promise<SdkLaunch | undefined>;
 	/** What a Claude Agent's CLI starts with on top of its profile now, for `session`; absent or undefined: nothing. */
 	launchEnv?(
 		session: string | undefined,
@@ -541,7 +541,7 @@ export class EngineClient {
 			} else if (question.kind === "fresh-host") {
 				value = proxy.services.freshHost();
 			} else if (question.kind === "backend") {
-				value = proxy.services.backend?.() ?? null;
+				value = (await proxy.services.backend?.()) ?? null;
 			} else if (question.kind === "keep-held") {
 				proxy.services.keepHeld(question.records);
 				value = null;

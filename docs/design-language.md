@@ -862,12 +862,14 @@ count, tone?, tooltip, press? }`. **The left says what the page is and
   settings are in the composer and none is in the bar; what a
   conversation registers is its view and routing switches (hide the
   leaders' reports, hold the Orchestrator's instructions). What a
-  Workspace lets its Agents do with the terminals and the browser
+  Workspace lets its Agents do with the terminals
   (statiolake/project-items#239) is the Workspace's, one fact for all its
-  Agents, and each switch stands where its surface has the keys: a
-  terminal's page registers the terminals', a browser's page the
-  browser's, a conversation neither (#312); both list their choices the
-  most an Agent may do first (#309). A tooltip or an item's own card hangs over the item, `--space-2`
+  Agents, and its switch stands where the terminals have the keys: a
+  terminal's page registers it (#312), its choices the most an Agent may
+  do first (#309). What an Agent may do with the browser is that Agent's
+  own, so it stands on the Agent's page (its conversation or its
+  terminal): one item, the browser's glyph and the grants in a word,
+  whose card is a menu of checked rows (below). A tooltip or an item's own card hangs over the item, `--space-2`
   above the bar.
 - **An item's card** is the bar's one popover (`StatusItem.card`,
   `StatusBar.tsx`): DevHub's own (GitHub's on the Orchestrator) and an
@@ -879,7 +881,12 @@ count, tone?, tooltip, press? }`. **The left says what the page is and
   off the bar. Its **tail** is the card's ground, `--space-3` across and
   `--space-2` deep, filling the gap down to the bar with its point over
   the item's middle: what the card is of is read without looking for it.
-  An extension's page in it is one size, `--float-width` by
+  A card of independent on-or-off choices (an Agent's browser grants) is
+  the menu of checked rows (`CheckMenu`, `shell/components/CheckMenu.tsx`):
+  a heading saying what the rows are of, then one row each, its check in
+  the glyph box, its effect as the second line; one press checks or
+  unchecks one, and the card stays open. The auto actions' menu is the
+  same rows in its own float. An extension's page in it is one size, `--float-width` by
   `--float-page-height` (440 by 480), never more than the window has room
   for over the bar, and wears the card's corners; DevHub draws the card,
   the page inside is the extension's, as in its pane. **One card at a

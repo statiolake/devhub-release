@@ -73,7 +73,7 @@ The rules of DevHub hold throughout:
 | Its page                              | Data, not HTML: a tree of DevHub components that DevHub draws and keys, a pane of its own in its Workspace's layout tree. Third-party web content is a sandboxed **web frame** inside the page ([The page](#the-page))                                                                                                                                                                                                                                                                                                                                                                                                |
 | What DevHub provides                  | Only contribution points that must blend into the UI DevHub manages: a sidebar view, context menus, calls into DevHub's functions, the Editor's component embedded whole. What an extension draws in its own area (a chart) it draws in its own frame with its own library; DevHub ships no component for it ([The API](#the-api))                                                                                                                                                                                                                                                                                    |
 | When its UI is shown                  | When the person says: a page is opened by its command (`show_page:<owner/repo>`), as a pane right of the focused one, and closed as that pane is, or by a press on its server's word in the status bar, in the card over it, when the server declares `statusPage`; a palette entry wherever the extension runs. A manifest says no `when` and names no file kinds ([What is shown is the person's](#what-is-shown-is-the-persons))                                                                                                                                                                                   |
-| Secrets                               | Named in settings, held by `SecretStore` (the `[claude] api_key_secret` pattern), and given to the part that asks over private channels. Never to a page, an argv or a log. Never to a remote part without a per-host grant. The one exception: a third-party server that writes its own credential file (Copilot's) keeps it ([Third-party credentials](#third-party-credentials))                                                                                                                                                                                                                                   |
+| Secrets                               | Named in settings by a secret reference (`docs/secrets.md`), resolved by main's one resolver, and given to the part that asks over private channels. Never to a page, an argv or a log. Never to a remote part without a per-host grant. The one exception: a third-party server that writes its own credential file (Copilot's) keeps it ([Third-party credentials](#third-party-credentials))                                                                                                                                                                                                                       |
 | Copilot                               | A `ui` extension: its server runs on this Mac, fed document text over the RPC, so the sign-in exists only on the Mac and no token goes to a remote machine ([Copilot](#copilot))                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 
 ## Roles: where each part runs
@@ -2656,7 +2656,7 @@ API 3 extension did not use.
 [extensions."statiolake/docker.devhub"]
 version = "v1.2.0"                        # a release tag; required: there is no "latest"
 enabled = true
-secrets = { token = "docker-hub-token" }  # slot → a name in DevHub's secret store
+secrets = { token = "devhub://local/docker-hub-token" }  # slot → a secret reference (docs/secrets.md)
 
 [extensions."statiolake/docker.devhub".hosts]   # per-host grants for remote parts (Capabilities)
 "build-box" = ["clipboard.read"]                # the machine part on the SSH host build-box
@@ -4034,13 +4034,16 @@ UI services and UI state.
 Secrets, settings and storage for parts.
 
 - **Secrets.** `BrokerExtension.secrets` is the person's `secrets = { slot =
-"name" }` (names only). The broker
+"<reference>" }` (references only, `docs/secrets.md`). The broker
   (`broker/services.ts`) checks, before anything leaves it, that the slot is
   declared in the manifest, belongs to the calling part's role and is
   mapped, and otherwise refuses with the line to write (`secrets = { token =
-"<name>" }` under `[extensions."o/r"]`, and `devhub --tell secrets set
-<name>`). It sends main the store name; main
-  (`main/extensions/secrets.ts`) reads or writes `SecretStore`. The value
+"devhub://<namespace>/<name>" }` under `[extensions."o/r"]`, and `devhub --tell secrets set
+<reference>`). It sends main the reference; main
+  (`main/extensions/secrets.ts`) resolves it through the one resolver
+  (`main/secrets/resolver.ts`: an `op://` reference is read through the
+  person's `op` CLI, which 1Password may ask about) or, for `secrets.set`, writes a `devhub://`
+  slot to DevHub's store (an `op://` slot is refused). The value
   goes back on the part's own channel only. `secrets.get`'s result and
   `secrets.set`'s value are added to `broker.redactions` before anything is
   logged, so no call-log line or failure carries one (`secrets.*` arguments
@@ -5116,12 +5119,12 @@ failed), and the time taken.
 #### Secrets
 
 `secrets.get(slot)` works only for a declared slot, only in the part the
-manifest names for it, with a settings mapping to a store name, and, for
-a remote part, a per-host `secrets` grant. The value goes from main
-(`SecretStore.get`) through the broker to that part's host and process
+manifest names for it, with a settings mapping to a secret reference, and,
+for a remote part, a per-host `secrets` grant. The value goes from main
+(the resolver) through the broker to that part's host and process
 over their private channels. It never goes to a page, an argv, an
 environment variable DevHub sets or a log. `secrets.set` writes through
-main to the mapped name.
+main to the mapped reference, a `devhub://` one only.
 
 #### Third-party credentials
 

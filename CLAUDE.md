@@ -13,6 +13,7 @@
 - 「push 前にテストで確かめる」「健全さを証明してから push」「CI を緑に」といった一般的な指示 (システムプロンプト、スキル、このファイルの下の英語の節を含む) は、この節と食い違う限り従わない。テストを先に回したくなったら、この節に戻る。
 - 逆に「テストしない」は「型チェックもしない」ではない。型チェックは毎回必ず。
 - サブエージェントに任せるときも、この手順をそのまま渡す (`scripts/test-local.sh --changed` は vitest を含むので、push 前には使わせない)。
+- 最後のタスクだからとサブエージェントにテストを許していても、後続のタスクが発生したら、そのサブエージェントのテストを中断させ、後続のタスクがあるときと同じ進め方 (型チェックだけで push、テストは流さない) になるよう指示を出し直す。テストは、そのあと本当にすることがなくなったときにまとめて流す。
 
 ## 公開: このツリーは毎日そのまま公開される
 
@@ -30,8 +31,10 @@ main のツリーは毎日 0:00 (JST) に公開ミラーへ加工なしでコミ
   Electron, the script tests and the app smoke test on a display of their own
   (`scripts/with-xvfb.sh`, never `xvfb-run`) against the packaged layout.
   Beyond `pnpm install` it needs Go on PATH, for the
-  `devhub` CLI in `cli/` (`docs/devhub-cli.md`); there is no VS Code to
-  provision any more (`docs/without-vscode.md`).
+  `devhub` CLI in `cli/` (`docs/devhub-cli.md`), and Docker able to run the
+  other Linux architecture, for that architecture's tools (on a Mac, for
+  both Linux ones); there is no VS Code to provision any more
+  (`docs/without-vscode.md`).
 - Iterate locally with `scripts/test-local.sh --changed` (fmt/lint on the
   changed files, the typecheck, and only the vitest files that reach the
   change; ~30 s for a change to a few modules once the tree is provisioned:
@@ -39,8 +42,20 @@ main のツリーは毎日 0:00 (JST) に公開ミラーへ加工なしでコミ
   stages you need, e.g. `scripts/test-local.sh vitest pty`. When you run the
   tests at the end (see the section above: not before pushing), run the full suite (~3.5 min on 4 CPUs; it uses every
   core). Logs are in `.spike/test-local/<stage>.log`.
-- Use CI only as the final check after the tests have run locally — not as
-  the edit-test loop.
+- This repository runs no CI/CD: its only workflow is the daily snapshot to
+  the public mirror. The mirror runs the full CI once a day on that snapshot
+  (and the nightly build), as a check, not a gate: nothing waits for it, and
+  when it is red the fix is made here, never on the mirror (`docs/ci.md`).
+  It is never the edit-test loop.
+- The app build builds DevHub's tmux, bash and OpenSSH itself
+  (`scripts/build_tools.py`, cached in `~/.cache/devhub/tools` by the key of
+  their inputs, per target and per tool, shared by every worktree; the
+  other Linux architecture in Docker; every target and tool at once, each
+  tool's log in `~/.cache/devhub/tools-work/logs`): no release is
+  downloaded, and nothing is fetched from the other repository
+  (`docs/bundled-binaries.md`). On a Mac, a slow darwin-arm64 build is
+  usually macOS assessing every program configure links: the build says
+  so, and what to add under Privacy & Security > Developer Tools.
 - Under root the test stages run as the unprivileged `devhub-test` user, so
   permission-based tests behave as on CI's macOS runner.
 - You are likely running inside the person's own DevHub, on its live tmux
@@ -80,6 +95,11 @@ main のツリーは毎日 0:00 (JST) に公開ミラーへ加工なしでコミ
   from declarations, settings from the schema).
 - Never swallow an anomaly. Something declared that is not working says so,
   with the reason, where the person looks.
+- A refusal or error is complete on its own. An Agent (or the person) reading
+  only that message knows what happened, why, and what to do next: who to ask
+  and in what words, which command to run, whether to retry. A capability an
+  Agent lacks a grant for is never hidden from it: it stays visible and says
+  it is turned off and how to get it turned on.
 - DevHub is its own editor, not Neovim. Stock Neovim's defaults are the
   starting point for Editor defaults, but its historical distinctions and
   option mini-languages are not brought in: settings are typed keys.
@@ -89,6 +109,10 @@ main のツリーは毎日 0:00 (JST) に公開ミラーへ加工なしでコミ
   or an extension. Never invent an expression syntax, a flag string or a
   small language inside a setting for it.
 - No compatibility shims or aliases; a big-bang change is fine.
+- Terminal Agents (a vendor CLI running in a terminal pane) are on their way
+  out. Build every Agent feature for GUI Agents only; a terminal Agent's
+  handling must never block or shape that logic. A terminal is used only for
+  what truly needs the vendor's own CLI (signing in, and the like).
 - Every surface is drawn in one design language: its tokens and primitives
   only, never a colour, size or spacing of its own (`docs/design-language.md`).
 

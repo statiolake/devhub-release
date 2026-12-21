@@ -45,6 +45,7 @@
     "remark-parse": "11.0.0",
     "remark-rehype": "11.1.2",
     "shiki": "4.4.3",
+    "tldts": "6.1.86",
     "unified": "11.0.5",
     "vega": "6.4.0",
     "vega-interpreter": "2.3.2",

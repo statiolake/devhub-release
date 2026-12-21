@@ -9,6 +9,7 @@ import { describe, expect, it } from "vitest";
 import {
 	chromiumKey,
 	decryptCookieValue,
+	decryptPasswordValue,
 	LINUX_ITERATIONS,
 	MAC_ITERATIONS,
 } from "./cookieCrypto.js";
@@ -98,6 +99,52 @@ describe("a value", () => {
 			decryptCookieValue(Buffer.from("v10abc"), "x.com", 23, {
 				v10: [peanuts],
 				v11: [],
+			}),
+		).toEqual({ ok: false, failure: "unknown-format" });
+	});
+});
+
+describe("a saved password", () => {
+	const mac = chromiumKey("safe-storage-password", MAC_ITERATIONS);
+
+	it("opens with either prefix's key, with no host hash before it", () => {
+		expect(
+			decryptPasswordValue(encrypt("v10", mac, "pa55-word"), {
+				v10: [mac],
+				v11: [],
+			}),
+		).toEqual({ ok: true, value: "pa55-word" });
+		expect(
+			decryptPasswordValue(encrypt("v11", keyring, "パスワード"), {
+				v10: [peanuts],
+				v11: [empty, keyring],
+			}),
+		).toEqual({ ok: true, value: "パスワード" });
+		expect(
+			decryptPasswordValue(encrypt("v10", peanuts, "p"), {
+				v10: [peanuts, empty],
+				v11: [],
+			}),
+		).toEqual({ ok: true, value: "p" });
+	});
+
+	it("says a wrong key, a missing key and an unknown format, never the value", () => {
+		const wrong = decryptPasswordValue(encrypt("v10", mac, "pa55-word"), {
+			v10: [peanuts],
+			v11: [],
+		});
+		expect(wrong.ok).toBe(false);
+		expect(JSON.stringify(wrong)).not.toContain("pa55");
+		expect(
+			decryptPasswordValue(encrypt("v11", keyring, "x"), {
+				v10: [peanuts],
+				v11: [],
+			}),
+		).toEqual({ ok: false, failure: "no-key" });
+		expect(
+			decryptPasswordValue(Buffer.from("v20abcdefghijklmnop"), {
+				v10: [peanuts],
+				v11: [keyring],
 			}),
 		).toEqual({ ok: false, failure: "unknown-format" });
 	});

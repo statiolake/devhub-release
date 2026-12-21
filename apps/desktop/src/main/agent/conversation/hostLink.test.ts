@@ -12,7 +12,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { LocalRuntime } from "../../runtime/local.js";
-import { ORCHESTRATOR_CHARTER } from "../../orchestrator/orchestratorCharter.js";
+import { charterFor } from "../../orchestrator/orchestratorCharter.js";
 import {
 	ENDING_SCRIPT,
 	STREAM_NAME,
@@ -36,7 +36,7 @@ describe("an argv as the host is given it", () => {
 	}
 
 	it("carries the Orchestrator's charter, and every word, whole", () => {
-		expect(ORCHESTRATOR_CHARTER).toContain("\n");
+		expect(charterFor("fork", "devhub")).toContain("\n");
 		expect(decode(argvWords(AWKWARD_WORDS))).toEqual(AWKWARD_WORDS);
 		expect(argvWords(["claude", "-p"])).toBe("0\nclaude\n0\n-p\n");
 		expect(argvWords(["a\nb\n"])).toBe("2\na\nb\n\n");

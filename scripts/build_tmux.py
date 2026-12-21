@@ -11,7 +11,7 @@ The owner's own NAS is that host: Synology DSM, no tmux in the image, no
 package manager worth the name and no sudo. Asking people to install one is
 asking them to have root on a box they may not, and telling them "DevHub needs
 tmux" is a sentence they can do nothing with. So DevHub builds tmux itself,
-publishes it on its tools release (`scripts/build_tools.py`, one tarball per
+builds it with every app build (`scripts/build_tools.py`, one tarball per
 architecture), bundles every architecture's in the app, and sends the host's
 from there, unpacked into the user's own home directory on first use.
 
@@ -48,14 +48,16 @@ base image. `musl-gcc` is one apt package, is present for both architectures,
 and makes the build the same three `./configure && make` runs whether it runs
 in CI or on a developer's own Ubuntu.
 
-There is no cross-building: each target is built on a runner of its own
-architecture, as the REH is, and this script refuses a target that is not the
-machine it is running on rather than emit something it cannot execute.
+There is no cross-building: each target is built on a machine of its own
+architecture (a runner on CI; elsewhere `build_tools.py` runs it in a
+container of that architecture), and this script refuses a target that is
+not the machine it is running on rather than emit something it cannot
+execute.
 
 `darwin-arm64` is the tmux inside DevHub.app; hosts are Linux. macOS has no static libc and Apple does not ship crt0.o, so it links
 dynamically against libSystem — and against nothing else: libevent and ncurses
 are linked in as on Linux, and `verify` refuses a binary that loads any library
-from outside the OS. The tools release carries it beside the Linux ones, and
+from outside the OS. It is built beside the Linux ones (`build_tools.py`), and
 `apps/desktop/scripts/fetch-binaries.mjs` unpacks this machine's into
 `out/tmux`: one build, one set of pins, for every tmux DevHub runs (`apps/desktop/src/main/terminal/bundledTmux.ts`).
 
@@ -77,6 +79,7 @@ import argparse
 import hashlib
 import os
 import platform
+import re
 import shutil
 import subprocess
 import sys
@@ -96,7 +99,7 @@ from check_baseline_cpu import BASELINE_CFLAGS, disasm_violations  # noqa: E402
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
-# Every target DevHub's tools release carries (`build_tools.py`). The two
+# Every target DevHub builds its tools for (`build_tools.py`). The two
 # Linux pairs are what people SSH into; darwin-arm64 is the tmux inside
 # DevHub.app.
 TARGETS = ("linux-x64", "linux-arm64", "darwin-arm64")
@@ -155,8 +158,8 @@ class Source:
 # release assets and, for ncurses, the digest ftp.gnu.org and
 # invisible-mirror.net both serve.
 #
-# Moving any of these three is a deliberate act: it is a new `toolsVersion`, a
-# new tools release beside the old one, and new pins in product.json.
+# Moving any of these three is a deliberate act: new pins here and in
+# product.json, and a new tools key (`build_tools.py`), so every build builds it.
 TMUX = Source(
 	name="tmux",
 	version="3.7c",
@@ -185,6 +188,8 @@ NCURSES = Source(
 )
 
 SOURCES = (NCURSES, LIBEVENT, TMUX)
+# What decides every configure's answers besides its own script (`configure`).
+PINS = tuple(source.sha256 for source in SOURCES)
 
 # Fixes DevHub applies to the tmux release, in order, from `scripts/tmux-patches/`
 # with `patch -p1` from the tree's root. Each is a commit from tmux's own
@@ -236,7 +241,7 @@ MACOSX_DEPLOYMENT_TARGET = "12.0"
 
 
 def tarball_name(os_name: str, arch: str, version: str) -> str:
-	"""This tool's tarball, as the tools release carries it (`build_tools.py`)."""
+	"""This tool's tarball, as DevHub's tools tarball carries it (`build_tools.py`)."""
 	return f"devhub-tmux-{os_name}-{arch}-{version}.tar.gz"
 
 
@@ -393,6 +398,124 @@ def run(command: list[str], cwd: Path, env: dict[str, str]) -> None:
 	subprocess.run(command, cwd=cwd, env=env, check=True)
 
 
+# What `build_tools.py` hands each tool's build, which runs as a process of
+# its own beside the others: how many jobs its `make` may run (the machine's
+# CPUs shared among the builds running at once), and where autoconf's
+# answers are kept between builds. Run by hand, a build takes every CPU and
+# keeps no answers.
+MAKE_JOBS_VARIABLE = "DEVHUB_MAKE_JOBS"
+CONFIGURE_CACHE_VARIABLE = "DEVHUB_CONFIGURE_CACHE"
+
+# What a configure's answers depend on besides its script and its arguments:
+# the variables autoconf reads as input (its "precious" ones, and any answer
+# given ahead as `*_cv_*`).
+CONFIGURE_VARIABLES = (
+	"CC",
+	"CPP",
+	"CFLAGS",
+	"CPPFLAGS",
+	"LDFLAGS",
+	"LIBS",
+	"PATH",
+	"PKG_CONFIG_PATH",
+	"PKG_CONFIG_LIBDIR",
+	"MACOSX_DEPLOYMENT_TARGET",
+)
+
+
+def make_jobs() -> int:
+	"""The `-j` of every `make` here: as `build_tools.py` shares the CPUs out, or all of them."""
+	given = os.environ.get(MAKE_JOBS_VARIABLE, "")
+	if given.isdigit() and int(given) > 0:
+		return int(given)
+	return available_cpus()
+
+
+def available_cpus() -> int:
+	"""The CPUs this process may run on (a container's, under Docker), at least one."""
+	if hasattr(os, "sched_getaffinity"):
+		return max(1, len(os.sched_getaffinity(0)))
+	return os.cpu_count() or 1
+
+
+def toolchain_identity(compiler_name: str) -> str:
+	"""What else decides a configure's answers: the compiler, the OS and its packages.
+
+	Its digest is part of a cached answer's name, so a new compiler, a macOS
+	update or a changed package set asks every question again.
+	"""
+	parts = [platform.platform(), platform.machine()]
+	for command in (
+		[compiler_name, "--version"],
+		["xcrun", "--show-sdk-path"],
+		["xcrun", "--show-sdk-version"],
+		["sw_vers", "-buildVersion"],
+		["dpkg-query", "-W", "-f", "${Package} ${Version}\\n"],
+	):
+		if shutil.which(command[0]) is None:
+			continue
+		answered = subprocess.run(command, capture_output=True, text=True)
+		parts.append(f"{command} {answered.returncode} {answered.stdout} {answered.stderr}")
+	return "\n".join(parts)
+
+
+def configure(command: list[str], cwd: Path, env: dict[str, str], pins: Iterable[str]) -> None:
+	"""Run a `./configure`, given the answers it found last time when they still hold.
+
+	Most of a tool's build is its configures: each compiles, links and runs
+	hundreds of small programs, one after another, and under emulation or
+	macOS's assessment of every new program that is minutes. An autoconf
+	configure keeps its answers in a cache file (`--cache-file`) and takes them
+	from there the next time. Each package's answers are kept under the
+	digest of everything that decides them: the configure script itself, its
+	arguments, the variables it reads (`CONFIGURE_VARIABLES`), the toolchain
+	(`toolchain_identity`), and `pins`, the sha256 of every source the tool
+	is built from, because a configure asks about the libraries built before
+	it into the prefix (OpenSSH's about LibreSSL's): a new LibreSSL leaves
+	OpenSSH's configure as it was and changes its answers. So they are
+	reused only where asking again would give the same answers. A configure that fails on its cached
+	answers is run again without them, and they are dropped.
+
+	A configure that is not autoconf's (zlib's, which refuses an option it
+	does not know) is run as it is.
+	"""
+	store = os.environ.get(CONFIGURE_CACHE_VARIABLE)
+	script = (cwd / "configure").read_bytes()
+	# GNU's autoconf says "GNU Autoconf"; ncurses' own (Thomas Dickey's) says "Autoconf".
+	if not store or re.search(rb"Generated by (GNU )?Autoconf", script) is None:
+		run(command, cwd, env)
+		return
+	digest = hashlib.sha256()
+	digest.update(script)
+	digest.update(repr(command).encode())
+	digest.update(repr(sorted(pins)).encode())
+	inputs = sorted(
+		(name, value) for name, value in env.items() if name in CONFIGURE_VARIABLES or "_cv_" in name
+	)
+	digest.update(repr(inputs).encode())
+	digest.update(toolchain_identity(env.get("CC", "cc")).encode())
+	kept = Path(store) / f"{cwd.name}-{digest.hexdigest()[:20]}.cache"
+	local = cwd / "config.cache"
+	local.unlink(missing_ok=True)
+	if kept.is_file():
+		print(f"  (configure's answers from {kept})")
+		shutil.copyfile(kept, local)
+	try:
+		run([*command, f"--cache-file={local}"], cwd, env)
+	except subprocess.CalledProcessError:
+		if not kept.is_file():
+			raise
+		print(f"  configure failed on the answers in {kept}; asking again without them")
+		kept.unlink(missing_ok=True)
+		local.unlink(missing_ok=True)
+		run([*command, f"--cache-file={local}"], cwd, env)
+	if local.is_file():
+		kept.parent.mkdir(parents=True, exist_ok=True)
+		partial = kept.with_name(f"{kept.name}.{os.getpid()}.part")
+		shutil.copyfile(local, partial)
+		partial.replace(kept)
+
+
 def build_env(os_name: str, prefix: Path) -> dict[str, str]:
 	"""The environment every one of the three configures runs in.
 
@@ -439,7 +562,7 @@ def build_ncurses(tree: Path, prefix: Path, env: dict[str, str]) -> None:
 	even though the tarball ships eleven entries: `infocmp` needs a database to
 	read the eleven *out* of, and this is the one whose contents are pinned.
 	"""
-	run(
+	configure(
 		[
 			"./configure",
 			f"--prefix={prefix}",
@@ -467,8 +590,9 @@ def build_ncurses(tree: Path, prefix: Path, env: dict[str, str]) -> None:
 		],
 		tree,
 		env,
+		PINS,
 	)
-	run(["make", f"-j{os.cpu_count() or 2}"], tree, env)
+	run(["make", f"-j{make_jobs()}"], tree, env)
 	run(["make", "install"], tree, env)
 
 
@@ -479,7 +603,7 @@ def build_libevent(tree: Path, prefix: Path, env: dict[str, str]) -> None:
 	second pinned dependency out of the picture entirely rather than linking
 	one in that no code path reaches.
 	"""
-	run(
+	configure(
 		[
 			"./configure",
 			f"--prefix={prefix}",
@@ -491,8 +615,9 @@ def build_libevent(tree: Path, prefix: Path, env: dict[str, str]) -> None:
 		],
 		tree,
 		env,
+		PINS,
 	)
-	run(["make", f"-j{os.cpu_count() or 2}"], tree, env)
+	run(["make", f"-j{make_jobs()}"], tree, env)
 	run(["make", "install"], tree, env)
 
 
@@ -512,15 +637,15 @@ def patch_tmux(tree: Path, env: dict[str, str]) -> None:
 			tree,
 			env,
 		)
-	configure = tree / "configure"
-	text = configure.read_text()
+	script = tree / "configure"
+	text = script.read_text()
 	line = f"\n VERSION='{TMUX.version}'\n"
 	if text.count(line) != 1:
 		raise SystemExit(
 			f"tmux {TMUX.version}'s configure does not set VERSION once as {line.strip()!r}; "
 			"the version this build reports would not be the one it publishes"
 		)
-	configure.write_text(text.replace(line, f"\n VERSION='{VERSION}'\n"))
+	script.write_text(text.replace(line, f"\n VERSION='{VERSION}'\n"))
 
 
 def build_tmux(tree: Path, prefix: Path, env: dict[str, str], static: bool) -> Path:
@@ -536,16 +661,16 @@ def build_tmux(tree: Path, prefix: Path, env: dict[str, str], static: bool) -> P
 	# allocator this build has no reason to want. `--disable-utf8proc` for the
 	# same reason — tmux's built-in width tables are what a terminal
 	# multiplexer on a server needs, and the alternative is another library.
-	configure = [
+	command = [
 		"./configure",
 		f"--prefix={prefix}",
 		"--disable-utf8proc",
 		"--disable-jemalloc",
 	]
 	if static:
-		configure.append("--enable-static")
-	run(configure, tree, env)
-	run(["make", f"-j{os.cpu_count() or 2}"], tree, env)
+		command.append("--enable-static")
+	configure(command, tree, env, PINS)
+	run(["make", f"-j{make_jobs()}"], tree, env)
 	binary = tree / "tmux"
 	if not binary.is_file():
 		raise SystemExit(f"tmux's make produced no {binary}")
@@ -774,7 +899,7 @@ def build(target: str, out_dir: Path, work: Path) -> Path:
 		raise SystemExit(
 			f"cannot build {target} on {host_target()}: there is no cross-build here, "
 			"and a tmux for another architecture is not something this machine can "
-			"run `-V` against. Build it on a runner of that architecture."
+			"run `-V` against. scripts/build_tools.py builds it in a container of that architecture."
 		)
 
 	prefix = work / "prefix"

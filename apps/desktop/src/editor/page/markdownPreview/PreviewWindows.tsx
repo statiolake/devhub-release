@@ -100,6 +100,7 @@ function previewActions(
     cancelLimitResume: none,
     interrupt: none,
     stopTask: none,
+    goal: none,
     runInBackground: none,
     answer: none,
     setSetting: none,

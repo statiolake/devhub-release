@@ -6,7 +6,7 @@ Claude Code runs its Bash tool in a bash or a zsh (`CLAUDE_CODE_SHELL`, else
 it carries or delivers, never whatever happens to be installed
 (docs/bundled-binaries.md). So DevHub builds a bash the same way it builds
 tmux (`build_tmux.py`, whose helpers this script uses and whose conventions it
-keeps), publishes it beside tmux on its tools release (`build_tools.py`), and
+keeps), builds it beside tmux for every app build (`build_tools.py`), and
 installs it the same way, into the user's own home directory, on a Claude
 Agent's first start on that host:
 
@@ -60,8 +60,10 @@ from build_tmux import (
 	check_baseline,
 	check_static,
 	check_tool_layout,
+	configure,
 	fetch,
 	host_target,
+	make_jobs,
 	pack,
 	run,
 	unpack,
@@ -100,7 +102,7 @@ class Patch:
 
 
 # In order: each patch assumes the ones before it. Adding one is appending its
-# digest here, which moves the version by one (and so needs a new toolsVersion).
+# digest here, which moves the version by one.
 PATCHES = tuple(
 	Patch(level, digest)
 	for level, digest in enumerate(
@@ -136,7 +138,7 @@ VERSION = f"{BASH.version}.{len(PATCHES)}"
 
 
 def tarball_name(os_name: str, arch: str, version: str) -> str:
-	"""This tool's tarball, as the tools release carries it (`build_tools.py`)."""
+	"""This tool's tarball, as DevHub's tools tarball carries it (`build_tools.py`)."""
 	return f"devhub-bash-{os_name}-{arch}-{version}.tar.gz"
 
 
@@ -188,8 +190,8 @@ def patch_command(patch: Path) -> list[str]:
 
 def build_bash(tree: Path, prefix: Path, env: dict[str, str], static: bool) -> Path:
 	"""Configure and make bash in `tree`, and return the binary."""
-	run(configure_command(prefix, static), tree, env)
-	run(["make", f"-j{os.cpu_count() or 2}"], tree, env)
+	configure(configure_command(prefix, static), tree, env, (BASH.sha256, *(patch.sha256 for patch in PATCHES)))
+	run(["make", f"-j{make_jobs()}"], tree, env)
 	binary = tree / "bash"
 	if not binary.is_file():
 		raise SystemExit(f"bash's make produced no {binary}")
@@ -250,7 +252,7 @@ def build(target: str, out_dir: Path, work: Path) -> Path:
 		raise SystemExit(
 			f"cannot build {target} on {host_target()}: there is no cross-build here, "
 			"and a bash for another architecture is not something this machine can "
-			"run `--version` against. Build it on a runner of that architecture."
+			"run `--version` against. scripts/build_tools.py builds it in a container of that architecture."
 		)
 
 	prefix = work / "prefix"

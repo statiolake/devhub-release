@@ -123,7 +123,7 @@ const RECTS: Record<string, DOMRect> = {
 };
 
 function rect(left: number, top: number, right: number, bottom: number) {
-  return {
+  const box = {
     left,
     top,
     right,
@@ -132,8 +132,9 @@ function rect(left: number, top: number, right: number, bottom: number) {
     height: bottom - top,
     x: left,
     y: top,
-    toJSON: () => ({}),
-  } as DOMRect;
+  };
+  // As a DOMRect's: its toJSON holds its values.
+  return { ...box, toJSON: () => box } as DOMRect;
 }
 
 beforeEach(() => {
@@ -929,6 +930,44 @@ describe("anchored to the composer", () => {
         stored: { anchored: "top", along: 40 },
       });
       expect(box().style.bottom).toBe("188px");
+    } finally {
+      RECTS["conversation-composer-box"] = rect(100, 480, 900, 580);
+    }
+  });
+
+  it("follows the composer when what is drawn under it pushes it up", () => {
+    // Something new under the composer (the Orchestrator's forks, say)
+    // moves its box up without resizing it: what holds it is watched, so
+    // the row follows it there.
+    const observed: Element[] = [];
+    const callbacks: ResizeObserverCallback[] = [];
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(callback: ResizeObserverCallback) {
+          callbacks.push(callback);
+        }
+        observe(target: Element) {
+          observed.push(target);
+        }
+        disconnect() {}
+      },
+    );
+    mount({
+      over: { presentation: "gui" },
+      stored: { anchored: "top", along: 40 },
+    });
+    expect(box().style.bottom).toBe("128px");
+    const surface = document.querySelector('[data-surface-key="agent:a-1"]');
+    expect(observed).toContain(surface);
+    RECTS["conversation-composer-box"] = rect(100, 440, 900, 540);
+    try {
+      act(() => {
+        for (const callback of callbacks) {
+          callback([], {} as ResizeObserver);
+        }
+      });
+      expect(box().style.bottom).toBe("168px");
     } finally {
       RECTS["conversation-composer-box"] = rect(100, 480, 900, 580);
     }

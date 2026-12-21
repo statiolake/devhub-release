@@ -10,38 +10,43 @@ the tree.
 ## What runs where
 
 - **The development repository** runs one workflow,
-  `.github/workflows/release-mirror.yml`: it publishes `main` to the mirror.
-  Every other workflow's jobs are gated to the mirror (`docs/ci.md`).
-- **The mirror** runs CI, the nightly build and the tools release
-  (`ci.yml`, `nightly.yml`, `tools.yml`), on public runners. Releases (the
-  nightly app, `tools-<toolsVersion>`) are published there.
+  `.github/workflows/release-mirror.yml`: once a day it publishes `main` to
+  the mirror. It runs no CI and no CD: every other workflow's jobs are gated
+  to the mirror (`docs/ci.md`). What CI runs can be run on a developer's
+  machine (`scripts/test-local.sh`).
+- **The mirror** runs CI and the nightly build (`ci.yml`, `nightly.yml`,
+  both building the tools through `tools.yml`), on public runners. The one
+  release, the nightly app, is published there.
 
-The mirror stands on its own: its workflows use only its own `GITHUB_TOKEN`
-and its own releases, and nothing in them reaches the development
-repository. A snapshot that arrives is checked by CI, and built and published
-by the nightly, from the mirror's tree alone:
+Each repository stands on its own. The mirror's workflows use only its own
+`GITHUB_TOKEN`, and nothing in them reaches the development repository; no
+build, in either repository or on anyone's machine, asks which repository
+it is in or fetches anything from the other one. The snapshot is the only
+thing that crosses, from the development repository to the mirror. A
+snapshot that arrives is checked by CI, and built and published by the
+nightly, from the mirror's tree alone:
 
-1. the snapshot's push starts CI; the nightly starts on its schedule;
-2. each calls `tools.yml` first: when `tools-<toolsVersion>` (the snapshot's
-   `product.json`) is not published on the mirror, it is built on the three
-   runners and published, immutable, on that commit; when it is, this is a
-   check of seconds;
-3. the jobs that fetch the bundled binaries need it, so they download the
-   mirror's own `tools-<toolsVersion>` (`fetch-binaries.mjs` looks on the
-   checkout's own repository, and a `-release` one has no mirror of its own),
-   and the nightly packages and publishes the app.
+1. the snapshot's push starts CI, once a day; the nightly starts on its
+   schedule three hours later;
+2. each builds DevHub's tools (tmux, bash, OpenSSH) first, in the same run
+   (`tools.yml`; a target whose inputs are unchanged since an earlier run is
+   taken from the Actions cache);
+3. the jobs that build the app take those tools, and the nightly packages
+   the app with them and publishes it.
 
-A `toolsVersion` bump therefore needs nothing done by hand: the first run
-that sees it builds the release. No tag is pushed to the mirror.
+The mirror's CI is a check, not a gate: the snapshot never waits for it.
+When it is red, the fix is made on the development repository's `main` and
+reaches the mirror with the next snapshot.
 
-Each workflow tells the two apart by one rule: the repository it runs in
-(`github.repository`) ends in `-release` or not. The mirror's name is
-derived from the development repository's, never written.
+Each workflow tells the two repositories apart by one rule: the repository
+it runs in (`github.repository`) ends in `-release` or not. The mirror's name
+is derived from the development repository's, never written.
 
 ## The snapshot
 
-`release-mirror.yml` runs on every push to `main`, every day at 00:00 JST,
-and by hand. It:
+`release-mirror.yml` runs every day at 00:00 JST, and by hand; not on each
+push to `main`, so the mirror gets, and runs its CI on, one snapshot a day.
+It:
 
 1. fails at once, saying so, when either secret, `DEVHUB_RELEASE_DEPLOY_KEY`
    or `DEVHUB_RELEASE_DENYLIST`, is not set;
@@ -93,11 +98,21 @@ repository and `<owner>/<repo>-release` its mirror.
 
 - **The denylist**, the Actions secret `DEVHUB_RELEASE_DENYLIST`: one
   identifier per line that must never appear in the published tree, matched
-  as a fixed string, ignoring case. `gh` prompts for the value; paste the
-  entries, one per line:
+  as a fixed string, ignoring case. Give `gh` the list on its standard
+  input: its interactive prompt takes a single line (Enter submits it), so
+  a list pasted there keeps only its first entry.
 
   ```sh
-  gh secret set DEVHUB_RELEASE_DENYLIST -R <owner>/<repo>
+  gh secret set DEVHUB_RELEASE_DENYLIST -R <owner>/<repo> <<'EOF'
+  first-identifier
+  second-identifier
+  EOF
+  ```
+
+  or, on a Mac, with the list copied one entry per line:
+
+  ```sh
+  pbpaste | gh secret set DEVHUB_RELEASE_DENYLIST -R <owner>/<repo>
   ```
 
   It is required: a run without it, or with only blank lines, fails. The
@@ -108,40 +123,27 @@ repository and `<owner>/<repo>-release` its mirror.
 - **The mirror's default branch is `main`**, holding at least one commit
   before the first run.
 - **Actions enabled on the mirror**, with "Read and write permissions" for
-  `GITHUB_TOKEN` (the nightly and tools workflows publish releases with it).
+  `GITHUB_TOKEN` (the nightly publishes its release with it).
 - **Immutable releases on the mirror** (the repository's settings,
-  "Immutable releases"; or the organization's). A release's bytes are not
-  pinned in the tree; what keeps them from changing is that the release is
-  immutable. `tools.yml` checks it after publishing, and on every run that
-  finds the release, and `nightly.yml` after publishing; each fails, saying
-  so, while GitHub does not report the release `immutable`. A tools release
-  published before the setting was on is not immutable: delete it, and the
-  next run publishes it again.
+  "Immutable releases"; or the organization's). `nightly.yml` checks it
+  after publishing and fails, saying so, while GitHub does not report the
+  release `immutable`.
 
   An immutable release's tag can never be moved or reused, so each nightly
   is a release of its own, tagged `nightly-<date in JST>` (`-2`, `-3`, ...
   for another build that day), and none is replaced or deleted. Each new
-  nightly is marked the repository's latest release (the tools releases are
-  prereleases, never latest), and its asset is always named
+  nightly is marked the repository's latest release, and its asset is always named
   `DevHub-darwin-arm64.zip`, so one link always serves the newest nightly:
 
   ```text
   https://github.com/<owner>/<repo>-release/releases/latest/download/DevHub-darwin-arm64.zip
   ```
 
-## Building without the release
+## Building anywhere else
 
-`apps/desktop/scripts/fetch-binaries.mjs` reads the repository from `git
-remote get-url origin` and looks there, then on its mirror, then on
-DevHub's public home (`product.json`'s `homepage`, a fixed fact). A clone of
-the development repository, where no workflow publishes tools releases,
-finds the mirror's unless the development repository still holds one of that
-tag from before. It looks for every platform's tools before building anything.
-When only this machine's are missing (as between a `toolsVersion` bump and
-the mirror's run that publishes it), it says why for each place and builds
-them from source (`scripts/build_tools.py`). Those bytes are no published
-release's: the build says so, `out/host-tools/manifest.json` records it,
-and `scripts/package-nightly.py` refuses to package it. Another architecture's
-tools cannot be built here (there is no cross-build), and the app carries
-both Linux hosts' tools, so a build that finds no release for one of them
-ends at once, saying what to do.
+A build needs nothing from either repository's releases. The tools the app
+bundles are built by `scripts/build_tools.py`, the same script on a
+developer's machine as on the mirror's runners, and kept in the tools cache
+(`~/.cache/devhub/tools`) under the key of their inputs
+(`docs/bundled-binaries.md`). A clone of either repository builds the app
+from its own tree.

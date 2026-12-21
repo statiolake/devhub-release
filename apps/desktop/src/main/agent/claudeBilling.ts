@@ -127,13 +127,13 @@ export interface LaunchCredentials {
 	readonly kind: string;
 	/** The profile's plain variables (a non-empty key here is refused at the start, but bills if it runs). */
 	readonly env: ReadonlyMap<string, string>;
-	/** The profile's variables read from DevHub's secret store, by the store's name. */
-	readonly secrets: ReadonlyMap<string, string>;
+	/** The profile's secret variables, by their references (`secret_env`). */
+	readonly secretEnv: ReadonlyMap<string, string>;
 }
 
 /**
  * The variable through which a Claude profile hands its CLI a key
- * (`[[agent_profiles]] secrets = { ANTHROPIC_API_KEY = "<name>" }`), if it
+ * (`[[agent_profiles]] secret_env = { ANTHROPIC_API_KEY = "<reference>" }`), if it
  * does: read off the launch DevHub built, by name, never the value.
  */
 export function profileKeyVariable(
@@ -142,7 +142,7 @@ export function profileKeyVariable(
 	if (launch.kind !== "claude") return undefined;
 	return CLAUDE_KEY_VARIABLES.find(
 		(name) =>
-			launch.secrets.has(name) || (launch.env.get(name) ?? "").trim() !== "",
+			launch.secretEnv.has(name) || (launch.env.get(name) ?? "").trim() !== "",
 	);
 }
 

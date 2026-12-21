@@ -16,7 +16,8 @@
  * showing a document of DevHub's own scheme (`devhub-app://shell`,
  * `shell/shellPageProtocol.ts`). A browser tab is a view's web contents
  * in another session (the browser's profile, a secret container's, a local
- * folder's; `browser/tabViews.ts` makes no other) with no preload, and a
+ * folder's; `browser/tabViews.ts` makes no other) whose one preload uses no
+ * IPC (`preload/tabPage.ts`), and a
  * frame inside a page (an extension's, the diagrams frame) is not its main
  * frame: neither is answered.
  *

@@ -33,6 +33,7 @@ import { createHash } from "node:crypto";
 import { statSync } from "node:fs";
 import { mkdir } from "node:fs/promises";
 import { homedir } from "node:os";
+import { childEnvironment } from "../shell/loginEnvironment.js";
 import { join } from "node:path";
 import { StringDecoder } from "node:string_decoder";
 import { activityCounters, COUNTER } from "../diagnostics/counters.js";
@@ -377,8 +378,8 @@ export interface SshRuntimeOptions {
 	 */
 	readonly sshVersion: string;
 	/**
-	 * The tools release that client came in (`bundledToolsRelease`:
-	 * `product.json`'s `toolsDownloadVersion` or `toolsVersion`), recorded with the version in a control directory's
+	 * The build of DevHub's tools that client came in (`bundledSshBuild`:
+	 * the tools' key), recorded with the version in a control directory's
 	 * stamp (`controlStamp`). Absent in tests, whose clients are fakes.
 	 */
 	readonly sshBuild?: string;
@@ -408,6 +409,98 @@ export interface SshRuntimeOptions {
 	readonly node?: ToolDelivery;
 	/** How long opening a connection may take, sign-in aside (`OPEN_TIMEOUT_MS`). */
 	readonly openTimeoutMs?: number;
+	/**
+	 * DevHub's SSH secrets (`main/secrets/ssh/sshSecrets.ts`): the agent
+	 * holding `[[ssh.keys]]`, and the askpass for a host with a password or
+	 * passphrase to answer. Asked at every ssh, so a changed setting is
+	 * used by the next one. Absent (tests, the PTY program): `BatchMode=yes`
+	 * and the person's own environment, as ever.
+	 */
+	readonly secrets?: SshRuntimeSecrets;
+}
+
+/** What `SshRuntime` asks of DevHub's SSH secrets, per ssh it runs. */
+export interface SshRuntimeSecrets {
+	/**
+	 * `names`: the host and the `HostName` ssh resolves it to, as its
+	 * password prompt says them. `hostKeys`: where the host keys of this
+	 * host's connections are known, its `ProxyJump` hops included
+	 * (`HostKeys`); the agent signs for DevHub's own ssh only on a
+	 * connection bound to one of those keys.
+	 */
+	connection(
+		host: string,
+		names: readonly string[],
+		hostKeys: HostKeys,
+	): {
+		readonly askpass: boolean;
+		readonly environment: Readonly<Record<string, string>>;
+	};
+}
+
+/**
+ * Where the host keys of DevHub's own ssh to a host are known: the names
+ * known_hosts holds them under and the known_hosts files ssh reads
+ * (`hostKeysOf`). DevHub's agent signs for that ssh only on a connection
+ * bound to one of those keys (`main/secrets/ssh/sshSecrets.ts`).
+ */
+export interface HostKeys {
+	readonly names: readonly string[];
+	/** Empty: the default files. */
+	readonly files: readonly string[];
+}
+
+/** One `ProxyJump` hop, as `ssh -G` prints it. */
+export interface JumpHop {
+	readonly host: string;
+	readonly port: string | undefined;
+}
+
+/**
+ * What `ssh -G <host>` printed (`resolved`) says of the host's keys: its
+ * `HostKeyAlias` if it has one, else its alias and `HostName` (each also
+ * as `[name]:port` off port 22, which a hashed line needs); the files of
+ * `UserKnownHostsFile` and `GlobalKnownHostsFile`; and its `ProxyJump`
+ * hops, whose ssh binds DevHub's agent to each hop's own key, to be asked
+ * `-G` in turn (`hopArgv`).
+ */
+export function hostKeysOf(
+	resolved: string,
+	host: string,
+): { names: string[]; files: string[]; hops: JumpHop[] } {
+	const field = (name: string) =>
+		new RegExp(`^${name} (.+)$`, "mu").exec(resolved)?.[1]?.trim();
+	const alias = field("hostkeyalias");
+	const hostName = field("hostname");
+	const port = field("port");
+	const plain =
+		hostName === undefined || hostName === host ? [host] : [host, hostName];
+	const names =
+		alias !== undefined && alias !== "none"
+			? [alias]
+			: port === undefined || port === "22"
+				? plain
+				: [...plain, ...plain.map((name) => `[${name}]:${port}`)];
+	const files = ["userknownhostsfile", "globalknownhostsfile"].flatMap(
+		(name) => field(name)?.split(/\s+/u) ?? [],
+	);
+	const hops: JumpHop[] = [];
+	const jump = field("proxyjump");
+	if (jump !== undefined && jump !== "none")
+		for (const hop of jump.split(",")) {
+			const at = hop.lastIndexOf("@");
+			const place = at < 0 ? hop : hop.slice(at + 1);
+			const parsed =
+				/^\[([^\]]+)\](?::(\d+))?$/u.exec(place) ??
+				/^([^:]+)(?::(\d+))?$/u.exec(place);
+			if (parsed !== null) hops.push({ host: parsed[1]!, port: parsed[2] });
+		}
+	return { names, files, hops };
+}
+
+/** `ssh -G` for a `ProxyJump` hop: its host, with its port when the hop names one. */
+export function hopArgv(hop: JumpHop): string[] {
+	return [...(hop.port === undefined ? [] : ["-p", hop.port]), "-G", hop.host];
 }
 
 /**
@@ -486,7 +579,12 @@ function fitsControlPath(directory: string): boolean {
  *
  * `BatchMode=yes` is not a hardening flag, it is load-bearing: DevHub's own ssh
  * has no pane to prompt in, so it must fail rather than sit at a password
- * prompt no one can see.
+ * prompt no one can see. The one exception is `askpass`: a host DevHub has a
+ * password or passphrase for (`docs/secrets.md`, "SSH") runs with
+ * `BatchMode=no` and the askpass forced (`SSH_ASKPASS_REQUIRE=force`, in the
+ * environment `SshRuntimeSecrets` gives), so every prompt goes to DevHub,
+ * which answers it or refuses — never to a terminal. One password prompt:
+ * a refused or wrong answer is not asked again.
  */
 export function sshOptionArgv(
 	// `undefined` is the one-off connection: no master, and said out loud
@@ -505,10 +603,12 @@ export function sshOptionArgv(
 	 * overrides: ssh keeps the *first* value of a repeated `-o`.
 	 */
 	purpose: "command" | "open" | "hold" = "command",
+	askpass = false,
 ): string[] {
 	return [
 		"-o",
-		"BatchMode=yes",
+		askpass ? "BatchMode=no" : "BatchMode=yes",
+		...(askpass ? ["-o", "NumberOfPasswordPrompts=1"] : []),
 		// A person's `LogLevel ERROR` would hide the banner the check is.
 		...(purpose === "command" ? [] : ["-o", "LogLevel=INFO"]),
 		...(controlDirectory === undefined
@@ -549,7 +649,9 @@ export function unauthenticatedFailure(
 	platform: NodeJS.Platform = process.platform,
 ): NamedFailure {
 	// DevHub's ssh runs with `BatchMode=yes` and has no pane to prompt in, so
-	// what changes this is a key, which is a thing a person does.
+	// what changes this is a key, or a password or passphrase given to DevHub
+	// (its askpass then answers: `docs/secrets.md`, "SSH"), which is a thing
+	// a person does.
 	//
 	// On a Mac, first the other reason, which is DevHub's own: its ssh is
 	// upstream OpenSSH, which cannot read a key's passphrase from the macOS
@@ -570,7 +672,10 @@ export function unauthenticatedFailure(
 		withSummary(
 			errorWireAt("workspace_unavailable"),
 			`パスワードなしでは ${host} でコマンドを実行できません。${keychain}` +
-				`${host} 用の鍵を登録し（ssh-copy-id ${host}）、ワークスペースを開き直してください。`,
+				`${host} 用の鍵を登録し（ssh-copy-id ${host}）、ワークスペースを開き直してください。` +
+				"パスワードや鍵のパスフレーズで入るホストなら、DevHub に預けることもできます: " +
+				`パスワードはオリジン ssh://<HostName> のログイン情報（devhub --tell secrets logins add <参照> --origin ssh://<HostName> --user <ユーザー>）、` +
+				"鍵は設定の [[ssh.keys]]、1Password など SSH_AUTH_SOCK と別の ssh-agent にある鍵は設定の [ssh] agent にそのソケットのパスです（docs/secrets.md の「SSH」）。預けたものが使われなかった理由（[ssh] agent に届かなかったなど）は devhub --tell secrets log に出ます。",
 		),
 	);
 }
@@ -807,7 +912,12 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	readonly #sshBuild: string;
 	readonly #openTimeoutMs: number;
 	readonly #ptyFactory: PtyFactory;
-	readonly #localEnvironment: Readonly<Record<string, string | undefined>>;
+	readonly #baseEnvironment: Readonly<Record<string, string | undefined>>;
+	readonly #secrets: SshRuntimeSecrets | undefined;
+	/** The `HostName` ssh resolves the host to (`ssh -G`), once asked. */
+	#hostName: string | undefined;
+	/** Where its host keys are known (`hostKeysOf`, hops included), once asked. */
+	#hostKeys: HostKeys | undefined;
 	readonly #deliveries: Partial<Record<HostTool, ToolDelivery>>;
 
 	readonly #latencies: number[] = [];
@@ -869,6 +979,46 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	/** Where this host's Tailscale sign-in stands, while there is one. */
 	#signIn: TailscaleSignIn | undefined;
 
+	/**
+	 * DevHub's SSH secrets for this host now (`SshRuntimeSecrets`): asked at
+	 * every ssh, under the alias and the `HostName` it resolves to.
+	 */
+	#connectionSecrets(): {
+		readonly askpass: boolean;
+		readonly environment: Readonly<Record<string, string>>;
+	} {
+		if (this.#secrets === undefined) return { askpass: false, environment: {} };
+		const names =
+			this.#hostName === undefined || this.#hostName === this.#host
+				? [this.#host]
+				: [this.#host, this.#hostName];
+		return this.#secrets.connection(
+			this.#host,
+			names,
+			this.#hostKeys ?? { names, files: [] },
+		);
+	}
+
+	/** The environment every ssh to this host runs with. */
+	get #localEnvironment(): Readonly<Record<string, string | undefined>> {
+		const secrets = this.#connectionSecrets().environment;
+		return Object.keys(secrets).length === 0
+			? this.#baseEnvironment
+			: { ...this.#baseEnvironment, ...secrets };
+	}
+
+	/** `sshOptionArgv`, with `BatchMode` off when this host is answered by the askpass. */
+	#optionArgv(
+		controlDirectory: string | undefined,
+		purpose?: "command" | "open" | "hold",
+	): string[] {
+		return sshOptionArgv(
+			controlDirectory,
+			purpose,
+			this.#connectionSecrets().askpass,
+		);
+	}
+
 	constructor(options: SshRuntimeOptions) {
 		super();
 		this.#host = options.host;
@@ -880,17 +1030,17 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		this.#sshBuild = options.sshBuild ?? "";
 		this.#openTimeoutMs = options.openTimeoutMs ?? OPEN_TIMEOUT_MS;
 		this.#ptyFactory = options.ptyFactory ?? openPty;
-		// A copy, once: main's `process.env` is a host object, slow to read
-		// whole and refused by a utility process's `postMessage`, and every
-		// command and pty for this host carries it to the process host or the
-		// pty host. Taken when the host is first reached, which is after the
-		// login environment was adopted into it (`startRuntimes`).
+		// A copy, once: every command and pty for this host carries it to the
+		// process host or the pty host. This machine's child environment
+		// (`childEnvironment`), taken when the host is first reached, which is
+		// after the login environment was imported (`startRuntimes`).
 		// With DevHub's helpers named (`sshHelperEnvironment`) on every ssh,
 		// never the compiled-in `/usr/libexec` ones.
-		this.#localEnvironment = {
-			...(options.localEnvironment ?? process.env),
+		this.#baseEnvironment = {
+			...(options.localEnvironment ?? childEnvironment()),
 			...sshHelperEnvironment(this.#sshPath),
 		};
+		this.#secrets = options.secrets;
 		this.#deliveries = {
 			tmux: options.tmux,
 			bash: options.bash,
@@ -964,7 +1114,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		return this.#runSsh(
 			{
 				file: this.#sshPath,
-				args: [...sshOptionArgv(controlDirectory), this.#host, "--", script],
+				args: [...this.#optionArgv(controlDirectory), this.#host, "--", script],
 				// The client's own working directory is nobody's business: the
 				// caller's `cwd` is a `cd` in the script, on the other machine.
 				cwd: undefined,
@@ -1139,7 +1289,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			launch: {
 				file: this.#sshPath,
 				args: [
-					...sshOptionArgv(this.#controlDirectory),
+					...this.#optionArgv(this.#controlDirectory),
 					request.pipes === true ? "-T" : "-tt",
 					this.#host,
 					"--",
@@ -1174,7 +1324,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		return {
 			file: this.#sshPath,
 			args: [
-				...sshOptionArgv(this.#controlDirectory),
+				...this.#optionArgv(this.#controlDirectory),
 				"-tt",
 				this.#host,
 				"--",
@@ -1183,8 +1333,12 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 					env: { ...login, ...command.env },
 				}),
 			],
-			// DevHub's helpers, as on every ssh it runs (`sshHelperEnvironment`).
-			env: sshHelperEnvironment(this.#sshPath),
+			// DevHub's helpers, as on every ssh it runs (`sshHelperEnvironment`),
+			// and its SSH secrets for this host (`#connectionSecrets`).
+			env: {
+				...sshHelperEnvironment(this.#sshPath),
+				...this.#connectionSecrets().environment,
+			},
 		};
 	}
 
@@ -1251,7 +1405,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		return {
 			file: this.#sshPath,
 			args: [
-				...sshOptionArgv(this.#controlDirectory),
+				...this.#optionArgv(this.#controlDirectory),
 				"-T",
 				this.#host,
 				"--",
@@ -1306,7 +1460,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			launch: {
 				file: this.#sshPath,
 				args: [
-					...sshOptionArgv(this.#controlDirectory),
+					...this.#optionArgv(this.#controlDirectory),
 					"-T",
 					this.#host,
 					"--",
@@ -1448,7 +1602,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			{
 				file: this.#sshPath,
 				args: [
-					...sshOptionArgv(this.#controlDirectory),
+					...this.#optionArgv(this.#controlDirectory),
 					"-O",
 					"check",
 					this.#host,
@@ -1483,7 +1637,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			{
 				file: this.#sshPath,
 				args: [
-					...sshOptionArgv(this.#controlDirectory),
+					...this.#optionArgv(this.#controlDirectory),
 					"-O",
 					operation,
 					direction,
@@ -1656,7 +1810,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 		this.#controlSocketAsked ??= this.#runSsh(
 			{
 				file: this.#sshPath,
-				args: [...sshOptionArgv(this.#controlDirectory), "-G", this.#host],
+				args: [...this.#optionArgv(this.#controlDirectory), "-G", this.#host],
 				cwd: undefined,
 				env: this.#localEnvironment,
 			},
@@ -1664,7 +1818,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			new CancellationToken(),
 			PROBE_LIMITS,
 		).then(
-			(result) => {
+			async (result) => {
 				const stderr = result.stderr.toString("utf8");
 				const refused = configRejectedFailure(this.#host, result.code, stderr);
 				if (refused !== undefined) {
@@ -1676,9 +1830,14 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 				}
 				this.#configRefused = undefined;
 				sayUnsupportedOptions(stderr);
-				const socket = /^controlpath (.+)$/mu
-					.exec(result.stdout.toString("utf8"))?.[1]
-					?.trim();
+				const resolved = result.stdout.toString("utf8");
+				const socket = /^controlpath (.+)$/mu.exec(resolved)?.[1]?.trim();
+				// The name ssh's password prompt says (`<user>@<HostName>'s
+				// password:`), for DevHub's logins (`#connectionSecrets`).
+				this.#hostName = /^hostname (.+)$/mu.exec(resolved)?.[1]?.trim();
+				// The host keys DevHub's agent signs for its ssh on (`hostKeysOf`),
+				// each ProxyJump hop's asked of `-G` too.
+				this.#hostKeys = await this.#askHostKeys(resolved);
 				if (result.code === 0 && socket !== undefined && socket !== "none") {
 					this.#controlSocket = socket;
 					return;
@@ -1701,6 +1860,46 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 	}
 
 	/**
+	 * Where the host keys of this host's connections are known: its own, from
+	 * `-G`'s answer (`resolved`), and each `ProxyJump` hop's, asked `-G` in
+	 * turn (one level: a hop's own hops are not followed). A hop `-G` cannot
+	 * answer is known by its name as `ProxyJump` writes it.
+	 */
+	async #askHostKeys(resolved: string): Promise<HostKeys> {
+		const own = hostKeysOf(resolved, this.#host);
+		const hops = await Promise.all(
+			own.hops.map(async (hop) => {
+				const written = hostKeysOf(
+					hop.port === undefined ? "" : `port ${hop.port}\n`,
+					hop.host,
+				);
+				try {
+					const result = await this.#runSsh(
+						{
+							file: this.#sshPath,
+							args: [...this.#optionArgv(undefined), ...hopArgv(hop)],
+							cwd: undefined,
+							env: this.#localEnvironment,
+						},
+						OperationDeadline.in(PROBE_TIMEOUT_MS),
+						new CancellationToken(),
+						PROBE_LIMITS,
+					);
+					return result.code === 0
+						? hostKeysOf(result.stdout.toString("utf8"), hop.host)
+						: written;
+				} catch {
+					return written;
+				}
+			}),
+		);
+		return {
+			names: [...new Set([own, ...hops].flatMap((one) => one.names))],
+			files: [...new Set([own, ...hops].flatMap((one) => one.files))],
+		};
+	}
+
+	/**
 	 * A command on a connection of its own, beside a master that had no room
 	 * for it (`isMuxFailure`). Such a connection authenticates, so a host
 	 * whose check period has run out holds it for a check: then it is let
@@ -1717,7 +1916,12 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			return await this.#runSsh(
 				{
 					file: this.#sshPath,
-					args: [...sshOptionArgv(undefined, "open"), this.#host, "--", script],
+					args: [
+						...this.#optionArgv(undefined, "open"),
+						this.#host,
+						"--",
+						script,
+					],
 					cwd: undefined,
 					env: this.#localEnvironment,
 				},
@@ -1899,7 +2103,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 				{
 					file: this.#sshPath,
 					args: [
-						...sshOptionArgv(this.#controlDirectory, "open"),
+						...this.#optionArgv(this.#controlDirectory, "open"),
 						this.#host,
 						"--",
 						"exit 0",
@@ -2123,7 +2327,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 				{
 					file: this.#sshPath,
 					args: [
-						...sshOptionArgv(undefined, "hold"),
+						...this.#optionArgv(undefined, "hold"),
 						this.#host,
 						"--",
 						"exit 0",
@@ -2485,7 +2689,7 @@ export class SshRuntime extends RemoteShellRuntime implements Runtime {
 			{
 				file: this.#sshPath,
 				args: [
-					...sshOptionArgv(this.#controlDirectory),
+					...this.#optionArgv(this.#controlDirectory),
 					"-O",
 					"exit",
 					this.#host,

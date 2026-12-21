@@ -68,7 +68,7 @@ description: DevHub のすべての設定 - settings.toml のキー (セクシ�
 ## ファイル
 
 - \`~/.config/devhub/settings.toml\` (\`$XDG_CONFIG_HOME\` があれば \`$XDG_CONFIG_HOME/devhub/\`。既定でない DevHub プロファイル \`DEVHUB_PROFILE=<p>\` は \`~/.config/devhub-<p>/settings.toml\` を読む)。DevHub 自身の設定ファイルはこれだけで、重ね合わせはない。古い \`settings.local.toml\` や \`config.toml\` は読まない。書かない。
-- 知らないキーは断る。どれかを採る前にファイル全体を確かめる。DevHub は保存した編集をすぐ読み、読み込めないファイルなら最後に読めた設定のまま動く (理由はウインドウに出る)。
+- 知らないキーや受け付けない値は、その項目だけを使わずに言う (キーと理由が通知とウインドウに出る)。ほかの項目はそのまま使う。プロファイルなど [[...]] の要素は、そのどれかのキーが悪ければ要素ごと使わない。DevHub は保存した編集をすぐ読み、TOML として読めないファイルなら最後に読めた設定 (起動時ならデフォルト) のまま動く。どちらでもファイルは書き換えず、使えない項目が残っているあいだは DevHub からの書き込み (設定ウインドウの保存など) を断る。
 - 言語サーバーに伝えるもの (VS Code の設定を TOML のキーで: \`rust-analyzer.check.command = "clippy"\`、\`[gopls]\`。引用した \`"a.b"\` は 1 つのキーで、どの設定も指さない) はここにはない: 設定ツリー、${settingsFilesWhere()} にある。ここの \`[editor.language_servers.<name>]\` はサーバーの動かし方 (\`command\`、\`languages\`、\`root_markers\`、\`init_options_section\`: ツリーのうち \`initializationOptions\` として渡すセクション) を言う。そこに \`init_options\` や \`settings\` のキーを書くと断る。
 - テーマは同じファイルの \`[themes."<name>"]\` の表 (docs/themes.md)。実行時の状態 (DevHub のユーザーデータの \`state.json\`) は DevHub のもの: 手で編集しない。
 
@@ -100,7 +100,7 @@ ${injectedTextsDoc()}
 
 ## 名前で断るキー
 
-これを書いたファイルは、知らないキーと同じく断られ、移った先かなくなった理由を言う。消して、置き換えたものを使う。
+これを書いても、知らないキーと同じくそのキーだけが使われず、移った先かなくなった理由を言う (ほかの設定は使われる)。消して、置き換えたものを使う。
 
 ${retired.join("\n")}
 `;

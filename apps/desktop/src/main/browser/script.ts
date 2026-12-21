@@ -27,10 +27,17 @@ import { dirname, isAbsolute, resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import { NotTheAgentsTurn } from "./control.js";
 import type { MuxClient } from "./debuggerMux.js";
-import type { BrowserDriver, DriverAnswer, DriverCaller } from "./driver.js";
+import { maskedData } from "../../model/redactions.js";
+import {
+	agentScript,
+	type BrowserDriver,
+	type DriverAnswer,
+	type DriverCaller,
+} from "./driver.js";
+import { fillLogin, screenshotRefusal } from "./loginFill.js";
 import { agentNavigable, notNavigableMessage } from "./policy.js";
 import { API_SOURCE, WORKER_SOURCE } from "./scriptWorker.js";
-import type { BrowserTab, WorkspaceBrowser } from "./types.js";
+import { pageOf, type BrowserTab, type WorkspaceBrowser } from "./types.js";
 
 /** One of a tab's debugger events, as a script's waits hear it. */
 type PageListener = (
@@ -401,9 +408,11 @@ class ScriptHost implements ScriptPort {
 	}
 
 	tabs(): readonly ScriptTab[] {
+		// Listing loads nothing: a tab not loaded yet is listed as it was
+		// kept, and loaded once the script uses its page (`client`).
 		return this.browser.tabs().map((tab) => ({
 			id: tab.id,
-			url: tab.contents.getURL(),
+			url: pageOf(tab).url,
 			incognito: tab.incognito,
 		}));
 	}
@@ -536,7 +545,28 @@ class ScriptHost implements ScriptPort {
 		}
 	}
 
+	/**
+	 * One call of the script's, its answer masked before the script sees it
+	 * (`docs/secrets.md`, "Masking"): a script can transform what it reads
+	 * (a field's value, the page's text) before it returns it, so the mask
+	 * comes first, here.
+	 */
 	async call(op: string, args: Record<string, unknown>): Promise<unknown> {
+		const redactions = this.driver.secrets?.credentials?.redactions;
+		try {
+			const value = await this.perform(op, args);
+			return redactions === undefined ? value : maskedData(value, redactions);
+		} catch (failure: unknown) {
+			if (redactions !== undefined && failure instanceof Error)
+				failure.message = redactions.apply(failure.message);
+			throw failure;
+		}
+	}
+
+	private async perform(
+		op: string,
+		args: Record<string, unknown>,
+	): Promise<unknown> {
 		if (this.stopped !== undefined) throw new Error(this.stopped);
 		switch (op) {
 			case "sleep": {
@@ -707,6 +737,7 @@ class ScriptHost implements ScriptPort {
 				return this.driver.snapshot(client);
 			case "evaluate":
 				return this.act(tab, "evaluate", undefined, undefined, async () => {
+					agentScript(tab, "Runtime.evaluate");
 					const expression = String(args["expression"]);
 					const text =
 						args["isFunction"] === true
@@ -725,6 +756,8 @@ class ScriptHost implements ScriptPort {
 				});
 			case "screenshot":
 				return this.act(tab, "screenshot", undefined, undefined, async () => {
+					const shown = await screenshotRefusal(tab);
+					if (shown !== undefined) throw new NotTheAgentsTurn(shown);
 					const type = args["type"] === "jpeg" ? "jpeg" : "png";
 					const { data } = (await client.send("Page.captureScreenshot", {
 						format: type,
@@ -760,6 +793,27 @@ class ScriptHost implements ScriptPort {
 					this.clients.delete(tab.id);
 					this.browser.closeTab(tab.id);
 					return null;
+				});
+			case "fillLogin":
+				return this.act(tab, "fill-login", undefined, undefined, async () => {
+					const user = args["user"];
+					const outcome = await fillLogin(
+						this.driver.fillContext(tab, this.caller, "script"),
+						{
+							...(typeof user === "string" ? { user } : {}),
+							otp: args["otp"] === true,
+						},
+					);
+					return {
+						user: outcome.data["user"],
+						filled: true,
+						...(typeof outcome.data["passwordLength"] === "number"
+							? { passwordLength: outcome.data["passwordLength"] }
+							: {}),
+						...(typeof outcome.data["codeLength"] === "number"
+							? { codeLength: outcome.data["codeLength"] }
+							: {}),
+					};
 				});
 			case "locator":
 				return this.locator(
@@ -1208,7 +1262,7 @@ function scriptStack(stack: string): string {
 
 function offMessage(browser: WorkspaceBrowser): string {
 	return (
-		browser.control.refusal() ??
-		"ブラウザはエージェントに使わせない設定になっている。"
+		browser.control.offReason() ??
+		"このエージェントにはブラウザが許可されていない。"
 	);
 }

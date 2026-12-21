@@ -32,6 +32,7 @@ import {
 import { FAKE_SSH, FAKE_SSH_VERSION } from "../runtime/fakeSsh.fixture.js";
 import { LocalRuntime } from "../runtime/local.js";
 import { SshRuntime } from "../runtime/ssh.js";
+import { shellQuote } from "../runtime/quote.js";
 import type { HostTool, ToolDelivery } from "../runtime/toolDelivery.js";
 import {
 	gzip,
@@ -1890,6 +1891,14 @@ describe("a golang package, built with the place's go", () => {
 		await writeFile(docker, fakeDockerScript(state), { mode: 0o755 });
 		const id = "b".repeat(64);
 		await fakeContainers(state, [{ id, name: "go-api" }]);
+		// The container's go is on its login shell's PATH, which is what DevHub
+		// runs its commands with (the fake runs them here, as this machine's
+		// login shell would set PATH, with the container's home).
+		await mkdir(join(state, "home"), { recursive: true });
+		await writeFile(
+			join(state, "home", ".profile"),
+			`PATH=${shellQuote(goBin)}:"$PATH"; export PATH\n`,
+		);
 		const path = process.env["PATH"];
 		process.env["PATH"] = `${goBin}:${path ?? ""}`;
 		let machine: LocalRuntime;

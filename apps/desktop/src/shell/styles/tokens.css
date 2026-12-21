@@ -264,33 +264,59 @@
 
   /* One stacking order (docs/rendering-layers.md, "One stacking order").
      The only z-indexes a stylesheet or a page's script may set; a test
-     (`zIndex.test.ts`) fails on any other number. Lowest first:
+     (`zIndex.test.ts`) fails on any other number.
 
+     The window stacks in layers, bottom to top: the panes, the status
+     bar, the Sidebar, then the window's own modal, notices and tooltip.
+     A popup is in the layer of what opened it, never a tier of its own
+     kind: a pane's menu is under the status bar, the status bar's card is
+     under the Sidebar, and nothing a pane draws (a site's question, a
+     Smart Button) is over the status bar or the Sidebar. Lowest first:
+
+     Inside a component (the same in every layer):
      - behind:  a decoration under its own element's content, inside an
                 element that isolates it (`isolation: isolate`).
      - raised:  a part over its siblings inside one component (a row's
                 button over the row, a drop marker, a sash).
      - sticky:  a header that sticks while what it heads scrolls.
      - chrome:  a page's fixed furniture over its content: a seam, a find
-                widget, a pane's status, a docked panel; a pane's edge,
-                drop mark, dimmed card and handle over whatever its page
-                draws (`pane/panePage.css`).
-     - sidebar: the Sidebar, its hover-expanded card included.
-     - popover: a floating panel beside what opened it (a board node's
-                details, a hover card, the Editor's hover).
-     - menu:    a menu, a dropdown from a button, a completion list.
-     - sheet:   a modal: a scrim and its sheet, a picker, a picture
-                opened large.
+                widget, a pane's status, a docked panel, the Smart
+                Buttons; a pane's edge, drop mark, dimmed card and handle
+                over whatever its page draws (`pane/panePage.css`).
+
+     The pane layer:
+     - pane-popover: a floating panel a pane's page opens beside what
+                opened it (a board node's details, the Editor's hover, a
+                site's question over its page, a dragged pane's ghost).
+     - pane-menu: a menu of a pane's page, a dropdown from its button, a
+                completion list, the Editor's question; over the page's
+                popover it was opened from (the request composer over a
+                node's details).
+
+     The status-bar layer, over every pane:
+     - status-bar: the window's status bar.
+     - status-bar-popover: its item's card.
+
+     The Sidebar layer, over the panes and the status bar:
+     - sidebar: the Sidebar region, docked or floating, and everything it
+                draws (its hover-expanded card included): the region is
+                the one that makes a stacking context (`window/document.css`),
+                so what is in it is at this tier.
+
+     The window's, over every layer:
+     - sheet:   a modal: a scrim and its sheet, a picker, the command
+                line, a picture opened large.
      - toast:   a notification, over a sheet so it is never missed.
      - tooltip: a few words that take no click, over everything.
 
      The window is one document and these are its one order: no region
-     makes a stacking context but the floating Sidebar (`window/document.css`),
-     so a region's popup is over every region, under the floating Sidebar,
-     and both are under the picker, the toasts and the tooltip
-     (`window/stacking.test.ts`). Monaco and
-     the control-mode terminal keep their own scales inside an element that
-     isolates them. Gaps of ten leave room for a tier, never for a bump. */
+     makes a stacking context but the Sidebar's (`window/document.css`,
+     `window/stacking.test.ts`). A browser's page is a native view over the
+     whole document, so whatever a layer draws over it turns every page
+     into a still while it shows (`window/floats.ts`, the Sidebar lifted).
+     Monaco and the control-mode terminal keep their own scales inside an
+     element that isolates them. Gaps of ten leave room for a tier, never
+     for a bump. */
   /* Under the window's regions (`window/document.css`): the shell
      region's ground, under a page's still (`behind`, which inside a box
      that isolates itself is behind that box's content). */
@@ -298,12 +324,14 @@
   --z-raised: 1;
   --z-sticky: 10;
   --z-chrome: 20;
-  --z-sidebar: 30;
-  --z-popover: 40;
-  --z-menu: 50;
-  --z-sheet: 60;
-  --z-toast: 70;
-  --z-tooltip: 80;
+  --z-pane-popover: 30;
+  --z-pane-menu: 40;
+  --z-status-bar: 50;
+  --z-status-bar-popover: 60;
+  --z-sidebar: 70;
+  --z-sheet: 80;
+  --z-toast: 90;
+  --z-tooltip: 100;
 
   --space-1: 4px;
   --space-2: 8px;

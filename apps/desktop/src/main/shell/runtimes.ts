@@ -93,13 +93,14 @@ export async function resolveRuntimes(
 	runtimes: RuntimeConfig,
 	searchPath: string,
 ): Promise<SettingsResolvedRuntimeConfigWire> {
-	const [shell, git, tmux] = await Promise.all([
+	const [shell, git, op, tmux] = await Promise.all([
 		resolveExecutable(runtimes.shell, searchPath),
 		resolveExecutable(runtimes.git, searchPath),
+		resolveExecutable(runtimes.op, searchPath),
 		// Not configured and not looked up: DevHub's own (`bundledTmux.ts`).
 		resolveExecutable(bundledTmuxPath(), ""),
 	]);
-	return { shell, git, tmux };
+	return { shell, git, op, tmux };
 }
 
 export function runtimeHealth(

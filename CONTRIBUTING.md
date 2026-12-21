@@ -26,6 +26,15 @@ git diff --check
 Run focused commands while iterating, e.g. `CI=true pnpm --filter
 @devhub/desktop test`.
 
+The app build builds DevHub's own tmux, bash and OpenSSH for every target
+the app carries (`scripts/build_tools.py`), and keeps them in
+`~/.cache/devhub/tools` under the key of their inputs, so only the first
+build, and the first after a change to them, takes minutes. This machine's
+are built natively; a Linux target of another architecture is built in
+Docker, so a Mac needs Docker Desktop, and Linux needs `musl-tools`,
+`build-essential`, `patch`, `libkrb5-dev`, `bison` and `pkg-config` (plus
+Docker, able to run the other architecture, for its tools). See [docs/bundled-binaries.md](docs/bundled-binaries.md).
+
 `pnpm test:local` (`scripts/test-local.sh`) runs everything CI runs, on this
 machine — Linux included: fmt, lint, every typecheck, vitest, `test:pty`
 under DevHub's own Electron, the script tests and the app smoke test (on an
@@ -50,7 +59,9 @@ and the vitest files that import them (`apps/desktop/scripts/related-tests.mjs`)
 against where the branch left `origin/main` (or `--changed <base>`). It runs
 no Electron suite and no app: run the full suite before pushing. Under root the test stages run as an
 unprivileged `devhub-test` user, so tests that rely on a permission being
-refused behave as on CI. Iterate with it; push and let CI be the final check.
+refused behave as on CI. Iterate with it. This repository runs no CI; the
+public mirror runs it once a day on its snapshot of `main`, as a check whose
+failures are fixed here (docs/ci.md).
 
 The fmt stage checks the Markdown too: everything under `docs/` and the
 three files at the root are prettier's (`fmt:check` in
@@ -66,10 +77,11 @@ result looks wrong, compare with `pnpm --filter @devhub/desktop run
 typecheck:tsc` before changing code.
 
 Do not claim hosted CI, macOS artifact generation, signing, or release status
-from a local run. Hosted CI is `.github/workflows/ci.yml` (every push: the
-checks above, split across Linux and macOS jobs, plus a test build of the app
-and the tests that start it) and `.github/workflows/nightly.yml` (the product
-build and its releases); [docs/ci.md](docs/ci.md) describes both.
+from a local run. Hosted CI runs on the public mirror only:
+`.github/workflows/ci.yml` (once a day, on the snapshot: the checks above,
+split across Linux and macOS jobs, plus a test build of the app and the tests
+that start it) and `.github/workflows/nightly.yml` (the product build and its
+release); [docs/ci.md](docs/ci.md) describes both.
 
 ### Case-insensitive filesystems
 

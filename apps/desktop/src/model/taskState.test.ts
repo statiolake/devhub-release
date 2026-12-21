@@ -36,6 +36,12 @@ describe("a task's state", () => {
     );
   });
 
+  it("is 確認中 while the screener reads its escalation, never 放置", () => {
+    expect(taskStateWords(taskStateOf({ ...none, screener: true }))).toBe(
+      "確認中",
+    );
+  });
+
   it("is 回答待ち while its escalation waits on the board", () => {
     expect(taskStateWords(taskStateOf({ ...none, answer: true }))).toBe(
       "回答待ち",

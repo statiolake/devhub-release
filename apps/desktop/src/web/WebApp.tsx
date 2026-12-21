@@ -21,7 +21,10 @@ import { SidebarProvider, useSidebar } from "../shell/sidebar/SidebarContext";
 import { dropPageProps } from "../shell/pageDrops/registry";
 import { StatusSheet } from "./StatusSheet";
 import { StatusPage, useStatusItems } from "../shell/statusBar/registry";
-import { useAgentAccessItems } from "../shell/statusBar/agentAccess";
+import {
+  useAgentGrantsItems,
+  useTerminalAccessItems,
+} from "../shell/statusBar/agentAccess";
 import { PhoneUiLayer, type PhoneUiStore } from "./phoneUi";
 import { parentOf, type Route, type Router } from "./router";
 import "../shell/agents/orchestrator.css";
@@ -265,6 +268,7 @@ function Pane({
         subtitle={workspace?.label}
       />
       <StatusPage.Provider value={`phone:agent:${agent.id}`}>
+        <AgentAccessStatus workspaceId={workspaceId} agentId={agent.id} />
         <div
           className="web-body app-shell agents-page"
           {...dropPageProps(`phone:agent:${agent.id}`)}
@@ -282,7 +286,6 @@ function Pane({
             </div>
           ) : (
             <p className="web-empty" role="status">
-              <AgentAccessStatus workspaceId={workspaceId} />
               {agent.displayName}{" "}
               はターミナルで動いています。そのターミナルはまだスマートフォンでは表示できません。デスクトップの
               DevHub で開くか、そこで GUI として続けてください。
@@ -296,14 +299,21 @@ function Pane({
 }
 
 /**
- * The Workspace's switches for a terminal Agent, whose conversation (which
- * registers them for a GUI one) is not drawn here.
+ * What the Agent may do, in its page's sheet: its Workspace's terminals'
+ * access and its own browser grants, set on that Workspace and that Agent
+ * (`statusBar/agentAccess.tsx`) — as in the window, where its page has the
+ * browser's and a terminal's page the terminals'.
  */
-function AgentAccessStatus({ workspaceId }: { readonly workspaceId: string }) {
-  useStatusItems(
-    "agent-access",
-    useAgentAccessItems(workspaceId, ["terminal", "browser"], 2, "workspace"),
-  );
+function AgentAccessStatus({
+  workspaceId,
+  agentId,
+}: {
+  readonly workspaceId: string;
+  readonly agentId: string;
+}) {
+  const terminal = useTerminalAccessItems(workspaceId, 2, "workspace");
+  const browser = useAgentGrantsItems(agentId, 3, "agent");
+  useStatusItems("agent-access", [...terminal, ...browser]);
   return null;
 }
 

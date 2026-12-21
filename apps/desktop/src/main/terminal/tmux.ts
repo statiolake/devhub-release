@@ -1036,9 +1036,11 @@ function isUuid(value: string): boolean {
  * `new-session -e KEY=VALUE` for each of a session's own variables.
  *
  * Sorted, so the argv a launch produces depends on what is being launched and
- * nothing else. The server's environment — the app's frozen launch environment
- * — is already what every pane inherits; these are the additions to it: the
- * session's origin, always, and an Agent profile's own variables on top.
+ * nothing else. The server's global environment — this DevHub's, stated to
+ * the server before it makes a pane there (`stateServerEnvironment`) — is
+ * what every pane inherits, PATH aside (`panePath`); these are the additions
+ * to it: the session's origin, always, and an Agent profile's own variables
+ * on top.
  */
 function envArguments(
 	env: Readonly<Record<string, string>> | undefined,
@@ -1250,8 +1252,8 @@ export function launchScriptText(
 				? `exec "$SHELL" -c ${shellQuote(command.file)}`
 				: `exec ${shellQuoteArgv([command.file, ...command.args])}`;
 	// Each secret is read here, after the script is gone and just before the
-	// program starts (`secretReaderLines`), and only from where the command
-	// says it is on this machine (`profileProcess` put it there).
+	// program starts, from the file `profileProcess` placed it in, which is
+	// deleted as it is read (`secretReaderLines`).
 	const secrets = secretReaderLines(command?.secrets ?? {});
 	return [
 		LAUNCH_SCRIPT_REMOVE,
@@ -1514,6 +1516,102 @@ export function themeEnvironmentArgs(
 		]);
 }
 
+/**
+ * The names `show-environment` lists (`-g`, or `-t` a session's own): one
+ * variable a line, `NAME=value`,
+ * or `-NAME` for one marked to be removed from what a pane gets. tmux shows
+ * a newline in a value as another character, so a line is never a value's
+ * second line.
+ */
+export function listedEnvironmentNames(listing: string): string[] {
+	const names: string[] = [];
+	for (const line of listing.split("\n")) {
+		const entry = line.startsWith("-") ? line.slice(1) : line;
+		const end = entry.indexOf("=");
+		const name = end === -1 ? entry : entry.slice(0, end);
+		if (name.length > 0 && !name.startsWith("-")) names.push(name);
+	}
+	return names;
+}
+
+/**
+ * `word` as one word of a tmux configuration: in single quotes, where tmux
+ * expands nothing (no `$`, no `~`, no `#{}`, no `;`), a quote written `'\''`
+ * and a backslash `'\\'` outside them — inside, tmux would take one before
+ * a newline for a continued line.
+ */
+export function tmuxConfigWord(word: string): string {
+	let quoted = "'";
+	for (const character of word) {
+		if (character === "'") quoted += "'\\''";
+		else if (character === "\\") quoted += "'\\\\'";
+		else quoted += character;
+	}
+	return `${quoted}'`;
+}
+
+/**
+ * What `source-file -` reads to make a server's global environment
+ * `environment`, whole: each variable set, and each of `present` (what the
+ * server holds now, `listedEnvironmentNames`) that is not in it removed.
+ *
+ * Read from the client's stdin, never put on its argv: the environment is
+ * the person's, tokens and all, and argv is what `ps` shows anyone on the
+ * machine. Nor is it bounded there by `TMUX_COMMAND_LIMIT`.
+ */
+export function serverEnvironmentSource(
+	environment: Readonly<Record<string, string>>,
+	present: readonly string[],
+): string {
+	const removed = [...new Set(present)]
+		.filter((name) => !Object.hasOwn(environment, name))
+		.sort()
+		.map((name) => `set-environment -gu ${tmuxConfigWord(name)}\n`);
+	const set = Object.keys(environment)
+		.filter((name) => name.length > 0)
+		.sort()
+		.map(
+			(name) =>
+				`set-environment -g ${tmuxConfigWord(name)} ${tmuxConfigWord(environment[name] ?? "")}\n`,
+		);
+	return [...removed, ...set].join("");
+}
+
+/**
+ * What `source-file -` reads to take every variable of `names` off the PTY
+ * session's own environment (`sessionEnvironmentRemoved`).
+ */
+export function sessionEnvironmentSource(names: readonly string[]): string {
+	return [...new Set(names)]
+		.sort()
+		.map(
+			(name) =>
+				`set-environment -t ${tmuxConfigWord(`=${PTY_SESSION}:`)} -u ${tmuxConfigWord(name)}\n`,
+		)
+		.join("");
+}
+
+/**
+ * The PTY session holds no environment of its own: a session's variables
+ * shadow the server's global ones in every pane made in it afterwards, and
+ * `new-session -e` keeps the first pane's there — its origin, and the first
+ * Agent's own variables, a profile's included — for every later pane to
+ * inherit. So what `new-session` was given is taken off the session again
+ * in the queue that made it; each pane is given its own (`envArguments`).
+ */
+function sessionEnvironmentRemoved(names: readonly string[]): string[] {
+	return [...names]
+		.sort()
+		.flatMap((name) => [
+			";",
+			"set-environment",
+			"-t",
+			`=${PTY_SESSION}:`,
+			"-u",
+			name,
+		]);
+}
+
 export class TmuxTerminalRuntime {
 	/** This DevHub's owner id (`TmuxTerminalRuntimeOptions.owner`). */
 	readonly owner: string;
@@ -1540,11 +1638,12 @@ export class TmuxTerminalRuntime {
 	/** One in-flight bring-up per socket, shared by concurrent callers. */
 	private readonly serverBootstraps = new Map<SocketName, Promise<Inventory>>();
 	/**
-	 * The server (by socket) this DevHub has stated its theme to, by pid: a
-	 * server keeps what it was told for its life, so a bring-up states it to
-	 * each server once, and `publishThemeEnvironment` again on a change.
+	 * The server (by socket) this DevHub has stated its environment to, by
+	 * pid (`stateServerEnvironment`): a server keeps what it was told for its
+	 * life, so a bring-up states it to each server once, and
+	 * `publishThemeEnvironment` the theme again on a change.
 	 */
-	private readonly themeStatedTo = new Map<SocketName, string>();
+	private readonly environmentStatedTo = new Map<SocketName, string>();
 	private readonly serverVersion: string | undefined;
 	/**
 	 * The socket whose running server answered `serverVersion`.
@@ -1800,6 +1899,72 @@ export class TmuxTerminalRuntime {
 		if (!output.success && !output.noServer) throw output.refusal();
 	}
 
+	/**
+	 * Make the server's global environment this DevHub's (`serverEnvironment`),
+	 * whole: what a server started now would hold.
+	 *
+	 * A server outlives the DevHub that started it, and its global environment
+	 * is that DevHub's, read when it started. Every pane made later is given
+	 * it — everything but PATH, which is the client's (`panePath`), and the
+	 * session's own `-e` variables — so a login environment that was broken
+	 * then (`loginEnvironment.ts`: a version manager's variables missing, say)
+	 * stayed broken in every Agent and terminal started after DevHub was
+	 * started again to fix it. Stated here, before any pane this DevHub makes
+	 * on the server, a pane gets this DevHub's environment. What runs already
+	 * keeps its own: a terminal the person has open is left as it is.
+	 *
+	 * A session's own variables shadow the global ones, so the PTY session's
+	 * are taken off with it: what `new-session -e` kept there, and the
+	 * `update-environment` ones (`SSH_AUTH_SOCK` among them), which tmux sets
+	 * on the session again from each client that attaches — this DevHub's.
+	 */
+	private async stateServerEnvironment(
+		socket: SocketName,
+		cancel: CancellationToken,
+		deadline: OperationDeadline,
+	): Promise<void> {
+		const listing = await this.runTmux(
+			socket,
+			["show-environment", "-g"],
+			this.contextHome,
+			cancel,
+			deadline,
+		);
+		if (!listing.success) {
+			if (listing.noServer) return;
+			throw listing.refusal();
+		}
+		// The PTY session's own variables, which shadow the global ones: an
+		// earlier DevHub's, kept by `new-session -e` (`sessionEnvironmentRemoved`).
+		// No session yet: nothing to take off.
+		const session = await this.runTmux(
+			socket,
+			["show-environment", "-t", `=${PTY_SESSION}:`],
+			this.contextHome,
+			cancel,
+			deadline,
+		);
+		const source =
+			serverEnvironmentSource(
+				this.serverEnvironment(),
+				listedEnvironmentNames(listing.stdout.toString("utf8")),
+			) +
+			(session.success
+				? sessionEnvironmentSource(
+						listedEnvironmentNames(session.stdout.toString("utf8")),
+					)
+				: "");
+		const output = await this.runTmux(
+			socket,
+			["source-file", "-"],
+			this.contextHome,
+			cancel,
+			deadline,
+			Buffer.from(source, "utf8"),
+		);
+		if (!output.success && !output.noServer) throw output.refusal();
+	}
+
 	private async preflightSync(
 		requestedSocketName: SocketName,
 		cancel: CancellationToken,
@@ -1920,7 +2085,7 @@ export class TmuxTerminalRuntime {
 			// One look says everything the start is decided on: the server is
 			// DevHub's (its marker), no PTY has this id, and whether the
 			// session is there. A server not up, or one this DevHub has not
-			// stated its theme to, is brought up first (`ensureServer`) and
+			// stated its environment to, is brought up first (`ensureServer`) and
 			// looked at again.
 			let seen = readPtyListing(
 				await this.ptyLook(socket, [], cancel, deadline),
@@ -1930,7 +2095,7 @@ export class TmuxTerminalRuntime {
 			if (
 				seen === "absent" ||
 				seen.serverPid === "" ||
-				this.themeStatedTo.get(socket) !== seen.serverPid
+				this.environmentStatedTo.get(socket) !== seen.serverPid
 			) {
 				await this.ensureServer(socket, cancel, deadline);
 				seen = readPtyListing(
@@ -1945,10 +2110,11 @@ export class TmuxTerminalRuntime {
 					detail: `A PTY ${spec.id} is already there: DevHub never takes one over by its id`,
 				});
 			}
-			const environment = envArguments({
+			const variables = {
 				...this.ptyEnvironment(spec),
 				...spec.command?.env,
-			});
+			};
+			const environment = envArguments(variables);
 			const launch = await this.launchScript(spec.command);
 			const program = ["--", ...launch.argv];
 			const target = ptyWindowTarget(spec.id);
@@ -2059,6 +2225,7 @@ export class TmuxTerminalRuntime {
 				...environment,
 				...program,
 				...ptySessionSetup(this.contextHome),
+				...sessionEnvironmentRemoved(Object.keys(variables)),
 				...marks,
 				...readBack,
 			];
@@ -2137,6 +2304,14 @@ export class TmuxTerminalRuntime {
 			if (window.workspaceId !== spec.workspaceId)
 				throw portFailure("conflict");
 			await this.checkPtyRoot(spec.root);
+			// A restart can be the first pane this DevHub makes on a server an
+			// earlier DevHub started: the server is told this DevHub's
+			// environment first, as for a spawn (`stateServerEnvironment`).
+			await this.ensureServer(
+				socket,
+				cancel,
+				OperationDeadline.in(this.timeoutMs),
+			);
 			const environment = envArguments({
 				...this.ptyEnvironment(spec),
 				...command.env,
@@ -3558,18 +3733,23 @@ export class TmuxTerminalRuntime {
 	): Promise<Inventory> {
 		let server = await this.inventory(socket, cancel, deadline);
 		if (server.marker === "wrong") throw portFailure("conflict");
+		// A server this DevHub starts is started with its environment
+		// (`bootstrapAbsentServer`).
+		let started = false;
 		if (server.marker === "absent") {
 			await this.bootstrapAbsentServer(socket, cancel, deadline);
 			server = await this.inventory(socket, cancel, deadline);
 			if (server.marker !== "owned") throw portFailure("conflict");
+			started = true;
 		}
 		// A server started by an earlier DevHub was started with that DevHub's
-		// theme; this one's is stated before any pane it goes on to make —
-		// once per server, which keeps it for its life.
+		// environment and theme; this one's are stated before any pane it
+		// goes on to make — once per server, which keeps them for its life.
 		const pid = server.serverPid ?? "";
-		if (pid === "" || this.themeStatedTo.get(socket) !== pid) {
-			await this.stateThemeEnvironment(socket, cancel, deadline);
-			if (pid !== "") this.themeStatedTo.set(socket, pid);
+		if (pid === "" || this.environmentStatedTo.get(socket) !== pid) {
+			if (!started || pid === "")
+				await this.stateServerEnvironment(socket, cancel, deadline);
+			if (pid !== "") this.environmentStatedTo.set(socket, pid);
 		}
 		return server;
 	}
@@ -4129,13 +4309,10 @@ export class TmuxTerminalRuntime {
 						...command,
 					],
 					cwd: this.contextHome,
-					env: {
-						...this.tmuxEnvironment(),
-						// A new server's global environment is the environment of
-						// the client that started it, so the theme is in the very
-						// first pane as well.
-						...this.themeEnvironment(),
-					},
+					// A new server's global environment is the environment of
+					// the client that started it, so the theme is in the very
+					// first pane as well.
+					env: this.serverEnvironment(),
 				},
 				command,
 				cancel,
@@ -4149,6 +4326,19 @@ export class TmuxTerminalRuntime {
 		if (parseOptionValue(output.stdout) !== PROTOCOL_VALUE) {
 			throw portFailure("conflict");
 		}
+	}
+
+	/**
+	 * What a DevHub server's global environment is: the client's
+	 * (`tmuxEnvironment`) with the theme over it. A server DevHub starts is
+	 * started with it, and one an earlier DevHub started is told it
+	 * (`stateServerEnvironment`).
+	 */
+	private serverEnvironment(): Record<string, string> {
+		return {
+			...definedEnvironment(this.tmuxEnvironment()),
+			...this.themeEnvironment(),
+		};
 	}
 
 	/**
@@ -4182,6 +4372,8 @@ export class TmuxTerminalRuntime {
 		_cwd: string,
 		cancel: CancellationToken,
 		deadline: OperationDeadline,
+		/** What the client reads (`source-file -`): never argv, which `ps` shows. */
+		stdin?: Uint8Array,
 	): Promise<TmuxOutput> {
 		const ending = tmuxSubcommand(args).startsWith("kill-");
 		const before = this.endingOn.get(socket);
@@ -4208,6 +4400,7 @@ export class TmuxTerminalRuntime {
 				args,
 				cancel,
 				deadline,
+				stdin,
 			);
 		} finally {
 			const now = this.endingOn.get(socket);
@@ -4285,6 +4478,7 @@ export class TmuxTerminalRuntime {
 		command: readonly string[],
 		cancel: CancellationToken,
 		deadline: OperationDeadline,
+		stdin?: Uint8Array,
 	): Promise<TmuxOutput> {
 		const subcommand = tmuxSubcommand(command);
 		const bytes = tmuxCommandBytes(command);
@@ -4298,6 +4492,7 @@ export class TmuxTerminalRuntime {
 				argv: [spec.file, ...spec.args],
 				cwd: spec.cwd,
 				env: spec.env,
+				...(stdin === undefined ? {} : { stdin }),
 				deadline,
 				cancel,
 				limits: TMUX_LIMITS,

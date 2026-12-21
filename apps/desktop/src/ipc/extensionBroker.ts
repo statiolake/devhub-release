@@ -87,7 +87,7 @@ export interface BrokerExtension {
 	readonly grants: readonly (readonly [string, readonly Capability[]])[];
 	/** Its unpacked directory on this Mac (a `ui` part runs from it). */
 	readonly directory: string;
-	/** `secrets = { slot = "name" }`: each slot's name in DevHub's secret store (names, never values). */
+	/** `secrets = { slot = "devhub://<namespace>/<name>" }`: each slot's secret reference (references, never values). */
 	readonly secrets: Readonly<Record<string, string>>;
 }
 

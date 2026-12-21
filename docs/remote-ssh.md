@@ -51,14 +51,15 @@ turns it off.
 ## Everything a host is given comes from inside the app
 
 tmux, bash, ripgrep and Node reach a host the same way. The app
-build (`apps/desktop/scripts/fetch-binaries.mjs`, `build:binaries`) downloads
-every pinned asset for both Linux architectures, checks it against the sha256
-`apps/desktop/product.json` pins, and keeps it compressed in the app:
+build (`apps/desktop/scripts/fetch-binaries.mjs`, `build:binaries`) builds
+DevHub's own tools and downloads every pinned upstream asset for both Linux
+architectures, checks each against the sha256 its `tools.json` or
+`apps/desktop/product.json` states, and keeps it compressed in the app:
 
 ```
-out/host-tools/manifest.json                 per tool: version, binary path; per platform (node: per build): file, sha256, directory
-out/host-tools/linux-x64/tmux-3.7c+devhub.1.tar.gz   DevHub's tools release (tools-<toolsVersion>)
-out/host-tools/linux-x64/bash-5.3.20.tar.gz  DevHub's tools release
+out/host-tools/manifest.json                 the tools' key; per tool: version, binary path; per platform (node: per build): file, sha256, directory
+out/host-tools/linux-x64/tmux-3.7c+devhub.1.tar.gz   DevHub's own build (scripts/build_tools.py)
+out/host-tools/linux-x64/bash-5.3.20.tar.gz  DevHub's own build
 out/host-tools/linux-x64/rg-15.2.0.tar.gz    ripgrep's own static musl release
 out/host-tools/linux-x64/node-24.22.3-glibc-217.tar.gz  unofficial-builds' (every x64 glibc host, 2.17+)
 out/host-tools/linux-x64/node-24.22.3-musl.tar.gz       unofficial-builds' musl one, with Alpine's C++ runtime in lib/
@@ -127,28 +128,28 @@ has yet (`scripts/tmux-patches/`, each named by its upstream commit), and says
 so in its version: `3.7c+devhub.1` is 3.7c with one, a version of its own, so
 a host that has the release's build is given this one. The tarball is a couple of megabytes.
 
-It is published on DevHub's **tools release**, beside bash. tmux and bash
-have no good upstream distribution, so DevHub builds them itself. Each
-architecture is one tarball (`scripts/build_tools.py`) holding each tool's
-tarball as it was built, plus a `tools.json` naming them:
+It is built with the app, beside bash. tmux and bash have no good upstream
+distribution, so DevHub builds them itself, in every build of the app
+(`build:binaries`). Each architecture is one tarball
+(`scripts/build_tools.py`) holding each tool's tarball as it was built, plus
+a `tools.json` naming them:
 
 ```
-https://github.com/<repository>/releases/download/tools-<toolsVersion>/devhub-tools-<toolsVersion>-<os>-<arch>.tar.gz
+~/.cache/devhub/tools/devhub-tools-<os>-<arch>-<key>.tar.gz
 ```
 
-`<repository>` is not written anywhere: the build reads it from the
-checkout's `origin`, and looks on its public mirror too
-(`apps/desktop/scripts/repository.mjs`, `docs/release-mirror.md`).
+`<key>` is the digest of every file the build reads (the build scripts with
+their pins, the tmux patches, the build container); a build of the same key
+is taken from that cache, and a change to any of them builds again. Nothing
+is published or downloaded for it, and no repository is asked.
 
-`darwin-arm64`, `linux-x64` and `linux-arm64` are each built on a runner of
-their own architecture, with no cross-build, by `.github/workflows/tools.yml`,
-which CI and the nightly call first: it publishes `tools-<toolsVersion>` when
-the release is missing. `toolsVersion` is the release's own version,
-independent of DevHub's and of the tools'. `product.json` states it, along
-with the tmux and bash versions the release must hold. A release never
-moves: it is immutable (`docs/bundled-binaries.md`), and its bytes are not
-pinned in the tree. A new tool pin, or a change to the build, is a new
-`toolsVersion`.
+`darwin-arm64`, `linux-x64` and `linux-arm64` are each built on a machine of
+their own architecture, with no cross-build: natively when the target is
+the build machine's own, and otherwise in a Linux container of the
+target's architecture (`scripts/tools-build.Dockerfile`; on a Mac, both
+Linux targets, linux-x64 under Rosetta). On CI each has a runner of its own
+(`.github/workflows/tools.yml`), in the same run as the app it goes into
+(`docs/bundled-binaries.md`).
 
 ### Static, and why musl
 
@@ -247,11 +248,10 @@ this machine cannot run is a binary the build cannot ask `-V`. On a Mac,
 dynamically against libSystem alone (macOS has no static libc). That is the
 tmux inside DevHub.app.
 
-`scripts/build_tools.py` builds this machine's whole tools tarball (tmux and
-bash). To build the app against one before its release exists, put the tarballs
-in one directory and set `DEVHUB_TOOLS_DIR` to it for
-`build:binaries`. The manifest then records the local build, and packaging a
-downloadable app refuses it.
+`scripts/build_tools.py` builds the whole tools tarball (tmux, bash and
+OpenSSH) of each target it is given, and `build:binaries` runs it for every
+target the app carries: a change to a tool is built and bundled by the next
+app build, with nothing to publish first.
 
 ## bash for Claude Code
 
@@ -264,8 +264,8 @@ CLI's "No suitable shell found. Claude CLI requires a Posix shell
 environment…", which says nothing its owner could act on.
 
 So DevHub delivers a bash as well, by the same mechanism as tmux
-(`main/runtime/toolDelivery.ts`). The static tarball comes from the tools
-release, bundled in the app (`out/host-tools`), and is unpacked on the host
+(`main/runtime/toolDelivery.ts`). The static tarball comes from DevHub's
+own tools build, bundled in the app (`out/host-tools`), and is unpacked on the host
 from a stream on a `tar` stdin.
 
 ```
@@ -297,7 +297,7 @@ with the bash inside the app (`out/bash`, `build:binaries`).
 words, which host and why. DevHub does not fall back to a bash or zsh
 installed on the host.
 
-**Published on the tools release**, beside tmux, built by
+**Built with the app**, beside tmux, by
 `scripts/build_bash.py` (which reuses `build_tmux.py`'s fetching, pinning,
 static-link check and packing). The version is bash's release plus its patch
 level: every official upstream patch is applied, each pinned by sha256. So
@@ -535,8 +535,10 @@ one it is holding.
   next connects to it (`SshRuntime#openQuietly`). Something the person asks
   for on that host while the quiet opening runs joins it, and it is theirs:
   a check is asked once, as for any opening. Quiet covers what ssh asks:
-  ssh runs with `BatchMode=yes` (as every DevHub ssh does), so it prompts
-  for no password or passphrase. It does not cover what the ssh agent asks
+  ssh runs with `BatchMode=yes` (as every DevHub ssh does, unless DevHub
+  answers the host's password itself: `docs/secrets.md`, "SSH"; a key's
+  passphrase is never asked, since DevHub's agent holds such a key), so it
+  prompts for no password or passphrase. It does not cover what the ssh agent asks
   on its own — a 1Password approval, an `ssh-add -c` confirmation, a FIDO
   key's touch — which can appear at startup for such a host; no ssh option
   turns those off short of not using the agent. A master opened quietly is
@@ -607,7 +609,10 @@ hold — is DevHub's own OpenSSH client, `out/openssh/bin/ssh` inside the app
 Never the `ssh` first on the PATH: Apple's patched OpenSSH on one Mac,
 Homebrew's on the next, each parsing `-G`, the mux client's errors and a
 Tailscale banner its own way. The person's `~/.ssh/config`, keys, agent and
-known hosts are read as before; only the program is DevHub's.
+known hosts are read as before; only the program is DevHub's. How it
+authenticates — a password, `[[ssh.keys]]`, your own agent (`[ssh] agent`
+for one other than `SSH_AUTH_SOCK`, 1Password's say), Tailscale SSH — is
+in `docs/secrets.md`, "SSH".
 
 **Checked before it is trusted.** The first ssh of a run asks it `-V`
 (`runtime/sshClient.ts`), once per path: a file that is missing, does not
@@ -663,7 +668,8 @@ and one on disk fails, saying ssh cannot run that helper.
 masters Apple's ssh made, and after an update ones an earlier pin made.
 Before a run's first master, each control directory is swept once
 (`controlDirectorySwept`): unless its stamp `<dir>/.openssh` names this
-build (`OpenSSH_<version> tools-<toolsVersion>`), every socket in it is sent `ssh -F none -o ControlPath=<socket> -O
+build (`OpenSSH_<version> tools-<key>`, the key of the tools build it came
+in, `bundledSshBuild`), every socket in it is sent `ssh -F none -o ControlPath=<socket> -O
 stop`. `stop`, not `exit`: the master stops listening and removes its socket,
 so nothing new is adopted, while every session already open on it — a
 terminal, an Agent — runs on until it ends; then the master goes, and its

@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 /*
  * A page's overlay (`tabViews.ts`, rule e): DevHub's own view, laid from
@@ -16,6 +16,13 @@ interface FakeContents {
 	/** How many times it was loaded. */
 	loads: number;
 	readonly heard: Map<string, () => void>;
+	/** Its captures asked and not answered yet, in order: each answers with an image (`picture`). */
+	readonly captures: ((answer: Picture | Error) => void)[];
+}
+
+/** What a fake capture answers: an image of `url`, empty when `url` is "". */
+interface Picture {
+	readonly url: string;
 }
 
 interface FakeView {
@@ -26,9 +33,11 @@ interface FakeView {
 	background?: string;
 }
 
-const { made, contents } = vi.hoisted(() => {
+const { made, contents, events } = vi.hoisted(() => {
 	let nextId = 1;
 	const made: FakeView[] = [];
+	/** What was done to the pages, in order: a capture asked, a view shown or hidden. */
+	const events: string[] = [];
 	function contents(): FakeContents & Record<string, unknown> {
 		const heard = new Map<string, () => void>();
 		const one = {
@@ -38,6 +47,20 @@ const { made, contents } = vi.hoisted(() => {
 			url: undefined as string | undefined,
 			loads: 0,
 			heard,
+			captures: [] as ((answer: { url: string } | Error) => void)[],
+			capturePage: (...args: unknown[]) => {
+				events.push(`capture ${String(one.id)} ${JSON.stringify(args)}`);
+				return new Promise((resolve, reject) => {
+					one.captures.push((answer) => {
+						if (answer instanceof Error) reject(answer);
+						else
+							resolve({
+								isEmpty: () => answer.url === "",
+								toDataURL: () => answer.url,
+							});
+					});
+				});
+			},
 			isDestroyed: () => one.destroyed,
 			on: (event: string, listener: () => void) => {
 				heard.set(event, listener);
@@ -64,7 +87,7 @@ const { made, contents } = vi.hoisted(() => {
 		};
 		return one;
 	}
-	return { made, contents };
+	return { made, contents, events };
 });
 
 vi.mock("../electron.js", () => ({
@@ -84,6 +107,9 @@ vi.mock("../electron.js", () => ({
 				this.bounds = bounds;
 			}
 			setVisible(visible: boolean): void {
+				events.push(
+					`${visible ? "show" : "hide"} ${String(this.webContents.id)}`,
+				);
 				this.visible = visible;
 			}
 			setBackgroundColor(colour: string): void {
@@ -93,7 +119,13 @@ vi.mock("../electron.js", () => ({
 	},
 }));
 
-import { TabViews, type PagePlace } from "./tabViews.js";
+import {
+	STILL_TIMEOUT_MS,
+	STILL_TRIES,
+	stillRetryDelay,
+	TabViews,
+	type PagePlace,
+} from "./tabViews.js";
 
 function fakeWindow() {
 	const children: unknown[] = [];
@@ -119,9 +151,11 @@ function fakeWindow() {
 
 function setUp() {
 	made.length = 0;
+	events.length = 0;
 	const window = fakeWindow();
 	const focusHost = vi.fn();
 	const seenChanged = vi.fn();
+	const stillTaken = vi.fn();
 	const views = new TabViews({
 		window: () => window as unknown as Electron.BrowserWindow,
 		mayFocus: () => true,
@@ -131,9 +165,11 @@ function setUp() {
 			url: "devhub-app://shell/page-overlay.html",
 			preload: "/out/preload/pageOverlay.js",
 		}),
+		tabPreload: () => "/out/preload/tabPage.js",
 		seenChanged,
+		stillTaken,
 	});
-	return { window, views, focusHost, seenChanged };
+	return { window, views, focusHost, seenChanged, stillTaken };
 }
 
 const RECT = { x: 300, y: 80, width: 600, height: 500 };
@@ -152,6 +188,25 @@ function place(
 		...(overlay ? { overlay } : {}),
 	};
 }
+
+describe("a tab's page", () => {
+	it("is made with a tab's preferences, DevHub's tab preload among them, in its partition", () => {
+		const { views } = setUp();
+		const page = views.make("persist:devhub-browser");
+		const view = made.find((one) => one.webContents === (page as unknown));
+		expect(view?.preferences).toMatchObject({
+			sandbox: true,
+			contextIsolation: true,
+			nodeIntegration: false,
+			nodeIntegrationInSubFrames: false,
+			preload: "/out/preload/tabPage.js",
+			partition: "persist:devhub-browser",
+		});
+		expect(views.preferences()).toMatchObject({
+			preload: "/out/preload/tabPage.js",
+		});
+	});
+});
 
 describe("a page's overlay", () => {
 	it("is DevHub's own page, sandboxed and clear, at its page's place, on top", () => {
@@ -309,5 +364,175 @@ describe("a page's overlay over a page no Agent operates", () => {
 		views.lay([place(page, undefined, false)], () => false);
 		expect(views.pageOnScreen(page)).toBe(false);
 		expect(seenChanged).toHaveBeenCalledTimes(2);
+	});
+});
+
+describe("a covered page (rule f)", () => {
+	const OTHER = { x: 920, y: 80, width: 600, height: 500 };
+	const live = (page: Electron.WebContents, rect = RECT): PagePlace => ({
+		contents: page,
+		rect,
+		visible: true,
+	});
+	const covered = (page: Electron.WebContents, rect = RECT): PagePlace => ({
+		contents: page,
+		rect,
+		visible: false,
+		covered: true,
+	});
+	const fake = (page: Electron.WebContents) => page as unknown as FakeContents;
+	const viewOf = (page: Electron.WebContents) =>
+		made.find((one) => one.webContents === (page as unknown));
+	/** Let the answered captures be heard. */
+	const settle = () => vi.advanceTimersByTimeAsync(0);
+
+	afterEach(() => {
+		vi.useRealTimers();
+		vi.restoreAllMocks();
+	});
+
+	it("is hidden at once, before its still comes, its still asked for first, drawing", () => {
+		vi.useFakeTimers();
+		const { views, stillTaken } = setUp();
+		const page = views.make("persist:devhub-browser");
+		views.lay([live(page)], () => false);
+		events.length = 0;
+		views.lay([covered(page)], () => false);
+		const id = String(fake(page).id);
+		// No `stayHidden`: the capture keeps the page drawing while hidden.
+		expect(events).toEqual([`capture ${id} []`, `hide ${id}`]);
+		expect(viewOf(page)?.visible).toBe(false);
+		expect(views.pageOnScreen(page)).toBe(false);
+		expect(stillTaken).not.toHaveBeenCalled();
+	});
+
+	it("is at its place while covered, and live there at once", () => {
+		vi.useFakeTimers();
+		const { views } = setUp();
+		const OTHER_RECT = { x: 920, y: 80, width: 600, height: 500 };
+		const page = views.make("persist:devhub-browser");
+		// First laid while something floats: at its place, hidden.
+		views.lay([covered(page)], () => false);
+		expect(viewOf(page)?.bounds).toEqual(RECT);
+		expect(viewOf(page)?.visible).toBe(false);
+		// Moved while covered: its view follows, so its still is its size.
+		views.lay([covered(page, OTHER_RECT)], () => false);
+		expect(viewOf(page)?.bounds).toEqual(OTHER_RECT);
+		views.lay([live(page, OTHER_RECT)], () => false);
+		expect(viewOf(page)?.bounds).toEqual(OTHER_RECT);
+		expect(viewOf(page)?.visible).toBe(true);
+	});
+
+	it("is never shown live while covered, whatever else is said of it", () => {
+		vi.useFakeTimers();
+		const { views } = setUp();
+		const page = views.make("persist:devhub-browser");
+		views.lay([{ ...covered(page), visible: true }], () => false);
+		expect(viewOf(page)?.visible).toBe(false);
+	});
+
+	it("sends its still with the place it was taken for, once per covering", async () => {
+		vi.useFakeTimers();
+		const { views, stillTaken } = setUp();
+		const page = views.make("persist:devhub-browser");
+		views.lay([covered(page)], () => false);
+		views.lay([covered(page)], () => false);
+		expect(fake(page).captures).toHaveLength(1);
+		fake(page).captures[0]!({ url: "data:image/png;base64,AA" });
+		await settle();
+		expect(stillTaken).toHaveBeenCalledWith(
+			page,
+			"data:image/png;base64,AA",
+			RECT,
+		);
+		views.lay([covered(page)], () => false);
+		expect(fake(page).captures).toHaveLength(1);
+	});
+
+	it("takes each page's own still, side by side", async () => {
+		vi.useFakeTimers();
+		const { views, stillTaken } = setUp();
+		const left = views.make("persist:devhub-browser");
+		const right = views.make("persist:devhub-browser");
+		views.lay([live(left), live(right, OTHER)], () => false);
+		views.lay([covered(left), covered(right, OTHER)], () => false);
+		expect(viewOf(left)?.visible).toBe(false);
+		expect(viewOf(right)?.visible).toBe(false);
+		fake(right).captures[0]!({ url: "data:right" });
+		fake(left).captures[0]!({ url: "data:left" });
+		await settle();
+		expect(stillTaken).toHaveBeenCalledWith(right, "data:right", OTHER);
+		expect(stillTaken).toHaveBeenCalledWith(left, "data:left", RECT);
+	});
+
+	it("takes its still again once it moved, left the screen or was live, and drops one that comes late", async () => {
+		vi.useFakeTimers();
+		const { views, stillTaken } = setUp();
+		const page = views.make("persist:devhub-browser");
+		views.lay([covered(page)], () => false);
+		// Moved: the still on its way is of the old place.
+		views.lay([covered(page, OTHER)], () => false);
+		expect(fake(page).captures).toHaveLength(2);
+		fake(page).captures[0]!({ url: "data:old" });
+		await settle();
+		expect(stillTaken).not.toHaveBeenCalled();
+		// Off the screen, and back at the same place, still covered.
+		views.lay([], () => false);
+		views.lay([covered(page, OTHER)], () => false);
+		expect(fake(page).captures).toHaveLength(3);
+		// Live, then covered again at the same place.
+		views.lay([live(page, OTHER)], () => false);
+		views.lay([covered(page, OTHER)], () => false);
+		expect(fake(page).captures).toHaveLength(4);
+		fake(page).captures[3]!({ url: "data:now" });
+		await settle();
+		expect(stillTaken).toHaveBeenCalledTimes(1);
+		expect(stillTaken).toHaveBeenCalledWith(page, "data:now", OTHER);
+	});
+
+	it("says a capture that fails, comes back empty or never answers, and asks again a few times", async () => {
+		vi.useFakeTimers();
+		const said = vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const { views, stillTaken } = setUp();
+		const page = views.make("persist:devhub-browser");
+		views.lay([covered(page)], () => false);
+		fake(page).captures[0]!({ url: "" });
+		await settle();
+		expect(said).toHaveBeenCalledTimes(1);
+		expect(String(said.mock.calls[0]?.[0])).toMatch(
+			new RegExp(
+				`try 1 of ${String(STILL_TRIES)}.*empty image.*asked again`,
+				"u",
+			),
+		);
+		await vi.advanceTimersByTimeAsync(stillRetryDelay(1));
+		expect(fake(page).captures).toHaveLength(2);
+		fake(page).captures[1]!(new Error("no surface"));
+		await settle();
+		expect(String(said.mock.calls[1]?.[0])).toMatch(/try 2 .*no surface/u);
+		await vi.advanceTimersByTimeAsync(stillRetryDelay(2));
+		expect(fake(page).captures).toHaveLength(3);
+		await vi.advanceTimersByTimeAsync(STILL_TIMEOUT_MS);
+		expect(String(said.mock.calls[2]?.[0])).toMatch(
+			/try 3 .*did not answer.*plain surface/u,
+		);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(fake(page).captures).toHaveLength(3);
+		expect(stillTaken).not.toHaveBeenCalled();
+		expect(viewOf(page)?.visible).toBe(false);
+	});
+
+	it("asks no more once its page is live again", async () => {
+		vi.useFakeTimers();
+		vi.spyOn(console, "error").mockImplementation(() => undefined);
+		const { views } = setUp();
+		const page = views.make("persist:devhub-browser");
+		views.lay([covered(page)], () => false);
+		fake(page).captures[0]!({ url: "" });
+		await settle();
+		views.lay([live(page)], () => false);
+		await vi.advanceTimersByTimeAsync(60_000);
+		expect(fake(page).captures).toHaveLength(1);
+		expect(viewOf(page)?.visible).toBe(true);
 	});
 });

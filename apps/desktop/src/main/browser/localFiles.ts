@@ -21,6 +21,7 @@
  *   folder's own real path; anything else is refused, as everywhere.
  */
 
+import { privacyRefusals } from "../shell/privacyRefusals.js";
 import { createHash } from "node:crypto";
 import { open, realpath, stat, type FileHandle } from "node:fs/promises";
 import { extname } from "node:path";
@@ -159,7 +160,10 @@ export async function readInside(
 	let handle: FileHandle;
 	try {
 		handle = await open(real, "r");
-	} catch {
+	} catch (error: unknown) {
+		// Refused as anything unreadable is; one macOS refuses is said
+		// besides (`privacyRefusals.ts`).
+		privacyRefusals.saw("browser_file", error, real);
 		return undefined;
 	}
 	try {

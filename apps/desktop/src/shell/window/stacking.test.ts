@@ -27,18 +27,18 @@ const POPUPS: readonly (readonly [string, string, string])[] = [
   [
     "src/shell/agents/orchestrator.css",
     ".orchestrator-graph-popover",
-    "popover",
+    "pane-popover",
   ],
   [
     "src/shell/agents/orchestrator.css",
     ".orchestrator-request-composer",
-    "menu",
+    "pane-menu",
   ],
-  ["src/shell/agents/smartButtons.css", ".smart-buttons-menu", "menu"],
+  ["src/shell/agents/smartButtons.css", ".smart-buttons-menu", "pane-menu"],
   [
     "src/shell/conversation/conversation.css",
     ".conversation-setting-menu",
-    "menu",
+    "pane-menu",
   ],
 ];
 
@@ -173,6 +173,55 @@ describe("a pane's furniture over its page", () => {
 
   it("no page draws at the chrome tier or over it but its floats", () => {
     const page = readFileSync("src/editor/page/extensionPage/page.css", "utf8");
-    expect(page).not.toMatch(/z-index:\s*var\(--z-(chrome|sidebar)\)/u);
+    expect(page).not.toMatch(
+      /z-index:\s*var\(--z-(chrome|pane-[a-z]+|status-bar[a-z-]*|sidebar)\)/u,
+    );
+  });
+});
+
+/*
+ * The layers (`tokens.css`): the panes, then the status bar, then the
+ * Sidebar, each popup in the layer of what opened it. A pane's popup is
+ * never over the status bar or its card, and nothing but the window's
+ * sheet, toasts and tooltip is over the Sidebar.
+ */
+describe("the layers: panes, then the status bar, then the Sidebar", () => {
+  const tokens = readFileSync("src/shell/styles/tokens.css", "utf8");
+  const tier = (name: string) =>
+    Number(new RegExp(`--z-${name}: (-?\\d+);`, "u").exec(tokens)?.[1]);
+
+  it("stacks them in that order, popups with their owner", () => {
+    const order = [
+      "chrome",
+      "pane-popover",
+      "pane-menu",
+      "status-bar",
+      "status-bar-popover",
+      "sidebar",
+      "sheet",
+    ].map(tier);
+    expect(order.every(Number.isFinite)).toBe(true);
+    expect(order).toEqual([...order].sort((a, b) => a - b));
+  });
+
+  it.each([
+    ["src/shell/statusBar/statusBar.css", ".status-bar", "status-bar"],
+    [
+      "src/shell/statusBar/statusBar.css",
+      ":where(#floats) .status-bar-card",
+      "status-bar-popover",
+    ],
+    [
+      "src/shell/pageHost/pageHost.css",
+      ":where(#floats) .browser-question",
+      "pane-popover",
+    ],
+    [
+      "src/shell/window/document.css",
+      '.region[data-region="sidebar"]',
+      "sidebar",
+    ],
+  ])("%s %s is in the %s layer", (file, selector, layer) => {
+    expect(rule(file, selector)).toContain(`z-index: var(--z-${layer});`);
   });
 });

@@ -41,7 +41,7 @@ import { bundledBash, bundledBashMissing } from "./bundledBash.js";
 import { claudeShellEnvironment } from "./agentShell.js";
 import { openByteStream, streamEnds, type StreamLaunch } from "./byteStream.js";
 import { resolveExecutable } from "../shell/runtimes.js";
-import { launchEnvironment } from "../shell/loginEnvironment.js";
+import { childEnvironment } from "../shell/loginEnvironment.js";
 import { bundledRg, bundledRgMissing } from "./bundledRg.js";
 import { bundledTmux, bundledTmuxMissing } from "../terminal/bundledTmux.js";
 import { type SettingsResolvedRuntimeWire } from "../../ipc/settings.js";
@@ -101,17 +101,6 @@ function meansAbsent(error: unknown): boolean {
 	return code === "ENOENT" || code === "ENOTDIR";
 }
 
-/** The variables that have a value, which is all a shell's environment is. */
-function definedOnly(
-	environment: Readonly<Record<string, string | undefined>>,
-): Record<string, string> {
-	const defined: Record<string, string> = {};
-	for (const [name, value] of Object.entries(environment)) {
-		if (value !== undefined) defined[name] = value;
-	}
-	return defined;
-}
-
 function fileError(path: string, error: unknown): RuntimeFileError {
 	const code = (error as NodeJS.ErrnoException | undefined)?.code;
 	return new RuntimeFileError(path, code ?? failureText(error), {
@@ -121,7 +110,6 @@ function fileError(path: string, error: unknown): RuntimeFileError {
 
 export class LocalRuntime implements Runtime {
 	#scratchDirectory: string | undefined;
-	#environment: Readonly<Record<string, string>> | undefined;
 
 	readonly id: RuntimeId = "local";
 	readonly where = "";
@@ -143,23 +131,15 @@ export class LocalRuntime implements Runtime {
 	}
 
 	/**
-	 * What a command on this machine runs in: the frozen launch environment.
-	 *
-	 * The same one every DevHub child has always had — this Mac's login
+	 * What a command on this machine runs in: `childEnvironment()`, the one
+	 * environment every program DevHub starts here gets — this machine's login
 	 * environment with DevHub's own runtime variables taken back out
-	 * (`loginEnvironment.ts`) — read from `process.env`, which is where the
-	 * import landed. Read once and kept, because a terminal must not observe an
-	 * environment that changed under it.
-	 *
-	 * The undefined values `process.env` can hold are dropped rather than
-	 * carried: "this machine's environment" is what a shell here would have, and
-	 * a shell has no variable whose value is undefined.
+	 * (`loginEnvironment.ts`), fixed once when it was imported, so a terminal
+	 * never observes an environment that changed under it. Not kept here: a
+	 * copy taken before the import would have kept the launcher's PATH.
 	 */
 	environment(): Promise<Readonly<Record<string, string>>> {
-		this.#environment ??= Object.freeze(
-			definedOnly(launchEnvironment(process.env)),
-		);
-		return Promise.resolve(this.#environment);
+		return Promise.resolve(childEnvironment());
 	}
 
 	/**

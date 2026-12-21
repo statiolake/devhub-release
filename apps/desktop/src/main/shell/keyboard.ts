@@ -56,8 +56,8 @@ import {
 } from "../../model/paneCommands.js";
 import { electron } from "../electron.js";
 import { type TerminalAccess } from "../../model/terminalModes.js";
-import { type BrowserMode } from "../../model/browserModes.js";
-import { type BrowserFileSending } from "../../model/browserFiles.js";
+import type { PrivacyPane } from "../../model/macPrivacy.js";
+import { type AgentGrant } from "../../model/browserAccess.js";
 import { isModifierEvent, readKey } from "../../model/vimKeys.js";
 import {
 	extensionCommandOf,
@@ -146,14 +146,8 @@ export interface ChordHost {
 	showPage(workspaceId: string, repository: string): void;
 	/** Take over a Workspace's browser from its Agent, or hand it back (`Cmd+Q Cmd+T`). */
 	browserTakeOver(workspaceId: string): void;
-	/** Agents' access to the browser, on or off. */
-	toggleBrowserAgents(workspaceId: string): void;
-	/** What the Workspace's Agents may do with its browser, as chosen. */
-	setBrowserMode(workspaceId: string, mode: BrowserMode): void;
-	/** How Agents' files go to the Workspace's browser pages, as chosen. */
-	setBrowserFileSending(workspaceId: string, sending: BrowserFileSending): void;
-	/** Whether Agents' files go to pages as the person approves each time, or as the Agent says. */
-	toggleBrowserFileSending(workspaceId: string): void;
+	/** One browser grant of an Agent's, checked or unchecked. */
+	toggleAgentGrant(agentId: string, grant: AgentGrant): void;
 	/** Agents' access to the Workspace's terminals, Off or on again. */
 	toggleTerminalAgents(workspaceId: string): void;
 	/** Agents' access to the Workspace's terminals, as chosen. */
@@ -271,6 +265,8 @@ export interface ChordHost {
 	openSettings(): void;
 	/** Main's log file, `DevHub: Open Log`. */
 	openLog(): void;
+	/** A pane of macOS's privacy settings, in System Settings. */
+	openPrivacySettings(pane: PrivacyPane): void;
 	/** Theme: Preview…: wear themes for the session only. */
 	previewColorTheme(): void;
 	/** The Task Manager window, or away with it when it is in front. */
@@ -280,7 +276,11 @@ export interface ChordHost {
 	/** Put the `devhub` launcher on the PATH, and say where it went. */
 	installCli(): void;
 	/** The person's Chrome or Edge cookies into DevHub's browser, for the sites they pick. */
-	importBrowserCookies(): void;
+	importFromBrowser(): void;
+	/** Store the clipboard's text in DevHub's store, at a reference the person types. */
+	saveClipboardAsSecret(): void;
+	/** Move the old secrets to references, and say what moved. */
+	migrateSecrets(): void;
 	/** Start the pty host afresh; every terminal attaches again. */
 	restartTerminals(): void;
 	/** The Agent's session in its other presentation (the row menu's Continue in …). */
@@ -461,17 +461,8 @@ function performEffect(
 		case "browser-take-over":
 			host.browserTakeOver(effect.workspaceId);
 			return;
-		case "toggle-browser-agents":
-			host.toggleBrowserAgents(effect.workspaceId);
-			return;
-		case "set-browser-mode":
-			host.setBrowserMode(effect.workspaceId, effect.mode);
-			return;
-		case "set-browser-file-sending":
-			host.setBrowserFileSending(effect.workspaceId, effect.sending);
-			return;
-		case "toggle-browser-file-sending":
-			host.toggleBrowserFileSending(effect.workspaceId);
+		case "toggle-agent-grant":
+			host.toggleAgentGrant(effect.agentId, effect.grant);
 			return;
 		case "toggle-terminal-agents":
 			host.toggleTerminalAgents(effect.workspaceId);
@@ -581,6 +572,9 @@ function performEffect(
 		case "open-log":
 			host.openLog();
 			return;
+		case "open-privacy-settings":
+			host.openPrivacySettings(effect.pane);
+			return;
 		case "preview-color-theme":
 			host.previewColorTheme();
 			return;
@@ -593,8 +587,14 @@ function performEffect(
 		case "install-cli":
 			host.installCli();
 			return;
-		case "import-browser-cookies":
-			host.importBrowserCookies();
+		case "import-from-browser":
+			host.importFromBrowser();
+			return;
+		case "save-clipboard-as-secret":
+			host.saveClipboardAsSecret();
+			return;
+		case "migrate-secrets":
+			host.migrateSecrets();
 			return;
 		case "restart-terminals":
 			host.restartTerminals();

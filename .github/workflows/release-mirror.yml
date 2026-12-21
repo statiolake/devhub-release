@@ -8,13 +8,17 @@ name: Release mirror
 #
 #   Check the secrets ──> Scan for secrets ──> Scan for denied identifiers ──> Commit and push
 #
-# On every push to `main`, and at 00:00 JST every day (15:00 UTC), or by hand.
-# A run whose tree is already the mirror's commits nothing.
+# At 00:00 JST every day (15:00 UTC), or by hand; not on each push, so the
+# mirror gets one snapshot, and runs its CI once, a day. A run whose tree is
+# already the mirror's commits nothing. It never waits for the mirror's CI:
+# that is a check of the snapshot, and a fix for what it finds is made here.
 #
-# The mirror holds this same file. There, `github.repository` ends in
-# `-release` and the job does nothing: the mirror is never mirrored. That is
-# the one place a workflow asks which repository it is in, and the mirror's
-# name is derived from this one's, never written here.
+# This is the only workflow that runs in this repository (docs/ci.md), and
+# the only thing that reaches from one repository to the other. The mirror
+# holds this same file. There, `github.repository` ends in `-release` and the
+# job does nothing: the mirror is never mirrored. Every other workflow is
+# gated the other way, to the mirror alone. The mirror's name is derived
+# from this one's, never written here.
 #
 # Two secrets, both required; a run without either fails, saying so:
 #
@@ -22,14 +26,12 @@ name: Release mirror
 #   write access on the mirror alone. The push goes over SSH with it, to a
 #   pinned github.com host key. A push with a deploy key, unlike one with
 #   GITHUB_TOKEN, starts the mirror's own workflows: CI runs there on each
-#   snapshot (docs/ci.md).
+#   snapshot, once a day (docs/ci.md).
 # - DEVHUB_RELEASE_DENYLIST, identifiers that must never be published, one
 #   per line. It is not in the tree, which would publish what it protects.
 #   A tree that holds any of them, in a file or a path, ignoring case, is not
 #   pushed, and the log names only where.
 on:
-  push:
-    branches: [main]
   schedule:
     # 15:00 UTC = 00:00 JST.
     - cron: "0 15 * * *"

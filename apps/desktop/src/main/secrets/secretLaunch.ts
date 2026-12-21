@@ -1,21 +1,28 @@
 /**
  * A profile's secrets on their way to a program DevHub starts
- * (`[[agent_profiles]] secrets`): the one place a profile becomes a process's
- * environment, for an Agent's session and for every program DevHub runs
- * beside it with the same profile (a quick answer, a session listing, a usage
- * reader, an MCP sign-in).
+ * (`[[agent_profiles]] secret_env`, `[orchestrator] secret_env`): the one
+ * place a profile becomes a process's environment, for an Agent's session and
+ * for every program DevHub runs beside it with the same profile (a quick
+ * answer, a session listing, a usage reader, an MCP sign-in).
  *
- * On this Mac DevHub never holds a value on the way. It says *where* each one
- * is (a `SecretLocation`), and a few lines of shell on the machine the program
- * runs on read it just before the program starts (`secretReaderLines`): in an
- * Agent's launch script, in a GUI Agent's host before each start of its CLI,
- * and in front of any other program (`withSecretReader`). On another machine
- * the place is a copy in DevHub's own directory there: DevHub reads the value
- * from this Mac's store and writes it over the connection's stdin
- * (`placeSecret`), never on a command line, and lets it go.
+ * Main resolves each reference at each start (`resolver.ts`) and hands the
+ * value over in a file of DevHub's own directory on the machine the program
+ * runs on, `~/.devhub/secrets/<slot>.<VARIABLE>` (`placeSecret`): written
+ * over the connection's stdin, never on a command line, 0600 in a 0700
+ * directory. A few lines of shell there read it into its variable and delete
+ * it just before the program starts (`secretReaderLines`): in an Agent's
+ * launch script, in a GUI Agent's host before each start of its CLI, and in
+ * front of any other program (`withSecretReader`). So the value is on the
+ * machine's disk from its write until the launch reads it, not for the
+ * program's life. A file left by a start that never read it is swept by the
+ * next placement on that machine once it is `SWEEP_MINUTES` old.
+ *
+ * A GUI Agent's host reads its files at the same paths at every start of its
+ * CLI (its reader is fixed when the host starts), so each of its starts
+ * places them again under the Agent's own slot first (`profileProcess` with
+ * the Agent's id); any other program gets a slot of its own, at random.
  */
 
-import { execFile } from "node:child_process";
 import { randomBytes } from "node:crypto";
 
 import type { ConfiguredAgentProfile } from "../../model/config.js";
@@ -23,55 +30,51 @@ import {
 	plaintextSecretsProblem,
 	type AgentProfile,
 } from "../../model/domain.js";
+import { secretRef } from "../../model/secretRef.js";
 import { shellQuote } from "../runtime/quote.js";
 import { privateDirectoryLines } from "../runtime/privateDirectory.js";
 import { machinePrefix, type Runtime } from "../runtime/runtime.js";
 import { OperationDeadline } from "../terminal/command.js";
 import { CancellationToken } from "../terminal/ports.js";
-import { readSecretFile } from "./secretFile.js";
-import type { SecretLocation, SecretStore } from "./secretStore.js";
+import type { SecretResolver } from "./resolver.js";
+import type { SecretValue } from "./secretValue.js";
 
-/** Each variable, by where its value is on the machine the program runs on. */
-export type SecretLocations = Readonly<Record<string, SecretLocation>>;
-
-/** Where a secret is, in words for a message (never the value). */
-export function describeLocation(location: SecretLocation): string {
-	return location.kind === "keychain"
-		? `キーチェーンの項目 ${location.service}`
-		: `ファイル ${location.path}`;
-}
+/**
+ * Each variable, by the file its value is delivered in on the machine the
+ * program runs on (`placeSecret`).
+ */
+export type SecretLocations = Readonly<Record<string, string>>;
 
 /** What a shell can export: the names `secretReaderLines` may write. */
 const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 
+/** How old a delivery file is before a placement sweeps it: no start waits this long. */
+export const SWEEP_MINUTES = 10;
+
 /**
- * The lines that read each secret into its variable and export it, for `sh`.
+ * The lines that read each secret into its variable, delete its file and
+ * export it, for `sh`.
  *
  * The file must be a regular file of this login's own, 0600 or 0400, as
- * `FileSecretStore` keeps it (and `secretUnreadable` asks the same); the
- * Keychain item is read with `security -w`. One that cannot be read, or reads
- * empty, stops the start with a sentence that names the variable and where it
- * looked, never what it holds.
+ * `placeSecret` writes it. It is deleted whether or not it could be read. One
+ * that cannot be read, or reads empty, stops the start with a sentence that
+ * names the variable and the file, never what it holds.
  */
 export function secretReaderLines(secrets: SecretLocations): string[] {
-	return Object.entries(secrets).flatMap(([name, location]) => {
+	return Object.entries(secrets).flatMap(([name, file]) => {
 		if (!VARIABLE.test(name)) {
 			throw new Error(
 				`${JSON.stringify(name)} is not a name a shell can export`,
 			);
 		}
+		const path = shellQuote(file);
 		const refuse = (why: string) =>
-			`{ echo ${shellQuote(`DevHub は ${describeLocation(location)} から ${name} を読めなかったため${why}、コマンドを始めませんでした`)} >&2; exit 1; }`;
-		if (location.kind === "keychain") {
-			return [
-				`${name}=$(/usr/bin/security find-generic-password -s ${shellQuote(location.service)} -w) && [ -n "$${name}" ] || ${refuse("")}`,
-				`export ${name}`,
-			];
-		}
-		const path = shellQuote(location.path);
+			`{ rm -f -- ${path}; echo ${shellQuote(`DevHub が ${name} を渡すファイル ${file} を読めなかったため${why}、コマンドを始めませんでした。DevHub からもう一度起動してください (DevHub は起動のたびにこのファイルを置き直します)。`)} >&2; exit 1; }`;
 		return [
-			`[ -n "$(find ${path} -prune -type f -user "$(id -u)" \\( -perm 600 -o -perm 400 \\) 2>/dev/null)" ] || ${refuse(" (このログインが持つ 0600 のファイルではない)")}`,
-			`${name}=$(cat -- ${path}) && [ -n "$${name}" ] || ${refuse("")}`,
+			`[ -n "$(find ${path} -prune -type f -user "$(id -u)" \\( -perm 600 -o -perm 400 \\) 2>/dev/null)" ] || ${refuse(" (ないか、このログインが持つ 0600 のファイルではない)")}`,
+			`${name}=$(cat -- ${path}); devhub_read=$?; rm -f -- ${path}`,
+			`[ "$devhub_read" = 0 ] && [ -n "$${name}" ] || ${refuse("")}`,
+			`unset devhub_read`,
 			`export ${name}`,
 		];
 	});
@@ -93,73 +96,38 @@ export function withSecretReader(
 }
 
 /**
- * Why the secret at `location` cannot be read on this Mac by the reader's
- * own rule; none: it can. Asked before anything is started, where DevHub can
- * still say so: a refusal of the reader's own goes to a pane or a host that
- * ends with it. The value read to tell is let go at once.
- */
-export async function secretUnreadable(
-	location: SecretLocation,
-	security: typeof execFile = execFile,
-): Promise<string | undefined> {
-	if (location.kind === "keychain") {
-		return new Promise<string | undefined>((resolve) => {
-			try {
-				security(
-					"/usr/bin/security",
-					["find-generic-password", "-s", location.service, "-w"],
-					{ timeout: 10_000 },
-					(error, stdout) =>
-						resolve(
-							error !== null
-								? `キーチェーンが返しませんでした: ${error.message}`
-								: String(stdout).replace(/\n+$/u, "") === ""
-									? "空です"
-									: undefined,
-						),
-				);
-			} catch (failure: unknown) {
-				resolve(
-					`キーチェーンに問い合わせられませんでした: ${failure instanceof Error ? failure.message : String(failure)}`,
-				);
-			}
-		});
-	}
-	const read = await readSecretFile(location.path);
-	switch (read.kind) {
-		case "absent":
-			return "そのファイルはありません";
-		case "refused":
-			return read.why;
-		case "read":
-			return read.text.replace(/\n+$/u, "") === "" ? "空です" : undefined;
-	}
-}
-
-/**
- * Write one secret into DevHub's own directory on another machine,
- * `~/.devhub/secrets/<name>`, and say where it is there: the value on the
- * connection's stdin (`umask 077; cat >`), never in an argv. The directory is
- * this login's own, 0700 and not a symlink (`privateDirectoryLines`); the
- * value goes into a file of its own made there (named by a random token
- * DevHub sends, made exclusively), 0600, which is renamed over the last
- * copy, so two launches at once each write whole and the last one stays. The value's length goes ahead of it, as the first
- * line of stdin: what arrives short (a connection cut while it was sent) is
- * refused, never kept. One that fails, or is ended by a hang-up, an
- * interrupt or a termination, removes its temporary file: the clean-up is
- * in place, knowing the file's name, before the file is made. A kill no shell can catch (SIGKILL)
- * leaves it, as a dotted file beside the secrets that nothing reads.
+ * Write one secret into DevHub's own directory on `host` (this Mac or
+ * another machine), `~/.devhub/secrets/<file>`, for the program about to start
+ * there to read and delete (`secretReaderLines`), and say where it is: the
+ * value on the connection's stdin (`umask 077; cat >`), never in an argv.
+ * The directory is this login's own, 0700 and not a symlink
+ * (`privateDirectoryLines`); the value goes into a file of its own made there
+ * (named by a random token DevHub sends, made exclusively), 0600, which is
+ * renamed into place, so two placements at once each write whole and the
+ * last one stays. The value's length goes ahead of it, as the first line of
+ * stdin: what arrives short (a connection cut while it was sent) is refused,
+ * never kept. One that fails, or is ended by a hang-up, an interrupt or a
+ * termination, removes its temporary file: the clean-up is in place, knowing
+ * the file's name, before the file is made. A kill no shell can catch
+ * (SIGKILL) leaves it, as a dotted file the next placement sweeps.
+ *
+ * Each placement first sweeps the directory of files older than
+ * `SWEEP_MINUTES`: a delivery is read within seconds, so an older one is a
+ * start's that never read it (or a copy an earlier DevHub kept there).
  */
 export async function placeSecret(
 	host: Pick<Runtime, "exec" | "where">,
-	name: string,
-	value: string,
-): Promise<SecretLocation> {
+	file: string,
+	value: SecretValue,
+): Promise<string> {
+	if (!DELIVERY_FILE.test(file))
+		throw new Error(`${JSON.stringify(file)} is not a delivery file's name`);
 	const script = [
 		"set -u",
 		"umask 077",
 		'd="$HOME/.devhub/secrets"',
 		...privateDirectoryLines('"$d"'),
+		`find "$d" -type f -mmin +${String(SWEEP_MINUTES)} -exec rm -f {} + 2>/dev/null`,
 		'f="$d/$1"',
 		'[ ! -L "$f" ] || { printf "%s\\n" "$f はシンボリックリンクです。DevHub はシークレットを自分のファイルにだけ書きます" >&2; exit 1; }',
 		'[ ! -d "$f" ] || { printf "%s\\n" "$f はディレクトリです。DevHub はシークレットを自分のファイルにだけ書きます" >&2; exit 1; }',
@@ -189,14 +157,14 @@ export async function placeSecret(
 		"trap - EXIT HUP INT TERM",
 		'printf "%s\\n" "$f"',
 	].join("\n");
-	const bytes = Buffer.from(value, "utf8");
+	const bytes = Buffer.from(value.reveal("program"), "utf8");
 	const result = await host.exec({
 		argv: [
 			"/bin/sh",
 			"-c",
 			script,
 			"devhub-secret",
-			name,
+			file,
 			randomBytes(12).toString("hex"),
 		],
 		stdin: Buffer.concat([Buffer.from(`${String(bytes.length)}\n`), bytes]),
@@ -212,19 +180,27 @@ export async function placeSecret(
 	if (result.code !== 0 || path === "") {
 		const said = result.stderr.toString("utf8").trim();
 		throw new Error(
-			`DevHub はシークレット ${name} を ${machinePrefix(host.where)}~/.devhub/secrets に置けませんでした${said === "" ? "" : `: ${said}`}`,
+			`DevHub はシークレットを渡すファイル ${file} を ${machinePrefix(host.where)}~/.devhub/secrets に置けませんでした${said === "" ? "" : `: ${said}`}`,
 		);
 	}
-	return { kind: "file", path };
+	return path;
 }
 
-/** The store launches read from: DevHub's own (`appController`). */
-let installed: Pick<SecretStore, "locate" | "get" | "label"> | undefined;
+/** A delivery file's name: `<slot>.<VARIABLE>`, nothing a path could climb out of. */
+const DELIVERY_FILE = /^[A-Za-z0-9][A-Za-z0-9_-]*\.[A-Za-z_][A-Za-z0-9_]*$/u;
 
-export function installSecretStore(
-	store: Pick<SecretStore, "locate" | "get" | "label"> | undefined,
+/** A slot for a program's own delivery files: at random. */
+export function freshSlot(): string {
+	return randomBytes(12).toString("hex");
+}
+
+/** The resolver launches resolve through: main's (`appController`). */
+let installed: Pick<SecretResolver, "resolve"> | undefined;
+
+export function installSecretResolver(
+	resolver: Pick<SecretResolver, "resolve"> | undefined,
 ): void {
-	installed = store;
+	installed = resolver;
 }
 
 /** What a program started with a profile gets: its variables, and where its secrets are. */
@@ -236,7 +212,7 @@ export interface ProfileProcess {
 /** What of a profile its programs' environment is made from. */
 export type ProcessProfile = Pick<
 	AgentProfile,
-	"displayName" | "env" | "args" | "secrets"
+	"displayName" | "env" | "args" | "secretEnv"
 > & { readonly id: string };
 
 /** A profile as settings have it, as `profileProcess` reads it. */
@@ -248,7 +224,7 @@ export function processProfileOf(
 		displayName: profile.display_name,
 		env: new Map(Object.entries(profile.env)),
 		args: profile.args,
-		secrets: new Map(Object.entries(profile.secrets ?? {})),
+		secretEnv: new Map(Object.entries(profile.secret_env ?? {})),
 	};
 }
 
@@ -272,49 +248,42 @@ export class PlaintextSecretRefused extends Error {
  *
  * - A profile that gives a key as plain text (`plaintextSecretsProblem`) is
  *   refused, never started with it.
- * - Each of its `secrets` is where the reader on `host` finds it: this Mac's
- *   store itself here, which must be readable now by the reader's rule; a
- *   copy written from it into DevHub's directory there on another machine.
- *   One that cannot be is refused, by the variable and the place.
+ * - Each of its `secretEnv` is resolved now and placed on `host` for the
+ *   program's launch to read and delete: under `slot` (`<slot>.<VARIABLE>`),
+ *   the Agent's id for a GUI Agent's host, whose reader reads the same paths
+ *   at every start; a fresh one for any other program. One that cannot be
+ *   resolved or placed is refused, saying which and why.
  */
 export async function profileProcess(
 	profile: ProcessProfile,
-	machine: () => Pick<Runtime, "id" | "exec" | "where">,
-	store = installed,
-	unreadable: (
-		location: SecretLocation,
-	) => Promise<string | undefined> = secretUnreadable,
+	machine: () => Pick<Runtime, "exec" | "where">,
+	slot: string = freshSlot(),
+	resolver = installed,
 ): Promise<ProfileProcess> {
 	const problem = plaintextSecretsProblem(profile, profile);
 	if (problem !== undefined) throw new PlaintextSecretRefused(problem);
 	const env = Object.fromEntries(profile.env);
-	if (profile.secrets.size === 0) return { env, secrets: {} };
-	if (store === undefined) {
+	if (profile.secretEnv.size === 0) return { env, secrets: {} };
+	if (resolver === undefined) {
 		throw new Error(
-			`${profile.displayName} はシークレットを使いますが、この DevHub にはそれを探すシークレットストアがありません`,
+			`${profile.displayName} はシークレットを使いますが、この DevHub にはシークレットを読む仕組みがまだ用意されていないため、始めませんでした。DevHub の起動が終わってから、もう一度試してください。`,
 		);
 	}
 	const host = machine();
-	const secrets: Record<string, SecretLocation> = {};
-	for (const [variable, name] of profile.secrets) {
-		const here = store.locate(name);
-		const why = await unreadable(here);
-		if (why !== undefined) {
+	const secrets: Record<string, string> = {};
+	for (const [variable, ref] of profile.secretEnv) {
+		let value: SecretValue;
+		try {
+			value = await resolver.resolve(
+				secretRef(ref),
+				`${profile.displayName} の secret_env.${variable}`,
+			);
+		} catch (failure: unknown) {
 			throw new Error(
-				`${describeLocation(here)} から ${variable} を読めなかったため (${why})、DevHub は ${profile.displayName} を始めませんでした (置くには: pbpaste | devhub --tell secrets set ${name})`,
+				`DevHub は ${machinePrefix(host.where)}${profile.displayName} を始めませんでした。${failure instanceof Error ? failure.message : String(failure)}`,
 			);
 		}
-		if (host.id === "local") {
-			secrets[variable] = here;
-			continue;
-		}
-		const value = await store.get(name);
-		if (value === undefined || value === "") {
-			throw new Error(
-				`DevHub の ${store.label} ストアから ${variable} を読めなかったため、DevHub は ${machinePrefix(host.where)}${profile.displayName} を始めませんでした (置くには: pbpaste | devhub --tell secrets set ${name})`,
-			);
-		}
-		secrets[variable] = await placeSecret(host, name, value);
+		secrets[variable] = await placeSecret(host, `${slot}.${variable}`, value);
 	}
 	return { env, secrets };
 }

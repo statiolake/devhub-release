@@ -11,17 +11,22 @@
  *     and only when any of it changed. A page whose slot is gone, or whose
  *     region is hidden, is not in it: main hides it (or keeps it drawing
  *     where no one sees it, while an Agent works on it).
- * (b) **Nothing of the document can be seen over a live page.** While
- *     anything floats (`window/floats.ts`: something shown in the float
- *     layer, or the Sidebar lifted over the content), every page on screen
- *     is shown as a still of itself, which main takes and sends
- *     (`onBrowserStill`), in this layer under every region, so what floats
- *     is seen over it. Heard in the task that drew it, before its frame.
- *     The notices stand beside the pages instead (`pagePlacesNow`), so the
- *     pages stay live.
- *     Its view stays until the still is drawn (`still`), then goes
- *     (`picture`); once nothing floats, the page is live again
- *     and its still goes a moment later, under the view that came back.
+ * (b) **Nothing of the document can be seen over a live page, so a
+ *     covered page is never live.** While anything floats
+ *     (`window/floats.ts`: something shown in the float layer, or the
+ *     Sidebar lifted over the content), every page on screen is `covered`:
+ *     main hides its view at once, whether or not a still of it exists,
+ *     and takes the still and sends it (`onBrowserStill`,
+ *     `main/browser/tabViews.ts` rule f). Its place in this layer, under
+ *     every region, is its cover: a plain surface of the page's canvas
+ *     (`--browser-canvas`) at once, the still in it once it is drawn, so
+ *     what floats is seen over it either way. Each page has its own cover
+ *     and its own still, side by side or alone; a page that moves, or
+ *     leaves the screen and comes back, has its still taken again. Heard
+ *     in the task that drew the float, before its frame. The notices stand
+ *     beside the pages instead (`pagePlacesNow`), so the pages stay live.
+ *     Once nothing floats, the page is live again and its cover goes a
+ *     moment later, under the view that came back.
  * (c) **The keys go to a page through main** (`page`, `focusBrowserPage`):
  *     the document cannot focus a view. Which page holds them is main's to
  *     say (`onBrowserPageFocus`, `window/keyboard.ts`).
@@ -102,7 +107,7 @@ function setPagePlaces(next: readonly Rect[]): void {
   for (const listener of [...pagePlacesHeard]) listener();
 }
 
-/** How long a page's still stays under it once it is live again: its view's first frame. */
+/** How long a page's cover stays under it once it is live again: its view's first frame. */
 export const STILL_LINGER_MS = 150;
 
 function key(workspaceId: string, tab: number): string {
@@ -134,12 +139,21 @@ function sameRect(a: Rect | undefined, b: Rect): boolean {
   );
 }
 
-interface Still {
-  readonly element: HTMLImageElement;
-  readonly rect: Rect;
-  drawn: boolean;
+/** A covered page's place in the layer: a plain surface, its still in it once drawn. */
+interface Cover {
+  readonly element: HTMLElement;
+  rect: Rect;
+  /** Its still, once drawn; none while it is the plain surface. */
+  still?: HTMLImageElement;
   /** Its leaving, once its page is live again. */
   leaving?: ReturnType<typeof setTimeout>;
+}
+
+function placeAt(element: HTMLElement, rect: Rect): void {
+  element.style.left = `${String(rect.x)}px`;
+  element.style.top = `${String(rect.y)}px`;
+  element.style.width = `${String(rect.width)}px`;
+  element.style.height = `${String(rect.height)}px`;
 }
 
 export class BrowserPlaces {
@@ -147,10 +161,9 @@ export class BrowserPlaces {
     string,
     { readonly workspaceId: string; readonly tab: number; element: HTMLElement }
   >();
-  private readonly stills = new Map<string, Still>();
+  private readonly covers = new Map<string, Cover>();
   /** How each page on screen was last said to be shown. */
   private readonly shows = new Map<string, BrowserPlaceWire["show"]>();
-  private readonly rects = new Map<string, Rect>();
   private said: string | undefined;
   private frame: number | undefined;
   private readonly resized = new ResizeObserver(() => {
@@ -279,28 +292,19 @@ export class BrowserPlaces {
         height: Math.round(box.height),
       };
       onScreen.add(id);
-      const still = this.stills.get(id);
-      // A still for another place is no still of this one.
-      if (still !== undefined && !sameRect(still.rect, rect)) this.drop(id);
       let show: BrowserPlaceWire["show"] = "live";
       if (floats) {
-        const kept = this.stills.get(id);
-        if (kept?.leaving !== undefined) {
-          clearTimeout(kept.leaving);
-          delete kept.leaving;
-        }
-        show = kept?.drawn === true ? "picture" : "still";
-      } else this.leave(id);
+        this.cover(id, rect);
+        show = "covered";
+      } else this.leave(id, rect);
       if (show === "live" && this.shows.get(id) !== "live")
         cameLive.push({ workspaceId: slot.workspaceId, tab: slot.tab });
       this.shows.set(id, show);
-      this.rects.set(id, rect);
       pages.push({ workspaceId: slot.workspaceId, tab: slot.tab, rect, show });
     }
     for (const id of [...this.shows.keys()])
       if (!onScreen.has(id)) {
         this.shows.delete(id);
-        this.rects.delete(id);
         this.drop(id);
       }
     setPagePlaces(pages.map((one) => one.rect));
@@ -313,49 +317,84 @@ export class BrowserPlaces {
     for (const one of cameLive) this.ports.shown?.(one.workspaceId, one.tab);
   }
 
-  /** A page's still came: drawn at its place, if something still floats over it. */
-  private stillCame(wire: BrowserStillWire): void {
-    const id = key(wire.workspaceId, wire.tab);
-    const rect = this.rects.get(id);
-    const show = this.shows.get(id);
-    if (rect === undefined || show === undefined || show === "live") return;
-    this.drop(id);
-    const element = document.createElement("img");
+  /**
+   * Rule (b): a covered page's cover at its place, at once. One that moved
+   * is the plain surface again until the still taken for its new place
+   * comes: a still is of one place only.
+   */
+  private cover(id: string, rect: Rect): void {
+    const was = this.covers.get(id);
+    if (was !== undefined) {
+      if (was.leaving !== undefined) {
+        clearTimeout(was.leaving);
+        delete was.leaving;
+      }
+      if (sameRect(was.rect, rect)) return;
+      was.rect = rect;
+      placeAt(was.element, rect);
+      was.still?.remove();
+      delete was.still;
+      return;
+    }
+    const element = document.createElement("div");
     element.className = "browser-still";
-    element.alt = "";
-    element.style.left = `${String(rect.x)}px`;
-    element.style.top = `${String(rect.y)}px`;
-    element.style.width = `${String(rect.width)}px`;
-    element.style.height = `${String(rect.height)}px`;
-    const still: Still = { element, rect, drawn: false };
-    this.stills.set(id, still);
-    element.src = wire.url;
+    placeAt(element, rect);
+    this.covers.set(id, { element, rect });
     this.layer.append(element);
-    void element
-      .decode()
-      .catch(() => undefined)
-      .then(() => {
-        if (this.stills.get(id) !== still) return;
-        still.drawn = true;
-        this.place();
-      });
   }
 
-  /** The page is live again: its still goes once the view is over it. */
-  private leave(id: string): void {
-    const still = this.stills.get(id);
-    if (still === undefined || still.leaving !== undefined) return;
-    still.leaving = setTimeout(() => {
-      if (this.stills.get(id) === still) this.drop(id);
+  /** A page's still came: drawn in its cover, if it is still covered at the place it was taken for. */
+  private stillCame(wire: BrowserStillWire): void {
+    const id = key(wire.workspaceId, wire.tab);
+    const cover = this.covers.get(id);
+    if (
+      cover === undefined ||
+      cover.leaving !== undefined ||
+      this.shows.get(id) !== "covered" ||
+      !sameRect(cover.rect, wire.rect)
+    )
+      return;
+    const image = document.createElement("img");
+    image.alt = "";
+    image.src = wire.url;
+    image.decode().then(
+      () => {
+        // Moved, gone or live again meanwhile: not this place's.
+        if (this.covers.get(id) !== cover || !sameRect(cover.rect, wire.rect))
+          return;
+        cover.still?.remove();
+        cover.still = image;
+        cover.element.append(image);
+      },
+      (error: unknown) => {
+        // Said, not hidden: the page stays the plain surface while covered.
+        console.error(
+          `[devhub] browser: tab ${String(wire.tab)}'s still could not be drawn (${String(error)}); its place stays a plain surface until the page is live again.`,
+        );
+      },
+    );
+  }
+
+  /** The page is live again: its cover goes once the view is over it, at once if it is elsewhere. */
+  private leave(id: string, rect: Rect): void {
+    const cover = this.covers.get(id);
+    if (cover === undefined) return;
+    if (!sameRect(cover.rect, rect)) {
+      this.drop(id);
+      return;
+    }
+    if (cover.leaving !== undefined) return;
+    cover.leaving = setTimeout(() => {
+      if (this.covers.get(id) === cover) this.drop(id);
     }, STILL_LINGER_MS);
   }
 
   private drop(id: string): void {
-    const still = this.stills.get(id);
-    if (still === undefined) return;
-    if (still.leaving !== undefined) clearTimeout(still.leaving);
-    still.element.remove();
-    this.stills.delete(id);
+    const cover = this.covers.get(id);
+    if (cover === undefined) return;
+    if (cover.leaving !== undefined) clearTimeout(cover.leaving);
+    cover.element.remove();
+    this.covers.delete(id);
   }
 
   dispose(): void {
@@ -363,7 +402,7 @@ export class BrowserPlaces {
     this.resized.disconnect();
     this.mutated.disconnect();
     if (this.frame !== undefined) cancelAnimationFrame(this.frame);
-    for (const id of [...this.stills.keys()]) this.drop(id);
+    for (const id of [...this.covers.keys()]) this.drop(id);
     for (const slot of this.slots.values())
       setStatusHint(hintSource(slot.workspaceId, slot.tab), undefined);
     this.slots.clear();

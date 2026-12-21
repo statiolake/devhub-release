@@ -338,7 +338,7 @@ describe("a runtime's ssh", () => {
 	});
 });
 
-/** The stamp a client of this version from tools-4 writes. */
+/** The stamp a client of this version from one tools build writes. */
 const STAMP = controlStamp(FAKE_SSH_VERSION, "4");
 
 describe("the masters an earlier ssh left", () => {
@@ -417,7 +417,7 @@ ${answer}`,
 	});
 
 	it("stops those another build made, after an update", async () => {
-		// The same OpenSSH from another tools release is another build.
+		// The same OpenSSH from another tools build (another key) is another build.
 		const { directory, ssh, log, server } =
 			await directoryWithMaster("stopped");
 		await writeFile(

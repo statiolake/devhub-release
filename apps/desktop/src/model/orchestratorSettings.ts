@@ -50,6 +50,11 @@ export interface OrchestratorConfig {
    * Over DevHub's own launch environment.
    */
   readonly env: Readonly<Record<string, string>>;
+  /**
+   * Variables of every orchestrator session whose values are secrets, each
+   * by its reference (`model/secretRef.ts`), as a profile's `secret_env`.
+   */
+  readonly secret_env: Readonly<Record<string, string>>;
   /** What the orchestrator is sent for each event; `{EVENT}` is the event. */
   readonly event_prompt: string;
   /**
@@ -605,7 +610,7 @@ export const DEFAULT_ORCHESTRATOR_ROOT = "~/orchestrator";
  * launch, as for every profile (`withCliDefaults`).
  */
 export function orchestratorLaunchProfile(
-  config: Pick<OrchestratorConfig, "model" | "effort" | "env">,
+  config: Pick<OrchestratorConfig, "model" | "effort" | "env" | "secret_env">,
   profiles: readonly {
     readonly kind: string;
     readonly command: string;
@@ -617,6 +622,7 @@ export function orchestratorLaunchProfile(
   readonly command: string;
   readonly args: readonly string[];
   readonly env: Readonly<Record<string, string>>;
+  readonly secret_env: Readonly<Record<string, string>>;
   readonly presentation: "gui";
 } {
   return {
@@ -629,6 +635,7 @@ export function orchestratorLaunchProfile(
       ...(config.effort === undefined ? [] : ["--effort", config.effort]),
     ],
     env: { ...config.env },
+    secret_env: { ...config.secret_env },
     presentation: "gui",
   };
 }
@@ -638,6 +645,7 @@ export const DEFAULT_ORCHESTRATOR: OrchestratorConfig = {
   model: undefined,
   effort: undefined,
   env: {},
+  secret_env: {},
   event_prompt: DEFAULT_EVENT_PROMPT,
   init_prompt: undefined,
   worker_guide: undefined,
@@ -662,6 +670,7 @@ export const ORCHESTRATOR_KEYS = [
   "model",
   "effort",
   "env",
+  "secret_env",
   "event_prompt",
   "init_prompt",
   "worker_guide",
@@ -1043,6 +1052,8 @@ export function orchestratorDocument(
     if (value !== undefined) document[key] = value;
   }
   if (Object.keys(config.env).length > 0) document["env"] = { ...config.env };
+  if (Object.keys(config.secret_env).length > 0)
+    document["secret_env"] = { ...config.secret_env };
   if (Object.keys(config.texts).length > 0)
     document["texts"] = { ...config.texts };
   if (

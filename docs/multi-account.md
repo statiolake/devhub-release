@@ -98,26 +98,27 @@ beside it) into the new account's config dir, then starts the CLI there with
 [claude]
 api_switch = true
 api_monthly_limit_usd = 50
-api_keys = ["work", "personal"]      # used in this order
+api_keys = [                          # used in this order
+  "devhub://work/anthropic-api-key",
+  "devhub://personal/anthropic-api-key",
+]
 ```
 
-Each label is one secret in DevHub's store, named after it:
-
-| label      | secret name                  | macOS Keychain item (service)       | elsewhere (0600 file)                |
-| ---------- | ---------------------------- | ----------------------------------- | ------------------------------------ |
-| `work`     | `anthropic-api-key.work`     | `devhub.anthropic-api-key.work`     | `secrets/anthropic-api-key.work`     |
-| `personal` | `anthropic-api-key.personal` | `devhub.anthropic-api-key.personal` | `secrets/anthropic-api-key.personal` |
-
-The Keychain account is `devhub` for every item, as before. Store each key
-once, piped in:
+Each entry is a secret reference ([secrets.md](secrets.md)): a key in
+DevHub's store, named as you like. On macOS each is a Keychain item whose
+service is the reference itself (account `devhub`); elsewhere a 0600 file
+`secrets/<namespace>/<name>` under DevHub's user data. Store each key once,
+piped in:
 
 ```sh
-pbpaste | devhub --tell secrets set anthropic-api-key.work
-pbpaste | devhub --tell secrets set anthropic-api-key.personal
+pbpaste | devhub --tell secrets set devhub://work/anthropic-api-key
+pbpaste | devhub --tell secrets set devhub://personal/anthropic-api-key
 ```
 
-Labels are lower-case letters, digits, `_` and `-`. With `api_keys` empty,
-`api_key_secret` / `api_key_env` work as before.
+An `op://` reference is read from 1Password through your `op` CLI at each
+start of the API backend, or once per DevHub run when its vault is in
+`[secrets] remember_until_quit` (`docs/secrets.md`, "1Password"). A label (`"work"`) is refused: `devhub --tell secrets migrate`
+rewrites the labels of before to `devhub://local/anthropic-api-key.<label>`.
 
 ### What happens
 
@@ -169,5 +170,5 @@ Not checked (needs two real subscriptions, or a Mac). How to check:
    the first request is refused, the Agent goes on with the second key, one
    notice.
 4. **The pool's Keychain items.**
-   `security find-generic-password -s devhub.anthropic-api-key.work` prints the
+   `security find-generic-password -s devhub://work/anthropic-api-key` prints the
    item's attributes (never the key).

@@ -726,26 +726,24 @@ describe("the background usage readers", () => {
 			],
 			env: { PATH: "/usr/bin", HOME: "/home/testuser", PROFILE_VAR: "1" },
 		});
-		// One process kept between readings: one handshake, then a read each.
-		expect(h.processes).toHaveLength(1);
-		expect(process!.sent).toEqual([
-			{
-				type: "control_request",
-				request_id: "devhub-usage-1",
-				request: { subtype: "initialize" },
-			},
-			{
-				type: "control_request",
-				request_id: "devhub-usage-2",
-				request: { subtype: "get_usage", skip_behaviors: true },
-			},
-			{
-				type: "control_request",
-				request_id: "devhub-usage-3",
-				request: { subtype: "get_usage", skip_behaviors: true },
-			},
-		]);
-		expect(process!.killed).toBe(true);
+		// A process per reading: a handshake and one read each, then stopped.
+		expect(h.processes).toHaveLength(2);
+		for (const each of h.processes) {
+			expect(each.sent).toEqual([
+				{
+					type: "control_request",
+					request_id: "devhub-usage-1",
+					request: { subtype: "initialize" },
+				},
+				{
+					type: "control_request",
+					request_id: "devhub-usage-2",
+					request: { subtype: "get_usage", skip_behaviors: true },
+				},
+			]);
+			expect(each.killed).toBe(true);
+		}
+		expect(h.aliveAtSpawn).toEqual([0, 0]);
 		// 91% of the five-hour window: 15 s.
 		expect(h.intervals).toEqual([15_000, 15_000]);
 		expect(h.reports).toEqual([]);
@@ -762,31 +760,28 @@ describe("the background usage readers", () => {
 		h.readers.stop();
 		const [process] = h.processes;
 		expect(process!.command.args).toEqual(["app-server"]);
-		expect(h.processes).toHaveLength(1);
-		expect(process!.sent).toEqual([
-			{
-				id: 0,
-				method: "initialize",
-				params: {
-					clientInfo: { name: "devhub", title: "DevHub", version: "0.1.0" },
-					capabilities: { experimentalApi: false, requestAttestation: false },
+		// A process per reading: a handshake and one read each, then stopped.
+		expect(h.processes).toHaveLength(2);
+		for (const each of h.processes) {
+			expect(each.sent).toEqual([
+				{
+					id: 0,
+					method: "initialize",
+					params: {
+						clientInfo: { name: "devhub", title: "DevHub", version: "0.1.0" },
+						capabilities: { experimentalApi: false, requestAttestation: false },
+					},
 				},
-			},
-			{ method: "initialized" },
-			{ id: 1, method: "account/read", params: {} },
-			{
-				id: 2,
-				method: "account/rateLimits/read",
-				params: { excludeResetCreditDetails: true },
-			},
-			{ id: 3, method: "account/read", params: {} },
-			{
-				id: 4,
-				method: "account/rateLimits/read",
-				params: { excludeResetCreditDetails: true },
-			},
-		]);
-		expect(process!.killed).toBe(true);
+				{ method: "initialized" },
+				{ id: 1, method: "account/read", params: {} },
+				{
+					id: 2,
+					method: "account/rateLimits/read",
+					params: { excludeResetCreditDetails: true },
+				},
+			]);
+			expect(each.killed).toBe(true);
+		}
 		// 76% of the five-hour window: 30 s.
 		expect(h.intervals).toEqual([30_000, 30_000]);
 		expect(h.limits.wire().clis[1]).toEqual({
@@ -1003,9 +998,8 @@ describe("the background usage readers", () => {
 			BACKOFF_MS.at(-1)!,
 			BACKOFF_MS.at(-1)!,
 		]);
-		// The reading's process, kept and failing at the next attempt, then
-		// a new one for each later attempt.
-		expect(h.processes).toHaveLength(6);
+		// A process for the reading and one for each attempt after it.
+		expect(h.processes).toHaveLength(7);
 		expect(h.reports).toHaveLength(1);
 		// It comes back: a reading ends the streak, so the next failure is news
 		// and the cadence is the reading's again.
@@ -1132,8 +1126,9 @@ describe("the background usage readers", () => {
 		await vi.waitFor(() => expect(h.readings).toHaveLength(1));
 		h.readers.stop();
 		expect(h.reports).toEqual([]);
-		// No reading is not a failure: the process is asked again.
-		expect(h.processes).toHaveLength(1);
+		// No reading is not a failure, and its process is stopped all the same.
+		expect(h.processes).toHaveLength(2);
+		expect(h.processes.every((each) => each.killed)).toBe(true);
 	});
 
 	it("say a refused request and a Codex that is not signed in as failures", async () => {
@@ -1385,7 +1380,7 @@ describe("the background usage readers", () => {
 		expect(h.resolved).toHaveLength(2);
 		h.readers.stop();
 	});
-	it("let the process go for a wait stretched while quiet, and end that wait at a wake", async () => {
+	it("stretch the wait while quiet, and end that wait at a wake", async () => {
 		let clock = 0;
 		let activity: UsageActivity = "active";
 		const h = harness({
@@ -1407,15 +1402,13 @@ describe("the background usage readers", () => {
 			},
 		});
 		await vi.waitFor(() => expect(h.intervals).toEqual([60_000]));
-		expect(h.processes[0]!.killed).toBe(false);
-		// Hidden: the next wait is the quiet one, and the process goes.
+		// Hidden: the next wait is the quiet one.
 		activity = "quiet";
 		clock += 60_000;
 		h.next();
 		await vi.waitFor(() => expect(h.readings).toHaveLength(2));
 		await vi.waitFor(() => expect(h.intervals).toHaveLength(2));
 		expect(h.intervals[1]).toBe(QUIET_INTERVAL_MS);
-		expect(h.processes[0]!.killed).toBe(true);
 		// Shown again 10 s later: the rest of the usual cadence, not 10 min.
 		activity = "active";
 		clock += 10_000;
@@ -1423,11 +1416,11 @@ describe("the background usage readers", () => {
 		await vi.waitFor(() => expect(h.intervals).toHaveLength(3));
 		expect(h.intervals[2]).toBe(50_000);
 		expect(h.readings).toHaveLength(2);
-		// A wake past the cadence reads at once, on a new process.
+		// A wake past the cadence reads at once.
 		clock += 50_000;
 		h.readers.wake();
 		await vi.waitFor(() => expect(h.readings).toHaveLength(3));
-		expect(h.processes).toHaveLength(2);
+		expect(h.processes).toHaveLength(3);
 		h.readers.stop();
 		expect(h.reports).toEqual([]);
 	});
@@ -1468,24 +1461,6 @@ describe("the background usage readers", () => {
 		h.next();
 		await vi.waitFor(() => expect(h.readings).toHaveLength(3));
 		expect(h.intervals.length).toBe(before + 1);
-		h.readers.stop();
-	});
-
-	it("start the process again, saying so in the log only, when it ended between readings", async () => {
-		const h = harness({
-			profiles: [profile("claude")],
-			answers: { claude: claude(() => CLAUDE_USAGE) },
-		});
-		await vi.waitFor(() => expect(h.intervals).toHaveLength(1));
-		h.processes[0]!.end("exit code 0");
-		h.next();
-		await vi.waitFor(() => expect(h.readings).toHaveLength(2));
-		expect(h.processes).toHaveLength(2);
-		expect(h.reports).toEqual([]);
-		expect(h.problems).toEqual([]);
-		expect(h.logs).toContain(
-			"[devhub] usage reader claude: its process ended between readings (exit code 0); starting another",
-		);
 		h.readers.stop();
 	});
 });

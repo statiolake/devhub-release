@@ -10,7 +10,7 @@ patched OpenSSH, on the next Homebrew's, and what DevHub parses out of ssh
 (`-G`'s expanded `controlpath`, the mux client's errors, Tailscale's banner)
 differed between them. One pinned version is a version the tests are about.
 
-It is built here, published on DevHub's tools release beside tmux and bash
+It is built here, beside tmux and bash for every app build
 (`build_tools.py`), and unpacked into `out/openssh` by the app build
 (`apps/desktop/scripts/fetch-binaries.mjs`). It is for *this machine* only:
 it is not a host tool and never goes to an SSH host.
@@ -51,8 +51,8 @@ it is not a host tool and never goes to an SSH host.
 
 Not claimed: a bit-for-bit reproducible build (macOS linkers embed a UUID).
 `SOURCE_DATE_EPOCH` is set anyway. What DevHub guarantees is that the bytes it
-ships are the bytes the release published, which is immutable
-(`.github/workflows/tools.yml`).
+ships are the bytes built from these pins, in the same run as the app
+(`build_tools.py`, `.github/workflows/tools.yml`).
 
 There is no cross-build, as for tmux: `verify` runs the binary it made.
 
@@ -80,8 +80,10 @@ from build_tmux import (  # noqa: E402
 	check_baseline,
 	check_system_only,
 	check_tool_layout,
+	configure,
 	fetch,
 	host_target,
+	make_jobs,
 	pack,
 	run,
 	unpack,
@@ -93,7 +95,7 @@ from check_baseline_cpu import BASELINE_CFLAGS  # noqa: E402
 # that was built here (cdn.openbsd.org was out of reach) came from
 # tarballs.nixos.org, addressed by that digest, and matched it. The release's
 # own signature (`RELEASE_KEY.asc`) was not checked where this was written: the
-# owner checks it once, by hand, before the first tools release carries it.
+# owner checks it once, by hand, before a published build carries it.
 OPENSSH = Source(
 	name="openssh",
 	version="10.6p2",
@@ -136,7 +138,8 @@ def version_banner(version: str = OPENSSH.version) -> str:
 
 
 # The newest glibc symbol version the Linux ssh may need. Ubuntu 24.04's glibc
-# (2.39), the tools runners' (`tools.yml`): a binary linked there refers to
+# (2.39), the tools runners' (`tools.yml`) and build container's
+# (`tools-build.Dockerfile`): a binary linked there refers to
 # `__libc_start_main@GLIBC_2.34` and, under `_GNU_SOURCE`, to the C23
 # `__isoc23_strtol@GLIBC_2.38`, so it cannot be held to Electron 43's own
 # floor (GLIBC_2.25) without building against an older glibc. DevHub's Linux
@@ -173,7 +176,7 @@ KNOWN_OPTIONS = (
 
 
 def tarball_name(os_name: str, arch: str, version: str) -> str:
-	"""This tool's tarball, as the tools release carries it (`build_tools.py`)."""
+	"""This tool's tarball, as DevHub's tools tarball carries it (`build_tools.py`)."""
 	return f"devhub-openssh-{os_name}-{arch}-{version}.tar.gz"
 
 
@@ -252,16 +255,16 @@ def openssh_configure(prefix: Path, os_name: str) -> list[str]:
 
 def build_library(source: Source, tree: Path, command: list[str], env: dict[str, str]) -> None:
 	print(f"{source.name} {source.version}")
-	run(command, tree, env)
-	run(["make", f"-j{os.cpu_count() or 2}"], tree, env)
+	configure(command, tree, env, (source.sha256 for source in SOURCES))
+	run(["make", f"-j{make_jobs()}"], tree, env)
 	run(["make", "install"], tree, env)
 
 
 def build_openssh(tree: Path, prefix: Path, env: dict[str, str], os_name: str) -> Path:
 	"""The client and its PKCS#11 helper, and nothing of the server."""
 	print(f"openssh {OPENSSH.version}")
-	run(openssh_configure(prefix, os_name), tree, env)
-	run(["make", f"-j{os.cpu_count() or 2}", *PROGRAMS, *HELPERS], tree, env)
+	configure(openssh_configure(prefix, os_name), tree, env, (source.sha256 for source in SOURCES))
+	run(["make", f"-j{make_jobs()}", *PROGRAMS, *HELPERS], tree, env)
 	for name in (*PROGRAMS, *HELPERS):
 		if not (tree / name).is_file():
 			raise SystemExit(f"openssh's make produced no {tree / name}")
@@ -376,7 +379,7 @@ def build(target: str, out_dir: Path, work: Path) -> Path:
 	if target != host_target():
 		raise SystemExit(
 			f"cannot build {target} on {host_target()}: there is no cross-build here, "
-			"and verify runs the ssh it made. Build it on a runner of that architecture."
+			"and verify runs the ssh it made. scripts/build_tools.py builds it in a container of that architecture."
 		)
 	prefix = work / "prefix"
 	staged = work / top_level_dir(os_name, arch)

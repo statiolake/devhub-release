@@ -333,3 +333,53 @@ describe("every text a '-' can stand for reads what is piped in (#185)", () => {
 		expect(told.kind).toBe("invalid");
 	});
 });
+
+describe("secrets exec's words, as the app reads them", () => {
+	it("runs where the asking devhub ran, and never reads a - or @- of the program's as piped text", () => {
+		expect(
+			command(
+				[
+					"secrets",
+					"exec",
+					"--stdin",
+					"devhub://local/api-header",
+					"--",
+					"curl",
+					"-H",
+					"@-",
+					"-",
+				],
+				"/work/app",
+			).command,
+		).toEqual({
+			verb: "secrets-exec",
+			env: [],
+			stdin: "devhub://local/api-header",
+			argv: ["curl", "-H", "@-", "-"],
+			cwd: "/work/app",
+		});
+	});
+});
+
+describe("secrets askpass's stdin", () => {
+	it("is DevHub's own ssh's token, and nobody else's is read", () => {
+		expect(
+			withStdinText(
+				{ verb: "secrets-askpass", prompt: "p", own: true, host: "build" },
+				"token-for-tests\n",
+			),
+		).toEqual({
+			verb: "secrets-askpass",
+			prompt: "p",
+			own: true,
+			host: "build",
+			token: "token-for-tests",
+		});
+		expect(
+			withStdinText(
+				{ verb: "secrets-askpass", prompt: "p", own: false },
+				"ignored",
+			),
+		).toEqual({ verb: "secrets-askpass", prompt: "p", own: false });
+	});
+});

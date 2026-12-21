@@ -1041,7 +1041,7 @@ describe("a command too long for tmux", () => {
    */
   function leaderArgs(): readonly string[] {
     const guide = `指示 'quoted' "double" $HOME \\ \`tick\`\n`.repeat(1000);
-    const prompt = charterFor("fork", guide);
+    const prompt = charterFor("fork", "devhub", guide);
     expect(Buffer.byteLength(prompt)).toBeGreaterThan(64 * 1024);
     return ["--model", "opus", "--append-system-prompt", prompt];
   }
@@ -1182,7 +1182,7 @@ describe("a launch script with secrets", () => {
   const VALUE = "sk-test-DEVHUB-secret-value";
 
   /** The script for a command that prints `$KEY_VAR`, and where it printed. */
-  function launch(location: { kind: "file"; path: string }) {
+  function launch(path: string) {
     const directory = home();
     const script = join(directory, "launch");
     const out = join(directory, "out");
@@ -1190,22 +1190,22 @@ describe("a launch script with secrets", () => {
       file: "/bin/sh",
       args: ["-c", `printf '%s' "$KEY_VAR" > '${out}'`],
       env: {},
-      secrets: { KEY_VAR: location },
+      secrets: { KEY_VAR: path },
     });
     writeFileSync(script, text, { mode: 0o600 });
     return { script, out, text };
   }
 
   function secretFile(mode: number): string {
-    const path = join(home(), "cursor-api-key");
-    writeFileSync(path, `${VALUE}\n`, { mode });
+    const path = join(home(), "slot.KEY_VAR");
+    writeFileSync(path, VALUE, { mode });
     chmodSync(path, mode);
     return path;
   }
 
-  it("reads one from the store's file just before the program, and holds only where it is", () => {
+  it("reads one from its delivery file just before the program, deletes it, and holds only where it was", () => {
     const path = secretFile(0o600);
-    const { script, out, text } = launch({ kind: "file", path });
+    const { script, out, text } = launch(path);
     expect(text).not.toContain(VALUE);
     expect(text).toContain(path);
     const answer = spawnSync("/bin/sh", [script], { encoding: "utf8" });
@@ -1213,48 +1213,34 @@ describe("a launch script with secrets", () => {
     expect(answer.status).toBe(0);
     expect(readFileSync(out, "utf8")).toBe(VALUE);
     expect(existsSync(script)).toBe(false);
+    expect(existsSync(path)).toBe(false);
   });
 
-  it("refuses a file anyone else could read, and never starts the program", () => {
+  it("refuses a file anyone else could read, deletes it, and never starts the program", () => {
     const path = secretFile(0o644);
-    const { script, out } = launch({ kind: "file", path });
+    const { script, out } = launch(path);
     const answer = spawnSync("/bin/sh", [script], { encoding: "utf8" });
     expect(answer.status).not.toBe(0);
     expect(answer.stderr).toContain(
-      `DevHub は ファイル ${path} から KEY_VAR を読めなかったため (このログインが持つ 0600 のファイルではない)、コマンドを始めませんでした`,
+      `DevHub が KEY_VAR を渡すファイル ${path} を読めなかったため (ないか、このログインが持つ 0600 のファイルではない)、コマンドを始めませんでした`,
     );
     expect(answer.stderr).not.toContain(VALUE);
     expect(existsSync(out)).toBe(false);
+    expect(existsSync(path)).toBe(false);
   });
 
   it("refuses a secret that is not there, or is empty", () => {
-    const missing = join(home(), "absent");
+    const missing = join(home(), "absent.KEY_VAR");
     for (const path of [missing, secretFile(0o600)]) {
       if (path !== missing) writeFileSync(path, "");
-      const { script, out } = launch({ kind: "file", path });
+      const { script, out } = launch(path);
       const answer = spawnSync("/bin/sh", [script], { encoding: "utf8" });
       expect(answer.status).not.toBe(0);
       expect(answer.stderr).toContain(
-        `DevHub は ファイル ${path} から KEY_VAR を読めなかったため`,
+        `DevHub が KEY_VAR を渡すファイル ${path} を読めなかったため`,
       );
       expect(existsSync(out)).toBe(false);
     }
-  });
-
-  it("reads a Keychain item with `security`, by its service only", () => {
-    // Not run here: this machine has no Keychain. The line is what runs on a Mac.
-    const text = launchScriptText({
-      file: "/bin/x",
-      args: ["a"],
-      env: {},
-      secrets: {
-        KEY_VAR: { kind: "keychain", service: "devhub.cursor-api-key" },
-      },
-    });
-    expect(text.split("\n").slice(1, 3)).toEqual([
-      `KEY_VAR=$(/usr/bin/security find-generic-password -s 'devhub.cursor-api-key' -w) && [ -n "$KEY_VAR" ] || { echo 'DevHub は キーチェーンの項目 devhub.cursor-api-key から KEY_VAR を読めなかったため、コマンドを始めませんでした' >&2; exit 1; }`,
-      "export KEY_VAR",
-    ]);
   });
 
   it("refuses a variable name a shell cannot export", () => {
@@ -1263,7 +1249,7 @@ describe("a launch script with secrets", () => {
         file: "/bin/x",
         args: [],
         env: {},
-        secrets: { "A;B": { kind: "file", path: "/p" } },
+        secrets: { "A;B": "/p" },
       }),
     ).toThrow("is not a name a shell can export");
   });

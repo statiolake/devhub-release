@@ -19,6 +19,7 @@ import { placeDroppedFiles } from "./droppedFiles.js";
 import { HOST_NOT_REPLACED_ADVICE } from "../../model/agentFailureWords.js";
 import { MODES } from "../../model/orchestratorModes.js";
 import { troubleMark } from "../../model/troubles.js";
+import type { ImportChoice, ImportKind } from "../../model/cookieSites.js";
 import { settingsPath } from "../../model/menuPath.js";
 import { type CommandRun, lastErrorLine } from "../../model/gateConditions.js";
 import {
@@ -70,13 +71,7 @@ import { afterFirstTerminal } from "./launchMilestones.js";
 import { APP_ROOT } from "./appRoot.js";
 import { randomUUID } from "node:crypto";
 import { execFile } from "node:child_process";
-import {
-	existsSync,
-	lstatSync,
-	readdirSync,
-	realpathSync,
-	unlinkSync,
-} from "node:fs";
+import { existsSync, readdirSync, realpathSync, unlinkSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir, hostname } from "node:os";
 import { basename, dirname, join, posix } from "node:path";
@@ -98,6 +93,12 @@ import { NoticeJournal } from "../diagnostics/notices.js";
 import { reconcileRounds } from "../diagnostics/rounds.js";
 import { electron } from "../electron.js";
 import { openOutside, setHandoffWitness } from "./systemHandoff.js";
+import { privacyRefusals } from "./privacyRefusals.js";
+import {
+	PRIVACY_PANE_NAMES,
+	PRIVACY_PANE_URLS,
+	type PrivacyPane,
+} from "../../model/macPrivacy.js";
 import { pageIpc, pageIpcHandler, reportMessageFailures } from "../pageIpc.js";
 import {
 	CHANNELS,
@@ -115,6 +116,7 @@ import {
 	type PastSessionWire,
 	type ResumeElsewhereWire,
 	type ModalRequest,
+	type QuickPickRequestWire,
 	type RepositoryStatusWire,
 	EMPTY_BOARD,
 	type ContextMenuRequestWire,
@@ -294,13 +296,18 @@ import {
 import { activeProfile } from "../../model/profile.js";
 import {
 	customThemesOf,
+	secretReferencesOf,
 	themeSelectionOf,
 	type Config,
 } from "../../model/config.js";
 import {
-	BROWSER_MODE_IDS,
-	type BrowserMode,
-} from "../../model/browserModes.js";
+	defaultGrants,
+	grantCommand,
+	grantLabel,
+	isAgentGrant,
+	isBrowserGrant,
+	PHONE_BROWSER_GRANTS,
+} from "../../model/browserAccess.js";
 import {
 	TERMINAL_ACCESSES,
 	type TerminalAccess,
@@ -380,10 +387,12 @@ import {
 	chromiumProfiles,
 	isImportPlatform,
 	readCookieStore,
+	readLoginStore,
 } from "../browser/chromiumStore.js";
+import { saveImportedLogins } from "../secrets/loginImport.js";
 import { cookieKeys } from "../browser/cookieKeys.js";
 import {
-	importBrowserCookies as runCookieImport,
+	importFromBrowser as runBrowserImport,
 	sourceLabel,
 } from "../browser/cookieImport.js";
 import { isLinkTarget, linkWorkspace } from "./linkRoute.js";
@@ -592,7 +601,6 @@ import {
 	KEY_PROBE_TTL_MS,
 	KeyProbe,
 	addKeyHint,
-	localKeyProbePorts,
 } from "../agent/apiKeySource.js";
 import { ApiSpend, apiAllowance } from "../agent/apiSpend.js";
 import { ApiKeyPool } from "../agent/apiKeyPool.js";
@@ -606,13 +614,34 @@ import { localSessionFiles } from "../agent/claudeSessionFiles.js";
 import { apiUsageLine } from "../agent/apiUsageLine.js";
 import {
 	platformSecretStore,
+	storeSecret,
 	type SecretStore,
 } from "../secrets/secretStore.js";
 import {
-	installSecretStore,
+	MIGRATED_NAMESPACE,
+	parseDevhubRef,
+	SAVE_CLIPBOARD_AS_SECRET,
+	type DevhubRef,
+} from "../../model/secretRef.js";
+import {
+	installSecretResolver,
+	placeSecret,
 	profileProcess,
 	withSecretReader,
 } from "../secrets/secretLaunch.js";
+import { SecretResolver } from "../secrets/resolver.js";
+import { OpSource } from "../secrets/sources/op.js";
+import { resolveExecutable } from "./runtimes.js";
+import {
+	migrateSecrets,
+	migrationWords,
+	type MigrationReport,
+} from "../secrets/migrate.js";
+import { Credentials } from "../secrets/credentials.js";
+import { LoginBook } from "../secrets/logins.js";
+import { chooseAgentDirectory, SshSecrets } from "../secrets/ssh/sshSecrets.js";
+import { AuditLog } from "../browser/audit.js";
+
 import {
 	BARE_INSTRUCTIONS,
 	isOneShotKind,
@@ -927,8 +956,9 @@ import {
 	type SettingsUnavailableRuntimeWire,
 } from "../../ipc/settings.js";
 import {
-	adoptLoginEnvironment,
-	launchEnvironment,
+	childEnvironment,
+	establishChildEnvironment,
+	loginEnvironmentStatus,
 	loginEnvironmentSummary,
 	resolveLoginEnvironment,
 	type LoginEnvironment,
@@ -940,7 +970,7 @@ import {
 	type TailscaleSignIn,
 	untilSignInStands,
 } from "../runtime/tailscaleCheck.js";
-import { bundledSshPath, bundledToolsRelease } from "../runtime/bundledSsh.js";
+import { bundledSshBuild, bundledSshPath } from "../runtime/bundledSsh.js";
 import { onSshNotice } from "../runtime/sshClient.js";
 import { TailscaleSignInNotices } from "./tailscaleSignInNotice.js";
 import { operatedBrowserNotices } from "../browser/operatedNotices.js";
@@ -1216,7 +1246,7 @@ function launcherRequest(userDataPath: string): InstallRequest {
 		profile: activeProfile().profile,
 		launchCommand: launchCommandFor(APP_ROOT),
 		home: homedir(),
-		pathValue: process.env["PATH"] ?? "",
+		pathValue: childEnvironment()["PATH"] ?? "",
 	};
 }
 
@@ -1535,8 +1565,10 @@ export class AppController {
 	 * mysteriously short.
 	 */
 	private loginEnvironment: LoginEnvironment = { kind: "disabled" };
-	private launchEnvironment: Readonly<Record<string, string | undefined>> =
-		process.env;
+	/** `childEnvironment()`: read at each use, never captured before the import. */
+	private get launchEnvironment(): Readonly<Record<string, string>> {
+		return childEnvironment();
+	}
 	/**
 	 * The one thing that keeps every Agent's status and existence true.
 	 *
@@ -1861,6 +1893,7 @@ export class AppController {
 		// area's page's.
 		this.browsers = new BrowserHost({
 			userData: dirname(stateStore.path),
+			credentials: () => this.credentials,
 			shell: () => {
 				const shell = shellWindowIfCreated();
 				if (shell === undefined || shell.window.isDestroyed()) return undefined;
@@ -1949,8 +1982,12 @@ export class AppController {
 					"browser",
 					String(tab),
 				),
-			browserConfig: () => this.config.browser,
-			modeChanged: () => {
+			defaultGrants: () =>
+				defaultGrants(
+					this.config.browser.agentAccess,
+					this.config.secrets.agent_access,
+				),
+			grantsChanged: () => {
 				this.publishSnapshot();
 			},
 			workspaceExists: (workspaceId) =>
@@ -1970,6 +2007,12 @@ export class AppController {
 					: undefined;
 			},
 			askPerson: (ask, gone) => this.panes().question(ask, gone),
+			say: (notice) => {
+				this.report(notice);
+			},
+			unsay: (key) => {
+				this.resolve(key);
+			},
 			failed: (error, doing) => {
 				this.report(
 					this.noticeOf(
@@ -2049,6 +2092,36 @@ export class AppController {
 				detail: `経路: ${handoff.by}`,
 				technical: `${handoff.kind} ${handoff.url} (${handoff.by})`,
 			});
+		});
+		// macOS's privacy refusals of DevHub's file accesses, said with the
+		// pane that allows them (`privacyRefusals.ts`, docs/mac-privacy.md);
+		// looked at again whenever DevHub comes back to the front, which is
+		// where the person comes from after allowing one.
+		privacyRefusals.attach({
+			report: (notice) => {
+				this.report(notice);
+			},
+			resolve: (key) => {
+				this.resolve(key);
+			},
+			openPane: (pane) => {
+				const host = this.chordHost;
+				if (host === undefined)
+					throw new Error(
+						"a privacy notice's button was pressed before the keys are wired",
+					);
+				runCommand(
+					host,
+					pane === "files_and_folders"
+						? "open_files_privacy_settings"
+						: "open_full_disk_access_settings",
+					[],
+					"explicit",
+				);
+			},
+		});
+		electron.app.on("browser-window-focus", () => {
+			void privacyRefusals.recheck();
 		});
 		// The page host's エディタ tab (`docs/editor.md`).
 		this.editors = new EditorHost({
@@ -2343,7 +2416,9 @@ export class AppController {
 		);
 		const extensionServices = new ExtensionServices({
 			settings: workspaceSettingsStore,
-			secrets: new ExtensionSecrets(this.secrets),
+			secrets: new ExtensionSecrets(this.secretResolver, this.secrets, () =>
+				this.secretsChanged(),
+			),
 			storage: {
 				get: async (...args) => {
 					await reviewConverted;
@@ -2827,8 +2902,24 @@ export class AppController {
 		// this process and of nothing DevHub hands out. `startRuntimes` is
 		// awaited from `bootstrapShell`, which the entry point awaits before
 		// `CodeApplication.startup()`, so none of them exists yet.
-		adoptLoginEnvironment(process.env, this.loginEnvironment);
-		this.launchEnvironment = launchEnvironment(process.env);
+		establishChildEnvironment(this.loginEnvironment);
+		// An import that did not happen is a PATH without the person's tools
+		// for everything DevHub runs (`gh`, `git`, an Agent's commands, a
+		// language server), so it is said where the person looks, with what
+		// DevHub fell back to — not only in a Settings window nobody had a
+		// reason to open. A later run that imports clears it.
+		this.stands(
+			"login-environment",
+			this.loginEnvironment.kind === "failed"
+				? loginEnvironmentSummary(this.loginEnvironment)
+				: undefined,
+			{
+				summary: loginEnvironmentStatus(this.loginEnvironment),
+				detail:
+					"シェルの設定ファイルを直してから DevHub を再起動してください。取り込むかどうかは 設定 ▸ 一般 ▸ 環境 の「ログインシェル」で切り替えられます。",
+				actions: [this.openSettingsAction],
+			},
+		);
 		// Nothing is resolved here any more. Which `tmux` and which shell a
 		// Workspace's terminals run is a question about that Workspace's
 		// machine, so it is asked on that machine, once, when its adapter is
@@ -2995,22 +3086,21 @@ export class AppController {
 		});
 		this.apiKeys = new ApiKeyPool({
 			claude: () => this.config.claude,
-			store: this.secrets,
 			readable: (source) => this.keyProbe.readable(source),
 			now: () => Date.now(),
 			log: (line) => console.log(`[devhub] ${line}`),
 		});
 		const claudeAccounts = this.claudeAccounts;
 		const apiKeys = this.apiKeys;
+		const keyHint = () =>
+			addKeyHint(apiKeys.source() ?? apiKeySource(this.config.claude.api_keys));
 		this.apiFallback = new ClaudeBilling({
 			settings: () => ({
 				enabled: this.config.claude.api_switch,
 				source: apiKeys.source(),
 				apiBeforeExtraUsage: this.config.claude.api_before_extra_usage,
 				fiveHour: this.config.claude.api_switch_five_hour,
-				...(addKeyHint(this.config.claude) === undefined
-					? {}
-					: { keyHint: addKeyHint(this.config.claude)! }),
+				...(keyHint() === undefined ? {} : { keyHint: keyHint()! }),
 			}),
 			keyReadable: (source) => this.keyProbe.readable(source),
 			keyRefused: () => {
@@ -3081,9 +3171,16 @@ export class AppController {
 		const apiFallback = this.apiFallback;
 		/** Agents being moved to the next API key now. */
 		const keySwitching = new Set<string>();
-		// Where every program started with a profile finds its secrets
+		// How every program started with a profile gets its secrets
 		// (`secretLaunch.ts`).
-		installSecretStore(this.secrets);
+		installSecretResolver(this.secretResolver);
+		// The ssh-agent sockets of the Agents on this machine that ran on
+		// through the last quit listen again (`SshSecrets.resume`).
+		this.sshSecrets?.resume(
+			this.coordinator.model.workspaces
+				.filter((workspace) => runtimeIdFor(workspace.location) === "local")
+				.flatMap((workspace) => workspace.agents.map((agent) => agent.id)),
+		);
 		this.agentWiring = wireAgents({
 			claudeAccount: (agentId, profile) =>
 				claudeAccounts.manages({ machine: "local", profile })
@@ -3107,7 +3204,7 @@ export class AppController {
 				apiFallback.startedOnApi(agentId);
 				return true;
 			},
-			claudeBackend: (agentId) => {
+			claudeBackend: async (agentId) => {
 				// On API only while its key can be read now: otherwise it starts
 				// on the CLI, with the one notice (`launchesOnApi`).
 				if (
@@ -3117,11 +3214,33 @@ export class AppController {
 					return undefined;
 				const key = apiKeys.launch(agentId);
 				if (key === undefined) return undefined;
+				// Resolved now and handed over in a file the bridge reads and
+				// deletes (`sdkBridgeMain.ts`): one that cannot be read starts
+				// the CLI instead, and the probe asks again.
+				let keyFile: string;
+				try {
+					const value = await this.secretResolver.resolve(
+						key,
+						`${this.agentDisplayName(agentId)} の API キー`,
+					);
+					keyFile = await placeSecret(
+						localRuntime(),
+						`${agentId}.ANTHROPIC_API_KEY`,
+						value,
+					);
+				} catch (error: unknown) {
+					this.keyProbe.invalidate();
+					apiFallback.keyRefused(agentId);
+					console.log(
+						`[devhub] [claude-billing] ${agentId} starts on the CLI: ${failureText(error)}`,
+					);
+					return undefined;
+				}
 				const fallback = this.backendFallbackPath(agentId);
 				return {
 					electron: process.execPath,
 					script: sdkBridgeScript(APP_ROOT),
-					key,
+					keyFile,
 					...(fallback === undefined ? {} : { fallback }),
 				};
 			},
@@ -3210,6 +3329,11 @@ export class AppController {
 				);
 			},
 			sessionContext: (agentId) => this.sessionContextOf(agentId),
+			// DevHub's ssh-agent and askpass, for an Agent on this machine.
+			sshEnvironment: (machine, agentId) =>
+				machine === "local"
+					? this.sshSecrets?.agentEnvironment(agentId)
+					: undefined,
 			recordedSession: (agentId) => this.recordedSessionOf(agentId),
 			ptys: tmuxPtyServers((machine) =>
 				terminalRuntimes.for(runtimeById(machine)),
@@ -3547,7 +3671,7 @@ export class AppController {
 	): OrchestratorSkill | undefined {
 		const skill = orchestratorSkillPaths(userDataPath);
 		try {
-			writeOrchestratorSkill(skill, devhubSkillPaths(userDataPath).cli);
+			writeOrchestratorSkill(skill);
 			return skill;
 		} catch (error) {
 			this.report(
@@ -3727,6 +3851,26 @@ export class AppController {
 	}
 
 	/**
+	 * A pane of macOS's privacy settings (Files and Folders, Full Disk
+	 * Access), in System Settings: the button of a refusal's notice
+	 * (`privacyRefusals.ts`). There is no such pane off the Mac, and that
+	 * is said.
+	 */
+	private async openPrivacySettings(pane: PrivacyPane): Promise<void> {
+		if (process.platform !== "darwin") {
+			this.report({
+				level: "info",
+				summary: `「${PRIVACY_PANE_NAMES[pane]}」の設定は macOS にだけあります。`,
+			});
+			return;
+		}
+		await openOutside(
+			PRIVACY_PANE_URLS[pane],
+			`「${PRIVACY_PANE_NAMES[pane]}」の設定を開く`,
+		);
+	}
+
+	/**
 	 * `DevHub: Open Log`: main's log (`diagnostics/mainLog.ts`), in whatever
 	 * the Mac opens a `.log` file with — Console, unless the person chose
 	 * another app.
@@ -3760,47 +3904,51 @@ export class AppController {
 	}
 
 	/**
-	 * The cookie import's sheet while it stands: what it offered, and the
-	 * answer it waits for (`answerCookieImport`).
+	 * The import's sheet while it stands: the sites it offered for each
+	 * kind, and the answer it waits for (`answerCookieImport`).
 	 */
 	private cookieSheet:
 		| {
 				readonly sheet: string;
 				readonly importId: string;
-				readonly offered: ReadonlySet<string>;
-				readonly settle: (sites: readonly string[] | undefined) => void;
+				readonly offered: Readonly<Record<ImportKind, ReadonlySet<string>>>;
+				readonly settle: (choice: ImportChoice | undefined) => void;
 		  }
 		| undefined;
 
 	/**
-	 * `import_browser_cookies`: the person's Chrome or Edge cookies into the
-	 * kept profile, for the sites they pick (`browser/cookieImport.ts`).
-	 * Decrypted values stay in this process, from the store to the profile.
+	 * `import_from_browser`: the person's Chrome or Edge cookies into the
+	 * kept profile, and its saved passwords into DevHub's login entries
+	 * (`devhub://web`), each for the sites they pick it for
+	 * (`browser/cookieImport.ts`).
+	 * Decrypted values stay in this process, from the store to the profile
+	 * and to DevHub's secret store.
 	 */
-	private async importBrowserCookies(): Promise<void> {
+	private async importFromBrowser(): Promise<void> {
 		const browsers = this.browsers;
 		const platform = process.platform;
 		if (!isImportPlatform(platform)) {
 			this.report({
-				summary: "Cookie の取り込みは macOS と Linux でだけ使えます。",
+				summary:
+					"Cookie とパスワードの取り込みは macOS と Linux でだけ使えます。",
 			});
 			return;
 		}
 		if (browsers === undefined) {
 			this.report({
 				summary:
-					"DevHub のブラウザがまだ準備できていないため、Cookie を取り込めません。",
+					"DevHub のブラウザがまだ準備できていないため、Cookie とパスワードを取り込めません。",
 				detail: "少ししてから、もう一度実行してください。",
 			});
 			return;
 		}
 		const cookies = browsers.keptCookies();
-		await runCookieImport({
+		await runBrowserImport({
 			platform,
 			profiles: () => chromiumProfiles(platform, homedir(), process.env),
 			chooseProfile: async (profiles) => {
 				const chosen = await shellWindow().modals.ask({
-					title: "ブラウザの Cookie を取り込む",
+					title: "ブラウザの Cookie とパスワードを取り込む",
 					question: "どのプロファイルから取り込みますか？",
 					rows: profiles.map((profile) => ({
 						label: sourceLabel(profile),
@@ -3813,11 +3961,12 @@ export class AppController {
 				return typeof chosen === "number" ? profiles[chosen] : undefined;
 			},
 			readStore: (file) => readCookieStore(file),
-			chooseSites: (source, sites) =>
+			readLogins: (file) => readLoginStore(file),
+			chooseSites: ({ source, rows: sites, keyNote }) =>
 				new Promise((resolve) => {
 					const importId = randomUUID();
 					const sheet = shellWindow().modals.openWatched(
-						{ kind: "cookie-import", importId, source, sites },
+						{ kind: "cookie-import", importId, source, sites, keyNote },
 						() => {
 							if (this.cookieSheet?.importId === importId)
 								this.cookieSheet = undefined;
@@ -3827,13 +3976,33 @@ export class AppController {
 					this.cookieSheet = {
 						sheet,
 						importId,
-						offered: new Set(sites.map((row) => row.site)),
+						offered: {
+							cookies: new Set(
+								sites.filter((row) => row.cookies > 0).map((row) => row.site),
+							),
+							passwords: new Set(
+								sites.filter((row) => row.passwords > 0).map((row) => row.site),
+							),
+						},
 						settle: resolve,
 					};
 				}),
 			keys: (profile) => cookieKeys(profile.browser, platform),
 			setCookie: (details) => cookies.set(details),
 			flush: () => cookies.flushStore(),
+			saveLogins: async (namespace, logins, hint) => {
+				const tally = await saveImportedLogins(
+					this.credentials.book,
+					this.secrets,
+					namespace,
+					logins,
+					hint,
+				);
+				// Remembered approvals and kept values are of what was.
+				if (tally.added + tally.replaced > 0) this.secretsChanged();
+				return tally;
+			},
+			credentialSources: () => this.config.credentials.sources,
 			nowSeconds: () => Date.now() / 1000,
 			say: (notice) => {
 				this.report(notice);
@@ -3841,25 +4010,57 @@ export class AppController {
 		});
 	}
 
-	/** The cookie sheet's answer: the sites to import, each one it offered. */
-	private answerCookieImport(importId: unknown, sites: unknown): void {
+	/**
+	 * The import sheet's answer: for each kind, the sites to import it of,
+	 * each one the sheet offered that kind for.
+	 */
+	private answerCookieImport(importId: unknown, choice: unknown): void {
 		const open = this.cookieSheet;
 		if (open === undefined || open.importId !== importId) {
 			throw new Error("there is no cookie import sheet with that id");
 		}
-		if (
-			!Array.isArray(sites) ||
-			!sites.every(
-				(site): site is string =>
-					typeof site === "string" && open.offered.has(site),
-			)
-		) {
-			throw new Error("answerCookieImport takes sites the sheet offered");
+		const offered = (kind: ImportKind): string[] | undefined => {
+			const sites: unknown =
+				typeof choice === "object" && choice !== null
+					? (choice as Record<string, unknown>)[kind]
+					: undefined;
+			return Array.isArray(sites) &&
+				sites.every(
+					(site): site is string =>
+						typeof site === "string" && open.offered[kind].has(site),
+				)
+				? sites
+				: undefined;
+		};
+		const cookies = offered("cookies");
+		const passwords = offered("passwords");
+		if (cookies === undefined || passwords === undefined) {
+			throw new Error(
+				"answerCookieImport takes { cookies, passwords }: for each, sites the sheet offered that kind for",
+			);
 		}
 		this.cookieSheet = undefined;
 		// Answered first, so the close that follows settles nothing.
-		open.settle(sites);
+		open.settle({ cookies, passwords });
 		shellWindowIfCreated()?.modals.closeModal(open.sheet);
+	}
+
+	/**
+	 * A question of the person's own act, in the window's quick pick
+	 * (`docs/native-picker.md`), never a native box: the row chosen, -1 when
+	 * none was (Escape, a click outside, the sheet replaced). Asked with the
+	 * row that changes nothing first, so Return as it opens is no harm. With
+	 * no window to ask in, nothing is done and that is thrown, for the
+	 * caller's report to say.
+	 */
+	private async askInWindow(request: QuickPickRequestWire): Promise<number> {
+		const shell = shellWindowIfCreated();
+		if (shell === undefined)
+			throw new Error(
+				`「${request.title}」を聞くウィンドウがないため、何もしていません。`,
+			);
+		const answer = await shell.modals.ask(request);
+		return typeof answer === "number" ? answer : -1;
 	}
 
 	/**
@@ -3867,9 +4068,9 @@ export class AppController {
 	 * (`cli/install.ts`) and say where it went, or why it went nowhere.
 	 *
 	 * DevHub's own command rather than a workbench's, because the launcher is
-	 * DevHub's and DevHub has no workbench to run a command in. The answer is a message box, the way VS Code answers its own
-	 * "Shell Command: Install 'code' command in PATH": it is the one sentence
-	 * the person asked for, and it may tell them to change their PATH.
+	 * DevHub's and DevHub has no workbench to run a command in. The answer is
+	 * a notice, modeless: it is the one sentence the person asked for, and it
+	 * may tell them to change their PATH, which they do afterwards.
 	 */
 	private async installCli(): Promise<void> {
 		const userDataPath = this.userDataPath;
@@ -3893,17 +4094,55 @@ export class AppController {
 			return;
 		}
 		console.log(`[devhub] cli: ${message}`);
-		const options: Electron.MessageBoxOptions = {
-			type: "info",
-			message: `'${activeProfile().cliCommandName}' コマンドを PATH にインストール`,
+		this.report({
+			level: "info",
+			summary: `'${activeProfile().cliCommandName}' コマンドを PATH にインストール`,
 			detail: message,
-			buttons: ["OK"],
-			noLink: true,
-		};
-		const shell = shellWindowIfCreated();
-		await (shell
-			? electron.dialog.showMessageBox(shell.window, options)
-			: electron.dialog.showMessageBox(options));
+		});
+	}
+
+	/**
+	 * `save_clipboard_as_secret`: what `pbpaste | devhub --tell secrets set
+	 * <reference>` does, from the window. The reference is asked (again,
+	 * saying why, until it is one of DevHub's store or the person cancels);
+	 * the value is the clipboard's text, stored through `storeSecret`, so it
+	 * is never typed into a field or drawn.
+	 */
+	private async saveClipboardAsSecret(): Promise<void> {
+		const modals = shellWindowIfCreated()?.modals;
+		if (modals === undefined) return;
+		let typed = `devhub://${MIGRATED_NAMESPACE}/`;
+		let problem: string | undefined;
+		let ref: DevhubRef | undefined;
+		while (ref === undefined) {
+			const answer = await modals.ask({
+				title: SAVE_CLIPBOARD_AS_SECRET,
+				question:
+					"コピーしてあるキーを保存する参照 devhub://<名前空間>/<名前>。値は表示しません",
+				rows: [],
+				input: {
+					default: typed,
+					...(problem === undefined ? {} : { problem }),
+				},
+			});
+			if (typeof answer !== "string") return;
+			typed = answer.trim();
+			const parsed = parseDevhubRef(typed);
+			if ("problem" in parsed) problem = parsed.problem;
+			else ref = parsed;
+		}
+		const value = await electron.clipboard.readText();
+		if (value === "") {
+			this.report({
+				level: "error",
+				summary: `クリップボードが空のため、${ref.uri} には何も保存していません。`,
+				detail: "保存するキーをコピーしてから、もう一度実行してください。",
+			});
+			return;
+		}
+		const message = await storeSecret(this.secrets, ref, value);
+		this.secretsChanged();
+		this.report({ level: "info", summary: message });
 	}
 
 	/**
@@ -4019,22 +4258,9 @@ export class AppController {
 			},
 			browserCommand: (workspaceId, command) =>
 				this.browsers?.command(workspaceId, command) ?? false,
-			toggleBrowserAgents: (workspaceId) => {
-				this.browsers?.setAgentsOn(
-					workspaceId,
-					!this.browsers.agentsOn(workspaceId),
-				);
-			},
-			setBrowserMode: (workspaceId, mode) => {
+			toggleAgentGrant: (agentId, grant) => {
 				if (this.browsers === undefined) report(new Error(BROWSERS_NOT_YET));
-				else this.browsers.setMode(workspaceId, mode);
-			},
-			setBrowserFileSending: (workspaceId, sending) => {
-				if (this.browsers === undefined) report(new Error(BROWSERS_NOT_YET));
-				else this.browsers.setFileSending(workspaceId, sending);
-			},
-			toggleBrowserFileSending: (workspaceId) => {
-				this.browsers?.toggleFileSending(workspaceId);
+				else this.browsers.toggleGrant(agentId, grant);
 			},
 			toggleTerminalAgents: (workspaceId) => {
 				this.terminalAccess.toggle(workspaceId);
@@ -4218,6 +4444,9 @@ export class AppController {
 			openLog: () => {
 				void this.openLog().catch(report);
 			},
+			openPrivacySettings: (pane) => {
+				void this.openPrivacySettings(pane).catch(report);
+			},
 			previewColorTheme: () => {
 				this.openThemePreview();
 			},
@@ -4230,8 +4459,29 @@ export class AppController {
 			installCli: () => {
 				void this.installCli().catch(report);
 			},
-			importBrowserCookies: () => {
-				void this.importBrowserCookies().catch(report);
+			importFromBrowser: () => {
+				void this.importFromBrowser().catch(report);
+			},
+			saveClipboardAsSecret: () => {
+				void this.saveClipboardAsSecret().catch(report);
+			},
+			migrateSecrets: () => {
+				void this.migrateSecrets()
+					.then((done) => {
+						const words = migrationWords(done);
+						const changed = done.moved.length + done.rewritten.length > 0;
+						const left = done.left.length > 0;
+						this.report({
+							level: left ? "error" : "info",
+							summary: changed
+								? `シークレットを参照に移しました${left ? "。移せなかったものがあります" : ""}。`
+								: left
+									? "シークレットを参照に移せなかったものがあります。"
+									: words,
+							...(changed || left ? { detail: words } : {}),
+						});
+					})
+					.catch(report);
 			},
 			restartTerminals: () => {
 				this.terminalsWiring?.service.restart();
@@ -8581,6 +8831,14 @@ export class AppController {
 						this.uiRunner?.dispose();
 					},
 				},
+				{
+					// The Agents' ssh-agent sockets: each listens again at the
+					// next start (`SshSecrets.resume`).
+					name: "SSH エージェントの終了",
+					run: () => {
+						this.#sshSecrets?.close();
+					},
+				},
 			],
 		};
 	}
@@ -9301,17 +9559,18 @@ export class AppController {
 		return {
 			...wire,
 			workspaces: wire.workspaces.map((workspace) => ({
-				...(workspace.agents.some(
-					(agent) =>
-						via(agent.id) !== undefined ||
-						fallback?.askOf(agent.id) !== undefined ||
-						movedTo(agent.id) !== undefined,
-				)
-					? { ...workspace, agents: workspace.agents.map(billed) }
-					: workspace),
+				...workspace,
+				// Each Agent's own grants (`BrowserHost.grants`).
+				agents: workspace.agents.map((agent) => ({
+					...billed(agent),
+					grants:
+						this.browsers?.grants(agent.id) ??
+						defaultGrants(
+							this.config.browser.agentAccess,
+							this.config.secrets.agent_access,
+						),
+				})),
 				agentAccess: {
-					browser:
-						this.browsers?.mode(workspace.id) ?? this.config.browser.mode,
 					terminal: this.terminalAccess.access(workspace.id),
 				},
 			})),
@@ -9323,6 +9582,130 @@ export class AppController {
 	get secrets(): SecretStore {
 		this.#secrets ??= platformSecretStore(dirname(this.stateStore.path));
 		return this.#secrets;
+	}
+
+	#secretResolver: SecretResolver | undefined;
+	/**
+	 * The one place a secret reference is read (`secrets/resolver.ts`): every
+	 * program's `secret_env`, the API key, an extension's slot.
+	 */
+	get secretResolver(): SecretResolver {
+		this.#secretResolver ??= new SecretResolver({
+			store: this.secrets,
+			rememberUntilQuit: () => this.config.secrets.remember_until_quit,
+			// The person's `op`, looked up as their git is: `[runtimes] op` on
+			// the login PATH, at each use (a setting changed is used at once).
+			op: new OpSource({
+				program: () =>
+					resolveExecutable(
+						this.config.runtimes.op,
+						this.launchEnvironment["PATH"] ?? "",
+					),
+			}),
+		});
+		return this.#secretResolver;
+	}
+
+	#credentials: Credentials | undefined;
+	/**
+	 * Logins an Agent's browser fills (`secrets/credentials.ts`): DevHub's
+	 * own entries in `logins.json`, their passwords in the store, each fill
+	 * approved by the person in the window (then Touch ID where there is
+	 * one), logged in `credentials-audit.jsonl`.
+	 */
+	get credentials(): Credentials {
+		const state = dirname(this.stateStore.path);
+		this.#credentials ??= new Credentials({
+			book: new LoginBook(join(state, "logins.json")),
+			resolver: this.secretResolver,
+			sources: () => this.config.credentials.sources,
+			forAgents: () => this.config.secrets.for_agents,
+			rememberUntilQuit: () => this.config.secrets.remember_until_quit,
+			approver: {
+				ask: (question, gone) => this.panes().question(question, gone),
+				touchId: () =>
+					process.platform === "darwin" &&
+					electron.systemPreferences.canPromptTouchID(),
+				promptTouchId: (reason) =>
+					electron.systemPreferences.promptTouchID(reason).then(
+						() => true,
+						() => false,
+					),
+			},
+			audit: new AuditLog(join(state, "credentials-audit.jsonl")),
+		});
+		return this.#credentials;
+	}
+
+	#sshSecrets: SshSecrets | undefined;
+	/**
+	 * DevHub's SSH secrets (`secrets/ssh/sshSecrets.ts`): `[[ssh.keys]]` in
+	 * its own ssh-agent, a socket per Agent and one for its own ssh, passed
+	 * through to the person's agent (`SSH_AUTH_SOCK` as the login gave it;
+	 * for its own ssh, `[ssh] agent` when set);
+	 * and the askpass that answers ssh's password and passphrase prompts.
+	 * Undefined before the user-data directory is known.
+	 */
+	get sshSecrets(): SshSecrets | undefined {
+		const userData = this.userDataPath;
+		if (userData === undefined) return undefined;
+		if (this.#sshSecrets === undefined) {
+			const home = homedir();
+			this.#sshSecrets = new SshSecrets({
+				credentials: this.credentials,
+				keys: () => this.config.ssh.keys,
+				sources: () => this.config.credentials.sources,
+				grants: (agentId) => this.browsers?.grants(agentId) ?? [],
+				toggle: (grant) =>
+					commandById(grantCommand(grant))?.label ?? grantLabel(grant),
+				agent: (agentId) => {
+					let id: AgentId;
+					try {
+						id = parseAgentId(agentId);
+					} catch {
+						return undefined;
+					}
+					const agent = this.coordinator.model.agent(id);
+					const workspace = this.coordinator.model.workspaceForAgent(id);
+					return agent === undefined || workspace === undefined
+						? undefined
+						: { name: agent.displayName, workspaceId: workspace.id };
+				},
+				upstream: () => {
+					const socket = this.launchEnvironment["SSH_AUTH_SOCK"];
+					return socket === undefined || socket === "" ? undefined : socket;
+				},
+				agentSocket: () => this.config.ssh.agent,
+				directory: chooseAgentDirectory(userData, home),
+				devhub: cliBinaryPath(APP_ROOT),
+				controlSocket: controlSocketPath(userData),
+				home,
+			});
+		}
+		return this.#sshSecrets;
+	}
+
+	/**
+	 * `secrets migrate` (`secrets/migrate.ts`): the store's and the settings
+	 * file's old forms moved to references, the settings read again after.
+	 */
+	async migrateSecrets(): Promise<MigrationReport> {
+		const file = this.settings.file;
+		const report = await migrateSecrets(this.secrets, {
+			read: async () => {
+				try {
+					return await readFile(file, "utf8");
+				} catch (error: unknown) {
+					if ((error as NodeJS.ErrnoException).code === "ENOENT")
+						return undefined;
+					throw error;
+				}
+			},
+			write: (text) => writeFile(file, text, "utf8"),
+		});
+		if (report.rewritten.length > 0) await this.settings.check();
+		if (report.moved.length > 0) this.secretsChanged();
+		return report;
 	}
 
 	/**
@@ -9355,6 +9738,9 @@ export class AppController {
 	 * and the Usage readout and Settings redraw.
 	 */
 	secretsChanged(): void {
+		this.secretResolver.forget();
+		this.#credentials?.forget();
+		this.#sshSecrets?.forget();
 		this.keyProbe.invalidate();
 		this.apiSpend.recheck();
 		this.keyAnswerChanged();
@@ -9398,9 +9784,7 @@ export class AppController {
 			this.snapshotUnread = await sweepSnapshotSecrets(
 				this.secrets,
 				this.state,
-				this.config.agentProfiles.flatMap((profile) =>
-					Object.values(profile.secrets ?? {}),
-				),
+				secretReferencesOf(this.config).map(({ ref }) => ref),
 				this.snapshotKeySink,
 				this.snapshotUnread,
 			);
@@ -9433,7 +9817,7 @@ export class AppController {
 		const api = apiUsageLine({
 			apiSwitch: claude.api_switch,
 			keyRegistered: this.claudeApiKeyRegistered(),
-			apiKeySecret: claude.api_key_secret,
+			apiKey: claude.api_keys[0],
 			limitUsd: claude.api_monthly_limit_usd,
 			credit,
 			platform: process.platform,
@@ -9507,7 +9891,7 @@ export class AppController {
 	}
 	/** Whether Claude's API key can be read now: cheap, cached briefly, never the key. */
 	private readonly keyProbe = new KeyProbe(
-		localKeyProbePorts(execFile, lstatSync),
+		(source) => this.secretResolver.readable(source),
 		Date.now,
 		() => this.keyAnswerChanged(),
 	);
@@ -9517,7 +9901,7 @@ export class AppController {
 	 * none is named. Yes or no only, for Settings and `devhub --tell usage`.
 	 */
 	claudeApiKeyRegistered(): boolean | undefined {
-		const source = apiKeySource(this.config.claude, this.secrets);
+		const source = apiKeySource(this.config.claude.api_keys);
 		return source === undefined ? undefined : this.keyProbe.readable(source);
 	}
 
@@ -10284,7 +10668,9 @@ export class AppController {
 				? this.editorKeyForSurfaceKey(layout.editorKey)
 				: undefined;
 		// Every open Workspace's extension hosts run; its parts and language
-		// servers follow whether it is the one on screen.
+		// servers follow whether it is the one on screen. Not before the
+		// running extensions are there (`setRunningExtensions`): a host asks
+		// main for its servers as it starts, and only once.
 		const selectedWorkspace = this.coordinator.model.selectedWorkspaceId();
 		const openWorkspaces = this.coordinator.model.workspaces
 			.filter((workspace) => workspace.close.kind !== "running")
@@ -10296,14 +10682,15 @@ export class AppController {
 				!(openWorkspaces as readonly string[]).includes(workspace)
 			)
 				this.settingsTrees.delete(workspace);
-		this.extensionHosts?.sync(
-			openWorkspaces,
-			new Set(
-				[selectedWorkspace].filter(
-					(id): id is NonNullable<typeof id> => id !== undefined,
+		if (this.#running !== undefined)
+			this.extensionHosts?.sync(
+				openWorkspaces,
+				new Set(
+					[selectedWorkspace].filter(
+						(id): id is NonNullable<typeof id> => id !== undefined,
+					),
 				),
-			),
-		);
+			);
 		// Every Workspace's tree is said to the window; the pages of those
 		// shown most recently are in it, the one on screen shown and every
 		// other kept, hidden, so coming back to one is showing what is there;
@@ -10472,6 +10859,8 @@ export class AppController {
 	setRunningExtensions(running: RunningExtensions): void {
 		this.#running = running;
 		this.extensionsChanged();
+		// The open Workspaces' hosts, which wait for them (`publishLayoutState`).
+		this.publishLayoutState();
 	}
 
 	/** Why an installed extension does not run, as a standing notice (`RunningExtensionsOptions.said`). */
@@ -10852,7 +11241,7 @@ export class AppController {
 	private readonly repositoryStatus = new RepositoryStatusWatcher({
 		pace: this.pollCadence,
 		gitCommand: (runtime) => this.gitCommand(runtime),
-		environment: this.launchEnvironment,
+		environment: () => this.launchEnvironment,
 		// Every open Workspace, wherever its folder is. git, the HEAD watcher
 		// and the worktree probe all go through the Workspace's own runtime now,
 		// so a checkout on another machine is read the same way as one here —
@@ -15250,20 +15639,12 @@ export class AppController {
 			}),
 			kept,
 		});
-		const options: Electron.MessageBoxOptions = {
-			type: "warning",
-			message: confirm.message,
-			detail: confirm.detail,
-			buttons: [...confirm.buttons],
-			defaultId: confirm.cancelId,
-			cancelId: confirm.cancelId,
-			noLink: true,
-		};
-		const shell = shellWindowIfCreated();
-		const answer = await (shell
-			? electron.dialog.showMessageBox(shell.window, options)
-			: electron.dialog.showMessageBox(options));
-		if (answer.response !== confirm.deleteId) return;
+		const answer = await this.askInWindow({
+			title: "タスクの削除",
+			question: `${confirm.message}\n\n${confirm.detail}`,
+			rows: confirm.rows,
+		});
+		if (answer !== confirm.deleteId) return;
 		const steps = [
 			...(await service.deleteTaskByPerson(task.id, {
 				keepWorktrees: !removeWorktrees,
@@ -17200,23 +17581,16 @@ export class AppController {
 			carryAcrossRestart: () => {
 				service.carryAcrossRestart();
 			},
-			confirmClean: async () => {
-				const options: Electron.MessageBoxOptions = {
-					type: "warning",
-					message: "メインリーダーをクリーン再起動しますか？",
-					detail:
-						"会話の履歴と Context は破棄され、新しいセッションで起動し直します（devhub.init から）。計画・タスク・エスカレーション・ゲート・判断ログはそのまま残ります。",
-					buttons: ["クリーン再起動", "キャンセル"],
-					defaultId: 1,
-					cancelId: 1,
-					noLink: true,
-				};
-				const shell = shellWindowIfCreated();
-				const answer = await (shell
-					? electron.dialog.showMessageBox(shell.window, options)
-					: electron.dialog.showMessageBox(options));
-				return answer.response === 0;
-			},
+			confirmClean: async () =>
+				(await this.askInWindow({
+					title: "メインリーダーのクリーン再起動",
+					question:
+						"メインリーダーをクリーン再起動しますか？\n会話の履歴と Context は破棄され、新しいセッションで起動し直します（devhub.init から）。計画・タスク・エスカレーション・ゲート・判断ログはそのまま残ります。",
+					rows: [
+						{ label: "キャンセル", english: "Cancel" },
+						{ label: "クリーン再起動", english: "Clean Restart" },
+					],
+				})) === 1,
 			restartSession: async (agentId) => {
 				await ports.restartAgent(agentId);
 			},
@@ -17551,6 +17925,7 @@ export class AppController {
 						...(report.raisedBy === undefined
 							? {}
 							: { raisedBy: report.raisedBy }),
+						...(report.visual === undefined ? {} : { visual: report.visual }),
 					});
 					return done.closed !== undefined
 						? {
@@ -17634,8 +18009,34 @@ export class AppController {
 							: {}),
 					};
 				},
-				editEscalation: (id, change, by) =>
-					escalationWire(orchestrator().editEscalation(id, change, by)),
+				editEscalation: (id, change, by) => {
+					const o = orchestrator();
+					const { attachments, ...rest } = change;
+					// A new body takes its pictures in as a raised one does:
+					// into the escalation's own folder, where it names them.
+					if (rest.markdown === undefined)
+						return escalationWire(o.editEscalation(id, rest, by));
+					const one = o.escalations().find((each) => each.id === id);
+					if (one === undefined)
+						return escalationWire(o.editEscalation(id, rest, by));
+					const task = o.requireTask(one.taskId);
+					return escalationWire(
+						o.editEscalation(
+							id,
+							{
+								...rest,
+								place: (markdown) =>
+									this.withEscalationFiles(
+										markdown,
+										id,
+										[...task.agents].reverse().map((agent) => agent.agentId),
+										attachments,
+									),
+							},
+							by,
+						),
+					);
+				},
 				withdraw: (id, note) =>
 					escalationWire(orchestrator().withdraw(id, note)),
 				editMemory: (text, digest, by) => {
@@ -17913,6 +18314,12 @@ export class AppController {
 						await conversation.command({ kind: "interrupt" });
 						await reread();
 					},
+					goals: () => transcript.session.goals,
+					goalNow: () => transcript.goal,
+					goal: async (request) => {
+						await conversation.command({ kind: "goal", request });
+						await reread();
+					},
 					answer: async (request, answer) => {
 						await conversation.command({
 							kind: "answer",
@@ -17986,6 +18393,12 @@ export class AppController {
 				};
 			},
 			secrets: this.secrets,
+			secretRefs: () => secretReferencesOf(this.config),
+			migrateSecrets: () => this.migrateSecrets(),
+			credentials: this.credentials,
+			...(this.sshSecrets === undefined ? {} : { ssh: this.sshSecrets }),
+			machine: (id) => runtimeById(runtimeMachine(id)),
+			redactions: this.secretResolver.redactions,
 			extensions: {
 				status: (updates) => this.extensionService().status(updates),
 				forget: (repository) => {
@@ -18037,21 +18450,21 @@ export class AppController {
 						);
 					return browsers.run(agentId, command, caller);
 				},
-				fileSending: (workspaceId) => {
+				grants: (agentId) => {
 					const browsers = this.browsers;
 					if (browsers === undefined)
 						throw new Error(
 							"DevHub のブラウザはまだ動いていません。少ししてからやり直してください。",
 						);
-					return browsers.fileSending(workspaceId);
+					return browsers.grants(agentId);
 				},
-				setFileSending: (workspaceId, sending) => {
+				setGrant: (agentId, grant, on) => {
 					const browsers = this.browsers;
 					if (browsers === undefined)
 						throw new Error(
 							"DevHub のブラウザはまだ動いていません。少ししてからやり直してください。",
 						);
-					browsers.setFileSending(workspaceId, sending);
+					browsers.setGrant(agentId, grant, on);
 				},
 			},
 			// The row's Stop Agent and the menu's Restart Session, with the
@@ -18720,7 +19133,9 @@ export class AppController {
 	private watchConfig(): void {
 		const unsubscribe = this.settings.subscribe({
 			accepted: (config, from) => {
-				this.resolve(SETTINGS_REFUSED);
+				// Entries of the file still left out still stand: said again by
+				// `refused` only when they change.
+				if (this.settings.refusal === undefined) this.resolve(SETTINGS_REFUSED);
 				this.settingsAccepted(config);
 				this.voiceSetup?.settingsChanged();
 				// An extension enabled, disabled, granted or set: the broker hears it.
@@ -18781,6 +19196,10 @@ export class AppController {
 		this.publishNoticeSettings();
 		this.publishProfiles();
 		this.publishUnusableProfiles(config);
+		// `[secrets] remember_until_quit` may have changed: nothing kept is used again.
+		this.#secretResolver?.forget();
+		this.#credentials?.forget();
+		this.#sshSecrets?.forget();
 		void this.sweepSnapshotSecrets();
 		this.publishActions();
 		// `[agents] auto_compact_*` is read when a conversation changes; an
@@ -19457,7 +19876,10 @@ export class AppController {
 		handle(
 			CHANNELS.placeDroppedFiles,
 			(_event, workspaceId: unknown, paths: unknown, canAttach: unknown) => {
-				if (typeof workspaceId !== "string" || typeof canAttach !== "boolean")
+				if (
+					(workspaceId !== null && typeof workspaceId !== "string") ||
+					typeof canAttach !== "boolean"
+				)
 					throw new Error("the dropped files' request is malformed");
 				return placeDroppedFiles(
 					{
@@ -19466,7 +19888,7 @@ export class AppController {
 							this.snapshot().workspaces.find((one) => one.id === id)?.location,
 						copy: (id, dropped) => this.editorHost().copyDropped(id, dropped),
 					},
-					workspaceId,
+					workspaceId ?? undefined,
 					paths as readonly string[],
 					canAttach,
 				);
@@ -19988,18 +20410,38 @@ export class AppController {
 					)
 						throw new Error("the workspace is not open");
 					const asked = change as Record<string, unknown> | null;
-					const browser = asked?.["browser"];
+					const agentId = asked?.["agentId"];
+					const grant = asked?.["grant"];
+					const on = asked?.["on"];
 					const terminal = asked?.["terminal"];
+					// A grant the phone does not set (sending or receiving files
+					// unconfirmed, fills, secrets for programs) is the Mac's only.
 					if (
-						typeof browser === "string" &&
-						(BROWSER_MODE_IDS as readonly string[]).includes(browser)
+						typeof agentId === "string" &&
+						isAgentGrant(grant) &&
+						!(isBrowserGrant(grant) && PHONE_BROWSER_GRANTS.includes(grant))
+					)
+						throw new Error(
+							`「${grantLabel(grant)}」は、この Mac の DevHub でだけ切り替えられます (電話やウェブの画面からは変えられません)。Mac で、そのエージェントのページのステータスバーにある許可の項目から切り替えてください。`,
+						);
+					if (
+						typeof agentId === "string" &&
+						isBrowserGrant(grant) &&
+						PHONE_BROWSER_GRANTS.includes(grant) &&
+						typeof on === "boolean"
 					) {
+						// One of the Workspace's own Agents: a page names no other.
+						if (
+							this.coordinator.model.workspaceForAgent(parseAgentId(agentId))
+								?.id !== workspaceId
+						)
+							throw new Error("the agent is not in the workspace");
 						const browsers = this.browsers;
 						if (browsers === undefined)
 							throw new Error(
 								"DevHub のブラウザはまだ動いていません。少ししてからやり直してください。",
 							);
-						browsers.setMode(workspaceId, browser as BrowserMode);
+						browsers.setGrant(agentId, grant, on);
 						return;
 					}
 					if (
@@ -20010,7 +20452,7 @@ export class AppController {
 						return;
 					}
 					throw new Error(
-						"an access change names the browser's mode or the terminals' access",
+						"an access change names an agent's container grant (full_session, private) or the terminals' access",
 					);
 				} catch (error: unknown) {
 					throw namedFailure(error);
@@ -20101,21 +20543,15 @@ export class AppController {
 			let words = false;
 			if (fork?.person === true) {
 				// The person's own words go nowhere only when they say so.
-				const options: Electron.MessageBoxOptions = {
-					type: "warning",
-					message: `「${fork.label}」を取り消しますか？`,
-					detail:
-						"あなたの言葉 (回答・指示・依頼) が含まれています。取り消すとリーダーには届きません。",
-					buttons: ["取り消す", "キャンセル"],
-					defaultId: 1,
-					cancelId: 1,
-					noLink: true,
-				};
-				const shell = shellWindowIfCreated();
-				const answer = await (shell
-					? electron.dialog.showMessageBox(shell.window, options)
-					: electron.dialog.showMessageBox(options));
-				if (answer.response !== 0) return;
+				const answer = await this.askInWindow({
+					title: "依頼の取り消し",
+					question: `「${fork.label}」を取り消しますか？\nあなたの言葉 (回答・指示・依頼) が含まれています。取り消すとリーダーには届きません。`,
+					rows: [
+						{ label: "取り消さない", english: "Keep" },
+						{ label: "取り消す", english: "Withdraw" },
+					],
+				});
+				if (answer !== 1) return;
 				words = true;
 			}
 			orchestrator.dropFork(key, words);
@@ -20906,7 +21342,17 @@ export async function createAppController(
 		ssh: {
 			path: bundledSshPath(),
 			version: devhubProduct().opensshVersion ?? "",
-			build: bundledToolsRelease(),
+			build: bundledSshBuild(),
+		},
+		// `[[ssh.keys]]` and the askpass for every SSH Workspace's ssh
+		// (`secrets/ssh/sshSecrets.ts`), asked at each ssh: the controller
+		// is made below, before any runtime is.
+		sshSecrets: {
+			connection: (host, names, hostKeys) =>
+				current?.sshSecrets?.connection(host, names, hostKeys) ?? {
+					askpass: false,
+					environment: {},
+				},
 		},
 	});
 

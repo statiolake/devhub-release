@@ -6,6 +6,13 @@
 # value written out whole. Nothing is allowed by file or by path: a real
 # secret added beside a fixture is still found. A new false positive is
 # added here as its exact value, after checking it is one.
+#
+# The values are those of every snapshot the mirror holds, not only of this
+# tree, so that each of its snapshots passes the same scan. Among them is code
+# vendored from an SSH library (its key parser, and the Ed25519 key it embeds
+# to probe for support), which only looks like a private key; the parser's two
+# stretches are written by their exact start and end, being kilobytes long.
+# `-{5}` stands for the five dashes, so this file holds no key header itself.
 [extend]
 useDefault = true
 
@@ -16,4 +23,12 @@ regexes = [
   '''^sk-live-0123456789abcdef0123456789$''',
   '''^s3cret-api-key$''',
   '''^ghp_abcdefghijklmnopqrstuvwxyz0123456789$''',
+  # An RFC 6455 sample Sec-WebSocket-Key, and fixture tokens and keys.
+  '''^dGhlIHNhbXBsZSBub25jZQ==$''',
+  '''^0123456789abcdef$''',
+  '''^0123456789abcdef0123456789abcdef01234567-0123456789ab$''',
+  # The SSH library's embedded Ed25519 probe key, and its key parser.
+  '''^-{5}BEGIN PRIVATE KEY-{5}\\r\\nMC4CAQAwBQYDK2VwBCIEIHKj\+sVa9WcD/q2DJUJaf43Kptc8xYuUQA4bOFj9vC8T\\r\\n-{5}END PRIVATE KEY-{5}$''',
+  '''^-{5}BEGIN OPENSSH PRIVATE KEY-{5}\\n";const h=Buffer\.from\(s[\s\S]*\}return o\+="-{5}END OPENSSH PRIVATE KEY-{5}$''',
+  '''^-{5}BEGIN OPENSSH PRIVATE KEY-{5}\(\?:\\r\\n\|\\n\)\(\[\\s\\S\]\+\)[\s\S]*;\{const oe=/\^-{5}BEGIN \(RSA\|DSA\|EC\) PRIVATE KEY-{5}$''',
 ]

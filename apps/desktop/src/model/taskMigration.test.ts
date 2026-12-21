@@ -1052,6 +1052,42 @@ describe("what only a conversion or an older build wrote, at every version (`rea
     });
   }
 
+  it("this version: a ledger row a trouble's 「閉じる」 left told on the master's rung starts its ladder again, said, the file copied aside (statiolake/project-items#392)", () => {
+    const plain = JSON.parse(
+      JSON.stringify(migrateTasksV5(v5(), 0).file),
+    ) as Record<string, unknown>;
+    const row = {
+      subject: "task 1",
+      kind: "no_progress",
+      marks: "",
+      text: "手が止まっている",
+      at: 10,
+    };
+    const { file, said, aside } = readTasksFile(
+      {
+        ...plain,
+        version: TASKS_FILE_VERSION,
+        standings: [
+          {
+            ...row,
+            rungs: [
+              { to: "member", at: 20, text: "t" },
+              { to: "leader", at: 30, text: "t" },
+              { to: "master", at: 40, text: "trouble 1: マスターが閉じた" },
+            ],
+          },
+        ],
+      },
+      "/d/tasks.json",
+      99,
+    );
+    expect(file.standings).toContainEqual(row);
+    expect(said).toEqual([
+      "the ledger's no_progress on task 1 (), kept told on the master's rung since its trouble was closed, starts its ladder again from its first responder: 「閉じる」 makes a report as if it had never been raised.",
+    ]);
+    expect(aside).toBe(`/d/tasks.json.v${String(TASKS_FILE_VERSION)}.migrated`);
+  });
+
   it("this version: an empty list of link checks is said too, and the file as read is copied aside", () => {
     const plain = JSON.parse(
       JSON.stringify(migrateTasksV5(v5(), 0).file),

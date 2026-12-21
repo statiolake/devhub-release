@@ -53,11 +53,14 @@ export type TroubleOrigin = "rule" | "agent" | "devhub";
  *   cleanup run again, discarding nothing); an agent's
  *   report, the raiser asked by the master's words to try again. Failing
  *   again, it is reported again.
- * - `close` 「閉じる」: the report closes, and nothing else is done by
- *   rule: the rules it held back take over by themselves (what is held
- *   under it shown, the nags and DevHub's raises again, a member that can
- *   run runs), and what DevHub reads each pass and still holds is
- *   reported again.
+ * - `close` 「閉じる」: the report as if it had never been raised
+ *   (statiolake/project-items#392): nothing else is done by rule, and
+ *   nothing it did stays in what drives the work — the rules it held back
+ *   take over by themselves (what is held under it shown, the nags and
+ *   DevHub's raises again, a member that can run runs); a rule-raised
+ *   one's event, still holding, is told again from its first responder
+ *   (its ladder kept by nothing); what DevHub reads each pass and still
+ *   holds is reported again. The handled report stays as history only.
  * - `over` (DevHub's, not a button): the condition it stands for
  *   (`Trouble.condition`) read false — a member's stop that no longer
  *   reads, a cleanup no longer held — or its task closed.
@@ -132,8 +135,8 @@ export interface Trouble {
    * reports happened — nobody settled it, which may be DevHub misreading —
    * so it is no condition it stands for: it stands until the person
    * handles it, the row gone or not, its task closed or not (never
-   * swallowed). The row names what 「再試行」 starts again and 「閉じる」
-   * leaves told on the master's rung.
+   * swallowed). The row names the ladder either button starts again from
+   * its first responder.
    */
   readonly ladder?: ReportCondition;
   /**

@@ -86,40 +86,57 @@ What follows the rule in code:
 ## One stacking order
 
 Everything DevHub draws stacks in one order, lowest first. It is declared
-once per level and nothing outside the declaration picks a z:
+once and nothing outside the declaration picks a z.
 
-| Tier    | What                                                                      |
-| ------- | ------------------------------------------------------------------------- |
-| content | the page itself (a `behind` decoration and a `raised` part stay local)    |
-| sticky  | a header that sticks while what it heads scrolls                          |
-| chrome  | a page's fixed furniture: a seam, a find widget, a pane's status, a panel |
-| sidebar | the Sidebar, its hover-expanded card included                             |
-| popover | a floating panel beside what opened it: a board node's details, a card    |
-| menu    | a menu, a dropdown from a button, a completion list                       |
-| sheet   | a modal: a scrim and its sheet, a picker, a picture opened large          |
-| toast   | a notification, over a sheet so it is never missed                        |
-| tooltip | a few words that take no click, over everything                           |
+The window stacks in **layers**: the panes, then the status bar, then the
+Sidebar, then the window's own modal, notices and tooltip. A popup is in the
+layer of what opened it, never at a tier of its own kind: a pane's menu is
+under the status bar, the status bar's card is under the Sidebar, and
+nothing a pane draws (a site's question over its page, a Smart Button, the
+Editor's hover) is over the status bar or the Sidebar.
 
-- **Inside a page** the tiers are the `--z-*` tokens in
-  `shell/styles/tokens.css`, and they are the only z-indexes a stylesheet
-  or a page's script sets. `shell/styles/zIndex.test.ts` fails on a number
-  anywhere else (a `PART_Z`, `PORT_Z` or `CONTROL_Z` entry from a table is
-  not a number in place), and on a `--z-*` that `tokens.css` does not
-  define. A part that must stay over a sibling is `--z-raised`, never a
-  bigger number.
-- **Across pages** the tiers are the window's child views, stacked by
-  `windowLayout` (`main/shell/windowLayout.ts`): the content's views, then a
-  page with a popup open on it (`shell/popups.ts`), then compact mode's
-  floating Sidebar, then the layers — the picker (the sheet), the toasts, the
-  tooltip. A sheet drawn inside a page (a picture opened large) is the top
-  of its page, so a lifted page's sheet is under the floating Sidebar; the
-  picker is the window's modal. No z-index in a page can lift it over
-  another view, which is why the Sidebar's hover card going under an
-  Orchestrator popover was a matter of the child list, not of CSS.
+| Tier               | What                                                                                   |
+| ------------------ | -------------------------------------------------------------------------------------- |
+| content            | the page itself (a `behind` decoration and a `raised` part stay local)                 |
+| sticky             | a header that sticks while what it heads scrolls                                       |
+| chrome             | a page's fixed furniture: a seam, a find widget, a pane's status, the Smart Buttons    |
+| pane-popover       | a pane's floating panel: a board node's details, the Editor's hover, a site's question |
+| pane-menu          | a pane's menu, dropdown or completion list, the Editor's question                      |
+| status-bar         | the window's status bar, over every pane                                               |
+| status-bar-popover | a status item's card                                                                   |
+| sidebar            | the Sidebar, docked or floating, and everything it draws                               |
+| sheet              | a modal: a scrim and its sheet, a picker, the command line, a picture opened large     |
+| toast              | a notification, over a sheet so it is never missed                                     |
+| tooltip            | a few words that take no click, over everything                                        |
+
+- **The tiers are the `--z-*` tokens** in `shell/styles/tokens.css`, and
+  they are the only z-indexes a stylesheet or a page's script sets.
+  `shell/styles/zIndex.test.ts` fails on a number anywhere else (a
+  `PART_Z`, `PORT_Z` or `CONTROL_Z` entry from a table is not a number in
+  place), and on a `--z-*` that `tokens.css` does not define. A part that
+  must stay over a sibling is `--z-raised`, never a bigger number; a popup
+  takes its owner's layer (`--z-pane-menu`, `--z-status-bar-popover`), never
+  a higher one to win.
+- **The window is one document** (`window/ShellDocument.tsx`). No region
+  makes a stacking context but the Sidebar's (`window/document.css`), so a
+  pane's popup is at its layer over every pane's region, and everything the
+  Sidebar draws is in the Sidebar's layer. `window/stacking.test.ts` holds
+  the regions, the popups and the layers' order to this.
+- **A browser's page is a native view** over the whole document
+  (`main/browser/tabViews.ts`): nothing the document draws can be seen over
+  it. The same order holds by one rule: while anything is shown in the
+  float layer (`window/floats.ts`: a pane's float, the status bar's card, a
+  sheet) or the Sidebar is lifted over the content, every page on screen is
+  covered: its view hidden at once, whether or not its still has come, and
+  its place drawn in the document as its still, or as a plain surface until
+  then (`pageHost/browserPlaces.ts`, `tabViews.ts` rule f), and so under
+  every layer.
+  A site's question is a float of its pane, at `--z-pane-popover`: under the
+  status bar's card and the floating Sidebar, as any pane's popup is.
 - **A popover under the floating Sidebar stays open where it is.** The card
   is transient, summoned by the pointer; moving the popover would make it
   jump twice for a glance at the Sidebar. A click in the card is the
-  Sidebar view's, not the board page's, so it does not close the popover
+  Sidebar's, not the board's, so it does not close the popover
   either; the popover is seen again as the card folds away.
 - **Surfaces with a scale of their own** keep it inside an element that
   isolates it (`isolation: isolate`): the control-mode terminal

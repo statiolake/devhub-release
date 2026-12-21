@@ -30,11 +30,14 @@ its rectangle (`ShellDocument.tsx`). A region not on screen is kept, laid
 out where it was, and skipped (`content-visibility: hidden`, `inert`),
 while its Workspace was shown recently; every other Workspace's are
 discarded ([Pages of Workspaces not shown recently](#pages-of-workspaces-not-shown-recently)).
-No region makes a stacking context but the floating Sidebar, so a popover,
-a menu, a sheet, a toast and the tooltip sit in **one stacking order**, the
-z tiers of `tokens.css` (`--z-*`); `window/stacking.test.ts` holds
-`document.css` and every popup class to it. A popup is the top of
-everything because it is in the same document — nothing lifts it.
+No region makes a stacking context but the Sidebar, so a popover, a menu,
+a sheet, a toast and the tooltip sit in **one stacking order**, the z tiers
+of `tokens.css` (`--z-*`); `window/stacking.test.ts` holds `document.css`
+and every popup class to it. The order is in layers — the panes, then the
+status bar, then the Sidebar, then the window's sheet, toasts and tooltip —
+and a popup is in the layer of what opened it: a pane's menu is under the
+status bar, the status bar's card under the Sidebar. Nothing lifts a popup;
+its layer places it.
 
 **A divider is its line, in the DOM.** Each seam — between two panes of
 a tree (`PANE_SEAM`), the Orchestrator's board against its conversation —
@@ -87,8 +90,9 @@ frames only for extensions (`devhub-frame:`), the diagrams frame
 
 **And main answers DevHub's pages only.** Electron's `ipcMain` is global,
 and any renderer with `ipcRenderer` reaches every handler on it by name — a
-browser tab's zoom preload has one (measured: code run in that preload's
-world invoked a handler on `ipcMain` and was answered). So no main-process
+browser tab's zoom preload once had one (measured: code run in that preload's
+world invoked a handler on `ipcMain` and was answered), and a tab's
+preload world has it still (`preload/tabPage.ts`, which uses none). So no main-process
 file registers on `ipcMain`: every handler goes through `pageIpc()`
 (`main/pageIpc.ts`), one guard that answers only the main frame of a web
 contents in the default session showing `devhub-app://shell/…`. A browser
@@ -929,9 +933,10 @@ what it `needs`, and the line's completion shows each by its id with
 `Category: Label` and the keys actually in effect, so a rebound key reads as
 the person's own. A command may be command line only — no default key — when
 it already has a gesture elsewhere or is rare:
-`focus_sidebar`, `open_log`, `open_recently_closed`, `attach_container`, `detach_container`, `open_container_terminal`, `preview_color_theme`,
-`open_task_manager`, `open_token_manager`, `import_browser_cookies` (**Import
-Cookies from Chrome or Edge…**, `docs/browser.md`) and `install_cli` (**DevHub: Install 'devhub' command in
+`focus_sidebar`, `open_log`, `open_files_privacy_settings`, `open_full_disk_access_settings` (macOS's privacy panes, [mac-privacy.md](mac-privacy.md)), `open_recently_closed`, `attach_container`, `detach_container`, `open_container_terminal`, `preview_color_theme`,
+`open_task_manager`, `open_token_manager`, `import_from_browser` (**Import
+Cookies and Passwords from Chrome or Edge…**, `docs/browser.md`),
+`save_clipboard_as_secret` and `migrate_secrets` (`docs/secrets.md`) and `install_cli` (**DevHub: Install 'devhub' command in
 PATH**, the launcher from `main/cli/install.ts`, whichever editor the Workspace
 has) are today (`LINE_ONLY_COMMANDS`).
 `navigate_back` and `navigate_forward` are `Cmd+Q ,` / `Cmd+Q .` (the keys

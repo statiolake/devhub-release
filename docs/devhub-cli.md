@@ -262,7 +262,8 @@ Go is a build dependency; `cli/go.mod` states its version and CI's
 launcher as before — socket, profile and launch command recorded in it — but
 it now `exec`s `out/cli/<this platform>/devhub` from the running app instead
 of Electron with a script. The `/devhub` skill names that launcher, as
-before.
+before. Where it went (or why the PATH does not reach it yet) is said as a
+notice, never a native box.
 
 ## On a host
 

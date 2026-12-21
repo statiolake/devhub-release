@@ -22,6 +22,18 @@
  * - **When.** While the person has the browser, commands are held, not
  *   refused: Playwright reads an error as a failed step and a hold as a slow
  *   one, which is what it is. Events go on flowing, so the Agent watches.
+ * - **Secrets.** Every command is the Agent's own, so each is told to the
+ *   tab's document guard (`documentGuard.ts`): a script or a DOM change
+ *   touches the document (no secret is filled into it), and on a page DevHub
+ *   filled a secret into every command is refused until the document goes.
+ *   Everything sent to the Agent — results and events, `Network` bodies
+ *   included — is masked by main's redaction set first (`mask`).
+ * - **Targets.** The Agent's tabs that are loaded (`targets`). A tab kept
+ *   from the last run and not loaded yet (`BrowserTab.unloaded`) is none:
+ *   it has no page for a debugger, and a connection's auto-attach must not
+ *   load every tab of the last run. Once it loads (the person shows it, or
+ *   the Agent reaches it by a verb, `WorkspaceBrowser.ready`) it arrives as
+ *   a new tab does (`onTabAdded`).
  */
 
 import { randomBytes, randomUUID } from "node:crypto";
@@ -29,6 +41,7 @@ import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { typedLength } from "./audit.js";
 import { NotTheAgentsTurn } from "./control.js";
+import { LockedPage } from "./documentGuard.js";
 import type { MuxClient } from "./debuggerMux.js";
 import {
 	agentNavigable,
@@ -54,6 +67,8 @@ export interface CdpEndpointOptions {
 	browserFor(agentId: string): WorkspaceBrowser | undefined;
 	/** The product line, as `Browser.getVersion` says it. */
 	readonly version: { readonly product: string; readonly jsVersion: string };
+	/** Every secret value DevHub handed out, masked in what an Agent is sent. */
+	mask?(text: string): string;
 }
 
 export class CdpEndpoint {
@@ -168,6 +183,7 @@ export class CdpEndpoint {
 			browser,
 			connection,
 			this.options.version,
+			this.options.mask,
 		);
 		connection.onClose(() => {
 			set.delete(connection);
@@ -190,6 +206,7 @@ class CdpSession {
 	private readonly browser: WorkspaceBrowser;
 	private readonly connection: WebSocketConnection;
 	private readonly version: CdpEndpointOptions["version"];
+	private readonly mask: (text: string) => string;
 	private readonly sessions = new Map<string, PageSession>();
 	private readonly attached = new Map<number, string>();
 	private autoAttach = false;
@@ -200,11 +217,13 @@ class CdpSession {
 		browser: WorkspaceBrowser,
 		connection: WebSocketConnection,
 		version: CdpEndpointOptions["version"],
+		mask: (text: string) => string = (text) => text,
 	) {
 		this.agentId = agentId;
 		this.browser = browser;
 		this.connection = connection;
 		this.version = version;
+		this.mask = mask;
 		connection.onMessage((text) => {
 			void this.receive(text);
 		});
@@ -224,8 +243,9 @@ class CdpSession {
 		this.sessions.clear();
 	}
 
+	/** The one place a message leaves for the Agent: masked first. */
 	private out(message: Record<string, unknown>): void {
-		this.connection.send(JSON.stringify(message));
+		this.connection.send(this.mask(JSON.stringify(message)));
 	}
 
 	private async receive(text: string): Promise<void> {
@@ -265,7 +285,9 @@ class CdpSession {
 		} catch (failure) {
 			const why = failure instanceof Error ? failure.message : String(failure);
 			const refused =
-				failure instanceof PolicyRefusal || failure instanceof NotTheAgentsTurn;
+				failure instanceof PolicyRefusal ||
+				failure instanceof NotTheAgentsTurn ||
+				failure instanceof LockedPage;
 			if (refused || !(failure instanceof Error)) {
 				this.browser.audit.record({
 					agentId: this.agentId,
@@ -286,6 +308,11 @@ class CdpSession {
 	): Promise<unknown> {
 		const length = typedLength(method, params);
 		const result = await this.browser.control.held(method, async () => {
+			// Every command here is the Agent's own: refused on a page DevHub
+			// filled a secret into, and what scripts the page remembered.
+			const guard = session.tab.mux.guard;
+			guard.agentCommand(method, params);
+			void session.tab.mux.watchDocuments().catch(() => undefined);
 			// The Agent operates the page from its first command on it in a
 			// turn (`agentHold.ts`).
 			this.browser.touch(session.tab, this.agentId);
@@ -301,6 +328,26 @@ class CdpSession {
 			// (`DebuggerMux.holdChoosers`): Playwright's own interception is
 			// already so, and its `fileChooserOpened` comes as it would.
 			if (method === "Page.setInterceptFileChooserDialog") return {};
+			// A page's dialog is DevHub's question (`pageDialogs.ts`): the
+			// Agent's answer answers it there — the pane's question taken
+			// down, the answer logged — never Chromium's alone, which would
+			// leave the question standing. Chromium tells
+			// `Page.javascriptDialogClosed` as it would.
+			if (method === "Page.handleJavaScriptDialog") {
+				if (session.child !== undefined)
+					throw new Error(
+						"Page.handleJavaScriptDialog はページのセッションに送る (フレームのセッションではない)。",
+					);
+				this.browser.answerDialog(
+					session.tab,
+					params["accept"] === true,
+					typeof params["promptText"] === "string"
+						? params["promptText"]
+						: undefined,
+					"cdp",
+				);
+				return {};
+			}
 			// An input's files go as the person allows (`policy.ts`):
 			// Playwright's `setInputFiles` is `file-upload` by another road.
 			if (method === "DOM.setFileInputFiles") {
@@ -319,7 +366,9 @@ class CdpSession {
 				});
 				return {};
 			}
-			return session.client.send(method, params, session.child);
+			const answer = await session.client.send(method, params, session.child);
+			guard.agentAnswered(method, answer);
+			return answer;
 		});
 		this.browser.audit.record({
 			agentId: this.agentId,
@@ -354,7 +403,7 @@ class CdpSession {
 			case "Target.setAutoAttach":
 				if (!this.autoAttach) {
 					this.autoAttach = true;
-					for (const tab of this.browser.tabs()) await this.attach(tab);
+					for (const tab of this.targets()) await this.attach(tab);
 				}
 				return {};
 			case "Target.setDiscoverTargets":
@@ -382,7 +431,7 @@ class CdpSession {
 			case "Target.getTargets":
 				return {
 					targetInfos: await Promise.all(
-						this.browser.tabs().map((tab) => this.info(tab)),
+						this.targets().map((tab) => this.info(tab)),
 					),
 				};
 			case "Target.getBrowserContexts":
@@ -461,12 +510,20 @@ class CdpSession {
 	}
 
 	/**
+	 * The Agent's tabs that are targets: those loaded. One not loaded yet
+	 * has no page to name (`BrowserTab.unloaded`), and is one once it loads.
+	 */
+	private targets(): readonly BrowserTab[] {
+		return this.browser.tabs().filter((tab) => tab.unloaded === undefined);
+	}
+
+	/**
 	 * A tab by Chromium's id, only among this Agent's. Any other id —
 	 * DevHub's own windows' included — is not found, because it is not here.
 	 */
 	private async tabByTarget(targetId: unknown): Promise<BrowserTab> {
 		if (typeof targetId === "string") {
-			for (const tab of this.browser.tabs()) {
+			for (const tab of this.targets()) {
 				if ((await targetIdOf(tab)) === targetId) return tab;
 			}
 		}
@@ -474,7 +531,7 @@ class CdpSession {
 	}
 
 	private async info(tab: BrowserTab): Promise<Record<string, unknown>> {
-		const opener = this.browser.tabs().find((one) => one.id === tab.openerId);
+		const opener = this.targets().find((one) => one.id === tab.openerId);
 		return {
 			targetId: await targetIdOf(tab),
 			type: "page",

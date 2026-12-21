@@ -165,6 +165,13 @@ export interface AgentFailureStateWire {
 export interface AgentWire {
 	readonly controlState: AgentControlStateWire;
 	/**
+	 * What this Agent may do, checked (`model/browserAccess.ts`): its
+	 * browser grants and the ones beside them, the fact `BrowserHost` keeps,
+	 * added to every snapshot a page is handed (`AppController.projected`).
+	 * Absent only in a snapshot that did not come through main (a test's).
+	 */
+	readonly grants?: readonly AgentGrantWire[];
+	/**
 	 * The refusal this Agent's pane and toast are still showing, or nothing.
 	 *
 	 * It is retired by the next reconcile that reads this Agent and by nothing
@@ -1327,16 +1334,33 @@ export type WorkspaceLocationWire =
 	| { readonly kind: "local" }
 	| { readonly kind: "ssh"; readonly host: string };
 
-/** What a Workspace's Agents may do (`WorkspaceWire.agentAccess`). */
+/** What a Workspace's Agents may do with its terminals (`WorkspaceWire.agentAccess`). */
 export interface AgentAccessWire {
-	readonly browser: "full" | "secret" | "off";
 	readonly terminal: "off" | "text" | "full";
 }
 
-/** One of them changed by the person (`AgentsBridge.setAgentAccess`). */
+/** One of an Agent's browser grants (`model/browserAccess.ts`). */
+export type BrowserGrantWire =
+	| "full_session"
+	| "private"
+	| "send_files"
+	| "receive_files"
+	| "fill_logins";
+
+/** One of an Agent's grants: the browser's, or one beside them (`model/browserAccess.ts`). */
+export type AgentGrantWire = BrowserGrantWire | "secrets_for_programs";
+
+/**
+ * One access changed by the person (`AgentsBridge.setAgentAccess`): the
+ * Workspace's terminals, or one browser grant of one of its Agents.
+ */
 export type AgentAccessChangeWire =
-	| { readonly browser: AgentAccessWire["browser"] }
-	| { readonly terminal: AgentAccessWire["terminal"] };
+	| { readonly terminal: AgentAccessWire["terminal"] }
+	| {
+			readonly agentId: string;
+			readonly grant: AgentGrantWire;
+			readonly on: boolean;
+	  };
 
 export interface WorkspaceWire {
 	readonly agents: readonly AgentWire[];
@@ -1364,12 +1388,12 @@ export interface WorkspaceWire {
 	 */
 	readonly displayRoot: string;
 	/**
-	 * What the Workspace's Agents may do with its browser
-	 * (`model/browserModes.ts`) and its terminals
-	 * (`model/terminalModes.ts`): the facts main keeps (`BrowserHost`,
-	 * `TerminalAccessStore`), added to every snapshot a page is handed
+	 * What the Workspace's Agents may do with its terminals
+	 * (`model/terminalModes.ts`): the fact main keeps
+	 * (`TerminalAccessStore`), added to every snapshot a page is handed
 	 * (`AppController.projected`). Absent only in a snapshot that did not
-	 * come through main (a test's).
+	 * come through main (a test's). Each Agent's grants are its own
+	 * (`AgentWire.grants`).
 	 */
 	readonly agentAccess?: AgentAccessWire;
 	/**

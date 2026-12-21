@@ -125,6 +125,7 @@ import {
 	type SettingName,
 } from "../protocolAdapter.js";
 import { toolTitle } from "../toolTitle.js";
+import { GOAL_COMMAND, type GoalRequest } from "../../../../model/goal.js";
 import {
 	NOTICE_WORDS,
 	noticeDetail,
@@ -138,6 +139,9 @@ import {
 	Reader,
 	accountResponse,
 	anyObjectResponse,
+	goalCleared,
+	goalClearResponse,
+	goalUpdated,
 	messageTurn,
 	commandApproval,
 	decodeLine,
@@ -199,6 +203,8 @@ import type { ListMcpServerStatusParams } from "./protocol/v2/ListMcpServerStatu
 import type { PermissionsRequestApprovalResponse } from "./protocol/v2/PermissionsRequestApprovalResponse.js";
 import type { SandboxPolicy } from "./protocol/v2/SandboxPolicy.js";
 import type { ThreadForkParams } from "./protocol/v2/ThreadForkParams.js";
+import type { ThreadGoalClearParams } from "./protocol/v2/ThreadGoalClearParams.js";
+import type { ThreadGoalSetParams } from "./protocol/v2/ThreadGoalSetParams.js";
 import type { ThreadResumeParams } from "./protocol/v2/ThreadResumeParams.js";
 import type { ThreadRevertParams } from "./protocol/v2/ThreadRevertParams.js";
 import type { ThreadStartParams } from "./protocol/v2/ThreadStartParams.js";
@@ -363,7 +369,9 @@ type ClientMethod =
 	| "config/mcpServer/reload"
 	| "turn/start"
 	| "turn/steer"
-	| "turn/interrupt";
+	| "turn/interrupt"
+	| "thread/goal/set"
+	| "thread/goal/clear";
 
 const CLIENT_METHODS: readonly ClientMethod[] = [
 	"initialize",
@@ -379,6 +387,8 @@ const CLIENT_METHODS: readonly ClientMethod[] = [
 	"turn/start",
 	"turn/steer",
 	"turn/interrupt",
+	"thread/goal/set",
+	"thread/goal/clear",
 ];
 
 /**
@@ -780,8 +790,50 @@ export class CodexAdapter implements ProtocolAdapter {
 					return this.answer(command.request, command.answer);
 				case "mcp":
 					return this.mcpRequest(command.request);
+				case "goal":
+					return this.goalRequest(command.request);
 			}
 		});
+	}
+
+	/**
+	 * The call that carries a goal request (`model/goal.ts`) for the main
+	 * thread: `thread/goal/set` with the objective or the status, or
+	 * `thread/goal/clear`. A new objective over a goal there is replaces it
+	 * whole, as Codex's own terminal UI does: cleared first, since a set over
+	 * it would keep its spending and a status the budget ended
+	 * (`update_thread_goal` in `codex-rs/state`). app-server takes a thread's
+	 * requests in order.
+	 * The person's, as app-server records a goal the user set
+	 * (`origin: "user"`). What Codex makes of it arrives as
+	 * `thread/goal/updated` or `thread/goal/cleared`; the answer only
+	 * confirms it.
+	 */
+	private goalRequest(request: GoalRequest): void {
+		if (this.mainThread === undefined)
+			throw new Error("Codex has no thread open to set a goal on");
+		const threadId = this.mainThread;
+		if (
+			request.action === "clear" ||
+			(request.action === "set" && this.current.goal !== undefined)
+		) {
+			this.call("thread/goal/clear", {
+				threadId,
+				origin: "user",
+			} satisfies ThreadGoalClearParams);
+			if (request.action === "clear") return;
+		}
+		this.call("thread/goal/set", {
+			threadId,
+			origin: "user",
+			...(request.action === "set"
+				? {
+						objective: request.objective,
+						status: "active",
+						tokenBudget: request.tokenBudget ?? null,
+					}
+				: { status: request.action === "pause" ? "paused" : "active" }),
+		} satisfies ThreadGoalSetParams);
 	}
 
 	/**
@@ -1636,6 +1688,18 @@ export class CodexAdapter implements ProtocolAdapter {
 			case "turn/interrupt":
 				this.server.interrupts.delete(rpcKey(id));
 				return anyObjectResponse(this.reader, result);
+			// The goal as it is now arrives as `thread/goal/updated`.
+			case "thread/goal/set":
+				return anyObjectResponse(this.reader, result);
+			case "thread/goal/clear":
+				if (!goalClearResponse(this.reader, result))
+					this.notice(
+						"info",
+						NOTICE_WORDS.noGoalToClear(AGENT),
+						`${this.codexName} had no goal to clear`,
+						undefined,
+					);
+				return;
 			case "turn/start":
 			case "turn/steer": {
 				// What else these say arrives again as `turn/started` and the
@@ -1782,6 +1846,14 @@ export class CodexAdapter implements ProtocolAdapter {
 					`${this.codexName} did not take the message: ${message}`,
 					raw,
 				);
+			case "thread/goal/set":
+			case "thread/goal/clear":
+				return this.notice(
+					"error",
+					NOTICE_WORDS.goalRefused(AGENT, message),
+					`${this.codexName} refused ${method}: ${message}`,
+					raw,
+				);
 			case "turn/interrupt": {
 				const thread = this.server.interrupts.get(rpcKey(id!));
 				this.server.interrupts.delete(rpcKey(id!));
@@ -1879,6 +1951,10 @@ export class CodexAdapter implements ProtocolAdapter {
 			cwd: opened.cwd,
 		};
 		this.publishSession();
+		// A thread opened has no goal until Codex says (a resumed one's comes
+		// right after, as `thread/goal/updated`).
+		if (this.current.goal !== undefined)
+			this.emit({ type: "goal", goal: undefined });
 		// The thread a restarted server resumes is the one drawn already.
 		if (!this.reopening)
 			for (const turn of thread.turns) this.replayTurn(thread.id, turn);
@@ -2001,6 +2077,7 @@ export class CodexAdapter implements ProtocolAdapter {
 			sessionId: this.mainThread,
 			cwd: this.defaults?.cwd,
 			canRewind: this.historyMode === "paginated",
+			goals: { pause: true, budget: true },
 			model: {
 				current: model,
 				choices: [
@@ -2089,6 +2166,15 @@ export class CodexAdapter implements ProtocolAdapter {
 					description: "MCP サーバー: 状態の確認、再接続、サインイン",
 					argumentHint: undefined,
 					route: "mcp",
+				},
+				{
+					trigger: "/",
+					name: GOAL_COMMAND,
+					description:
+						"目標を決め、達成まで Codex に自分で続けさせる (pause・resume・clear も)",
+					argumentHint:
+						"[--budget <トークン数>] <目標> | pause | resume | clear",
+					route: "goal",
 				},
 				...this.skills.map((skill) => ({
 					trigger: "$" as const,
@@ -2214,6 +2300,19 @@ export class CodexAdapter implements ProtocolAdapter {
 
 	private idOf(threadId: string, itemId: string): EntryId {
 		return entryId(`${threadId}/${itemId}`);
+	}
+
+	/** The main thread's goal as Codex holds it now; a subagent's thread's is not drawn. */
+	private onGoalUpdated(params: unknown): void {
+		const { threadId, goal } = goalUpdated(this.reader, params);
+		if (threadId !== this.mainThread) return;
+		this.emit({ type: "goal", goal });
+	}
+
+	private onGoalCleared(params: unknown): void {
+		if (goalCleared(this.reader, params) !== this.mainThread) return;
+		if (this.current.goal !== undefined)
+			this.emit({ type: "goal", goal: undefined });
 	}
 
 	private onTurnStarted(params: unknown): void {
@@ -3856,8 +3955,8 @@ export class CodexAdapter implements ProtocolAdapter {
 		),
 		"thread/name/updated": unused("the Agent's name is DevHub's"),
 		"thread/attachment/updated": unused("DevHub attaches nothing"),
-		"thread/goal/updated": unused("DevHub sets no goals"),
-		"thread/goal/cleared": unused("DevHub sets no goals"),
+		"thread/goal/updated": (params) => this.onGoalUpdated(params),
+		"thread/goal/cleared": (params) => this.onGoalCleared(params),
 		"thread/queue/changed": unused("DevHub queues nothing on the thread"),
 		"project/changed": unused("DevHub keeps no Codex projects"),
 		"thread/project/updated": unused("DevHub keeps no Codex projects"),

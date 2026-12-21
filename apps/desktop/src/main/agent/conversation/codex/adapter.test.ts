@@ -304,6 +304,7 @@ describe("the handshake", () => {
 			"/resume",
 			"/restart",
 			"/mcp",
+			"/goal",
 		]);
 		harness.receive(skills!);
 		expect(
@@ -4569,5 +4570,121 @@ describe("an automatic approval review", () => {
 		expect(outline(harness.transcript).at(-1)).toBe(
 			`notice(warning): ${NOTICE_WORDS.approvalTurnStopped("Codex", "").text} ❝${said}❞ ⟦codex 0.156.1 stopped the turn on automatic approval review⟧`,
 		);
+	});
+});
+
+describe("the goal", () => {
+	const THREAD = "00000000-0000-7000-8000-00000000000a";
+	const goal = {
+		threadId: THREAD,
+		objective: "ship it",
+		status: "active",
+		tokenBudget: 50000,
+		tokensUsed: 1200,
+		timeUsedSeconds: 90,
+		createdAt: 1,
+		updatedAt: 2,
+	};
+
+	it("is asked of Codex as the person's, at once, and drawn as Codex reports it", () => {
+		const harness = ready();
+		expect(harness.transcript.session.goals).toEqual({
+			pause: true,
+			budget: true,
+		});
+		harness.command({
+			kind: "goal",
+			request: { action: "set", objective: "ship it", tokenBudget: 50000 },
+		});
+		expect(harness.lastWrite()).toMatchObject({
+			method: "thread/goal/set",
+			params: {
+				threadId: THREAD,
+				origin: "user",
+				objective: "ship it",
+				status: "active",
+				tokenBudget: 50000,
+			},
+		});
+		// Nothing is drawn until Codex says what the goal is.
+		expect(harness.transcript.goal).toBeUndefined();
+		const set = (harness.lastWrite() as { id: number }).id;
+		harness.receive({ id: set, result: { goal } });
+		harness.receive({
+			method: "thread/goal/updated",
+			params: { threadId: THREAD, turnId: null, goal },
+		});
+		expect(harness.transcript.goal).toEqual({
+			objective: "ship it",
+			status: "active",
+			tokensUsed: 1200,
+			tokenBudget: 50000,
+			timeUsedSeconds: 90,
+			checks: undefined,
+			lastReason: undefined,
+		});
+
+		harness.command({ kind: "goal", request: { action: "pause" } });
+		expect(harness.lastWrite()).toMatchObject({
+			method: "thread/goal/set",
+			params: { threadId: THREAD, status: "paused" },
+		});
+		harness.receive({
+			method: "thread/goal/updated",
+			params: {
+				threadId: THREAD,
+				turnId: null,
+				goal: { ...goal, status: "usageLimited" },
+			},
+		});
+		expect(harness.transcript.goal?.status).toBe("usage-limited");
+
+		// A new objective replaces the goal whole: cleared first, so it does
+		// not start with the old one's spending.
+		const before = harness.written.length;
+		harness.command({
+			kind: "goal",
+			request: { action: "set", objective: "next", tokenBudget: undefined },
+		});
+		expect(harness.writesSince(before)).toMatchObject([
+			{ method: "thread/goal/clear", params: { threadId: THREAD } },
+			{
+				method: "thread/goal/set",
+				params: { objective: "next", status: "active", tokenBudget: null },
+			},
+		]);
+
+		harness.command({ kind: "goal", request: { action: "clear" } });
+		expect(harness.lastWrite()).toMatchObject({
+			method: "thread/goal/clear",
+			params: { threadId: THREAD, origin: "user" },
+		});
+		harness.receive({
+			method: "thread/goal/cleared",
+			params: { threadId: THREAD },
+		});
+		expect(harness.transcript.goal).toBeUndefined();
+	});
+
+	it("says so when Codex refuses a goal", () => {
+		const harness = ready();
+		harness.command({ kind: "goal", request: { action: "resume" } });
+		const id = (harness.lastWrite() as { id: number }).id;
+		harness.receive({
+			id,
+			error: { code: -32600, message: "no goal exists" },
+		});
+		expect(outline(harness.transcript).at(-1)).toContain(
+			"目標の変更を受け付けませんでした",
+		);
+	});
+
+	it("of a subagent's thread is not the conversation's", () => {
+		const harness = ready();
+		harness.receive({
+			method: "thread/goal/updated",
+			params: { threadId: "other", turnId: null, goal },
+		});
+		expect(harness.transcript.goal).toBeUndefined();
 	});
 });

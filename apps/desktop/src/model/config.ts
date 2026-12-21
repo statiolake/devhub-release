@@ -2,11 +2,16 @@
  * The user's configuration: `~/.config/devhub/settings.toml`.
  *
  * A port of `crates/devhub-app-core/src/config/mod.rs`. The rules that matter
- * are kept exactly: unknown keys are an error rather than an ignored typo, the
- * whole file is validated before any of it is adopted, a save is refused when
- * the file changed underneath it, and the last file that parsed stays in
- * effect while a broken one is on disk — with the diagnostic kept, so "still
- * running on the old config" is a state the app can show rather than a silence.
+ * are kept: unknown keys are an error rather than an ignored typo, and a save
+ * is refused when the file changed underneath it. A read takes every entry it
+ * can and leaves out only the ones that are wrong, each said with its key and
+ * why (`readConfig`): one bad entry never costs the rest of the file. A file
+ * that does not read at all (not TOML, not UTF-8, a schema version this build
+ * does not know) leaves the last file that read in effect, with the
+ * diagnostic kept, so "still running on the old config" is a state the app can
+ * show rather than a silence. Nothing that depends on this machine (a program
+ * on PATH, a file being there) is checked here: that is said where it is used,
+ * so a moment's broken environment never costs a setting.
  *
  * There is one file. DevHub reads it and DevHub writes it, and reads it as
  * the current shape: no older file name or shape is folded in or re-read.
@@ -27,11 +32,22 @@ import {
   type SettingDeclaration,
 } from "./settingLayers.js";
 import { checkValue } from "./schema.js";
+import {
+  DEFAULT_SSH_CONFIG,
+  SSH_CONFIG_KEYS,
+  SSH_KEY_SCHEMA,
+  sshAgentProblem,
+  sshKeyProblem,
+  sshReferences,
+  type SshConfig,
+  type SshKeyEntry,
+} from "./sshKeys.js";
 import { createHash } from "node:crypto";
 import { injectedTextProblem } from "./injectedTexts.js";
 import { constants, existsSync } from "node:fs";
 import {
   chmod,
+  lstat,
   mkdir,
   open,
   readFile,
@@ -90,7 +106,6 @@ import {
 } from "./conversation.js";
 import {
   AGENT_PROFILE_KINDS,
-  isSecretName,
   maskPlaintext,
   ORCHESTRATOR_LAUNCH_ID,
   PLAINTEXT_KEPT,
@@ -98,11 +113,17 @@ import {
   plaintextSecrets,
   unmaskPlaintext,
   launchPresentation,
-  SECRET_NAME,
   type AgentPresentation,
   type AgentProfileKind,
 } from "./domain.js";
 import { currentProfile, type ProfileLocations } from "./profile.js";
+import {
+  MIGRATE_SECRETS,
+  MIGRATED_NAMESPACE,
+  SAVE_CLIPBOARD_AS_SECRET,
+  secretRefProblem,
+  secretSourceProblem,
+} from "./secretRef.js";
 import {
   MAX_TERMINAL_FONT_SIZE,
   MIN_TERMINAL_FONT_SIZE,
@@ -137,7 +158,13 @@ import {
 } from "./tomlDocument.js";
 import { DEFAULT_NOTICE_SECONDS } from "../ipc/contract.js";
 import { TERMINAL_ACCESSES, type TerminalAccess } from "./terminalModes.js";
-import { BROWSER_MODE_IDS, type BrowserMode } from "./browserModes.js";
+import {
+  grantsOf,
+  isBrowserGrant,
+  isProgramGrant,
+  type BrowserGrant,
+  type ProgramGrant,
+} from "./browserAccess.js";
 
 /**
  * The shape this build writes.
@@ -224,6 +251,7 @@ export const DEFAULT_EXCLUDE_NAMES: readonly string[] = [
 
 const DEFAULT_SHELL = "/bin/zsh";
 const DEFAULT_GIT = "git";
+const DEFAULT_OP = "op";
 const DEFAULT_TMUX_SOCKET = "devhub";
 const DEFAULT_FONT_FAMILY = "ui-monospace";
 const MAX_TERMINAL_MARGIN = 64;
@@ -371,14 +399,14 @@ export interface ConfiguredAgentProfile {
   readonly args: readonly string[];
   readonly env: Readonly<Record<string, string>>;
   /**
-   * Variables whose values are in DevHub's secret store, by the store's name
-   * for each: `{ CURSOR_API_KEY = "cursor-api-key" }`, the shape of
-   * `[extensions.<name>.secrets]`. DevHub passes only where each is
-   * (`SecretLocation`); the Agent's launch script reads it just before the
-   * program starts (`main/terminal/tmux.ts`), so a value is never in an
-   * argv, a log, the settings or a file DevHub writes. Absent: none.
+   * Variables whose values are secrets, each by its reference
+   * (`model/secretRef.ts`): `{ CURSOR_API_KEY = "devhub://local/cursor-api-key" }`.
+   * DevHub resolves each at every start of the profile's program and hands it
+   * over in a file the program's launch reads and deletes before it starts
+   * (`main/secrets/secretLaunch.ts`), so a value is never in an argv, a log
+   * or the settings. A variable is in `env` or here, never both. Absent: none.
    */
-  readonly secrets?: Readonly<Record<string, string>>;
+  readonly secret_env?: Readonly<Record<string, string>>;
   /**
    * Kept out of the person's agent-start pickers and menus: a profile for
    * `[orchestrator.purposes]` and the orchestrator's starts only (the
@@ -430,9 +458,10 @@ export interface AgentsConfig {
   /**
    * How long, in seconds, a GUI Agent's CLI may sit with nothing going on
    * before DevHub stops it, and everything it started, to free its memory —
-   * whatever the CLI, the context's size or the cache (`docs/agent-gui.md`,
-   * "Asleep"). The conversation stays; the next message starts the CLI again
-   * on its session. 0 never does (>= 0).
+   * whatever the CLI or the context's size; a CLI whose prompt cache goes
+   * cold sooner (Claude) is stopped then (`docs/agent-gui.md`, "Asleep").
+   * The conversation stays; the next message starts the CLI again on its
+   * session. 0 never does, by the cache or after a compaction either (>= 0).
    */
   readonly sleep_idle_after_seconds: number;
   /**
@@ -489,6 +518,8 @@ export interface GeneralConfig {
 export interface RuntimeConfig {
   readonly shell: string;
   readonly git: string;
+  /** The person's 1Password CLI (`main/secrets/sources/op.ts`). */
+  readonly op: string;
   readonly tmux_socket_name: string;
   readonly tmux_args: readonly string[];
 }
@@ -666,11 +697,12 @@ export interface TerminalConfig {
 }
 
 /**
- * `[browser]`: the mode new Workspaces start in (`off` by default); each
- * Workspace may change its own from the browser's tab row.
+ * `[browser]`: what every Agent may do with its Workspace's built-in
+ * browser until the person checks or unchecks a grant of its own
+ * (`agent_access`, `model/browserAccess.ts`): none by default.
  */
 export interface BrowserConfig {
-  readonly mode: BrowserMode;
+  readonly agentAccess: readonly BrowserGrant[];
 }
 
 /**
@@ -703,13 +735,11 @@ export interface VoiceConfig {
  * `[claude]`: which backend Claude Agents run on — the subscription's CLI,
  * or the Agent SDK with the API key while the subscription is out
  * (`main/agent/claudeBilling.ts`, `docs/claude-billing.md`). Off by default.
- * The key itself is never in the settings: they name where it is — a secret
- * in DevHub's store (`main/secrets/secretStore.ts`: the Keychain on macOS, a
- * 0600 file elsewhere), or an environment variable — and the SDK backend
- * reads it from there into the SDK's `env` option as `ANTHROPIC_API_KEY`,
- * nowhere else.
+ * The key itself is never in the settings: they name it by a secret
+ * reference (`api_keys`, `model/secretRef.ts`); main resolves it at the SDK
+ * backend's start and hands it over in a file the backend reads and deletes,
+ * into the SDK's `env` option as `ANTHROPIC_API_KEY`, nowhere else.
  */
-export { isSecretName, SECRET_NAME };
 
 export interface ClaudeConfig {
   /**
@@ -728,10 +758,6 @@ export interface ClaudeConfig {
   readonly api_switch_weekly_percent: number;
   /** While DevHub's tracked API spend is below the monthly limit, use the API key before the plan's extra usage. */
   readonly api_before_extra_usage: boolean;
-  /** The name of the API key in DevHub's secret store (`devhub --tell secrets set <name>`). */
-  readonly api_key_secret: string | undefined;
-  /** The environment variable holding the API key, when no secret is named. */
-  readonly api_key_env: string | undefined;
   /**
    * The hard monthly limit on DevHub's tracked API spend, in USD (its own
    * Agents' API-billed requests this calendar month, UTC). 0 (the default):
@@ -748,23 +774,13 @@ export interface ClaudeConfig {
    */
   readonly accounts: readonly string[];
   /**
-   * A pool of API keys, by label, in the order to use them: the key of label
-   * `work` is the secret `anthropic-api-key.work` (`apiKeyPoolSecret`). When
-   * the API refuses the key in use for want of credit, the next one is used
-   * (`main/agent/apiKeyPool.ts`). Empty (the default): `api_key_secret` /
-   * `api_key_env` alone, as before.
+   * The API keys, as secret references (`model/secretRef.ts`), in the order
+   * to use them; one key is a list of one. When the API refuses the key in
+   * use for want of credit, the next one is used
+   * (`main/agent/apiKeyPool.ts`). Empty (the default): no key, and the API
+   * backend is never chosen.
    */
   readonly api_keys: readonly string[];
-}
-
-/** The secret a pooled API key's label names (`[claude] api_keys`). */
-export function apiKeyPoolSecret(label: string): string {
-  return `anthropic-api-key.${label}`;
-}
-
-/** A pool label: what a secret name allows, without its own dots. */
-export function isApiKeyLabel(label: string): boolean {
-  return /^[a-z0-9][a-z0-9_-]{0,39}$/u.test(label);
 }
 
 export const DEFAULT_CLAUDE_CONFIG: ClaudeConfig = {
@@ -772,8 +788,6 @@ export const DEFAULT_CLAUDE_CONFIG: ClaudeConfig = {
   api_before_extra_usage: true,
   api_switch_weekly_percent: 100,
   api_switch_five_hour: "ask",
-  api_key_secret: undefined,
-  api_key_env: undefined,
   api_monthly_limit_usd: 0,
   accounts: [],
   api_keys: [],
@@ -784,12 +798,134 @@ export const CLAUDE_CONFIG_KEYS = [
   "api_before_extra_usage",
   "api_switch_weekly_percent",
   "api_switch_five_hour",
-  "api_key_secret",
-  "api_key_env",
   "api_monthly_limit_usd",
   "accounts",
   "api_keys",
 ] as const;
+
+/**
+ * `[secrets]` (`docs/secrets.md`): settings of DevHub's secrets as a whole.
+ * Each reference is named only in a setting the person writes; these say
+ * which of them an Agent may ask for, and how long a value is kept.
+ */
+export interface SecretsConfig {
+  /**
+   * The references an Agent may ask DevHub to use at run time, by name (a
+   * command, a field that is not a login). Only a reference listed here is
+   * ever given for an Agent's own request; what the person configured (an
+   * API key, a profile's `secret_env`, an extension's slot) needs no entry.
+   */
+  readonly for_agents: readonly string[];
+  /**
+   * Sources (`devhub://<namespace>`, `op://<vault>`) whose values, once
+   * resolved, are kept in DevHub until it quits, rather than read again at
+   * each use.
+   */
+  readonly remember_until_quit: readonly string[];
+  /**
+   * The grants beside the browser's (`PROGRAM_GRANTS`) every Agent holds
+   * until the person checks or unchecks one of its own, as `[browser]
+   * agent_access` is for the browser's: none by default
+   * (`docs/decisions/secrets.md`, record 8).
+   */
+  readonly agent_access: readonly ProgramGrant[];
+}
+
+export const DEFAULT_SECRETS_CONFIG: SecretsConfig = {
+  for_agents: [],
+  remember_until_quit: [],
+  agent_access: [],
+};
+
+export const SECRETS_CONFIG_KEYS = [
+  "for_agents",
+  "remember_until_quit",
+  "agent_access",
+] as const;
+
+/**
+ * `[credentials]` (`docs/secrets.md`, "Logins in the browser"): where the
+ * logins an Agent may ask to have filled come from. Nothing is declared per
+ * site: a login is any entry of a listed source whose origin matches the
+ * page.
+ */
+export interface CredentialsConfig {
+  /**
+   * Sources (`devhub://<namespace>`, `op://<vault>`), in the order their
+   * logins are offered. `devhub://web` holds the entries `devhub --tell
+   * secrets logins add` writes there.
+   */
+  readonly sources: readonly string[];
+}
+
+/** The namespace of DevHub's own login entries, listed by default. */
+export const LOGINS_NAMESPACE = "web";
+
+export const DEFAULT_CREDENTIALS_CONFIG: CredentialsConfig = {
+  sources: [`devhub://${LOGINS_NAMESPACE}`],
+};
+
+export const CREDENTIALS_CONFIG_KEYS = ["sources"] as const;
+
+/**
+ * The refusal of a value that is not a secret reference in a field that
+ * takes one, `path` the field: the parser's sentence, and, since a value of
+ * the store before references was a bare name, how `secrets migrate`
+ * rewrites it.
+ */
+function secretReferenceRefusal(path: string, problem: string): never {
+  throw new ConfigError({
+    code: "invalid_secret_reference",
+    path,
+    hint: `${path} はシークレットの参照を取ります: ${problem} 以前の形 (保存先の名前だけ) で書いたものなら、コマンドラインの「${MIGRATE_SECRETS}」が保存先の項目を ${MIGRATED_NAMESPACE} の名前空間 (devhub://${MIGRATED_NAMESPACE}/<名前>) に移し、この設定を参照に書き換えます。`,
+  });
+}
+
+/** `value` at `path`, which must be a secret reference. */
+function checkSecretReference(path: string, value: string): void {
+  const problem = secretRefProblem(value);
+  if (problem !== undefined) secretReferenceRefusal(path, problem);
+}
+
+/**
+ * Every secret reference the settings name, each with the settings paths
+ * that name it (`claude.api_keys[0]`), in the order of the file's sections:
+ * the one list of who uses what (`devhub --tell secrets refs`). It resolves
+ * nothing.
+ */
+export function secretReferencesOf(
+  config: Pick<
+    Config,
+    | "claude"
+    | "agentProfiles"
+    | "extensions"
+    | "orchestrator"
+    | "secrets"
+    | "ssh"
+  >,
+): { readonly ref: string; readonly paths: readonly string[] }[] {
+  const found = new Map<string, string[]>();
+  const add = (ref: string, path: string) => {
+    found.set(ref, [...(found.get(ref) ?? []), path]);
+  };
+  config.claude.api_keys.forEach((ref, index) =>
+    add(ref, `claude.api_keys[${String(index)}]`),
+  );
+  config.agentProfiles.forEach((profile, index) => {
+    for (const [variable, ref] of Object.entries(profile.secret_env ?? {}))
+      add(ref, `agent_profiles[${String(index)}].secret_env.${variable}`);
+  });
+  for (const [variable, ref] of Object.entries(config.orchestrator.secret_env))
+    add(ref, `orchestrator.secret_env.${variable}`);
+  for (const [name, extension] of Object.entries(config.extensions))
+    for (const [slot, ref] of Object.entries(extension.secrets))
+      add(ref, `extensions.${tomlKey([name])}.secrets.${slot}`);
+  config.secrets.for_agents.forEach((ref, index) =>
+    add(ref, `secrets.for_agents[${String(index)}]`),
+  );
+  for (const { ref, path } of sshReferences(config.ssh.keys)) add(ref, path);
+  return [...found].map(([ref, paths]) => ({ ref, paths }));
+}
 
 export interface ProjectsConfig {
   /**
@@ -883,7 +1019,7 @@ export interface ExtensionConfig {
   /** A release tag; required, there is no "latest". */
   readonly version: string;
   readonly enabled: boolean;
-  /** Slot → a name in DevHub's secret store. */
+  /** Slot → the secret reference that fills it (`model/secretRef.ts`). */
   readonly secrets: Readonly<Record<string, string>>;
   /** `[extensions."o/r".hosts]`: host → the host-sensitive capabilities granted a remote part there. */
   readonly hosts: Readonly<Record<string, readonly string[]>>;
@@ -932,6 +1068,12 @@ export interface Config {
   readonly agents: AgentsConfig;
   /** `[claude]`: the API-key fallback and the API spend the Token Manager shows. */
   readonly claude: ClaudeConfig;
+  /** `[secrets]`: what of DevHub's secrets is shared how (`docs/secrets.md`). */
+  readonly secrets: SecretsConfig;
+  /** `[credentials]`: where logins for the browser come from (`docs/secrets.md`). */
+  readonly credentials: CredentialsConfig;
+  /** `[ssh]`: the SSH keys DevHub uses and the person's agent its own ssh passes through to (`docs/secrets.md`, "SSH"). */
+  readonly ssh: SshConfig;
   readonly agentProfiles: readonly ConfiguredAgentProfile[];
   readonly agentActions: readonly ConfiguredAgentAction[];
 }
@@ -1065,6 +1207,7 @@ export function defaultRuntimes(): RuntimeConfig {
   return {
     shell: DEFAULT_SHELL,
     git: DEFAULT_GIT,
+    op: DEFAULT_OP,
     tmux_socket_name: DEFAULT_TMUX_SOCKET,
     tmux_args: [],
   };
@@ -1210,7 +1353,7 @@ export function defaultConfig(): Config {
     editor: { settings: {}, languages: {}, languageServers: {} },
     extensions: {},
     voice: { enabled: false, model: DEFAULT_VOICE_MODEL },
-    browser: { mode: "off" },
+    browser: { agentAccess: [] },
     web: { enabled: false, host: "127.0.0.1", port: 8787 },
     keybindings: [],
     workspaceSources: defaultWorkspaceSources(),
@@ -1229,6 +1372,9 @@ export function defaultConfig(): Config {
       codex: BUILT_IN_CLI_DEFAULTS.codex,
     },
     claude: DEFAULT_CLAUDE_CONFIG,
+    secrets: DEFAULT_SECRETS_CONFIG,
+    credentials: DEFAULT_CREDENTIALS_CONFIG,
+    ssh: DEFAULT_SSH_CONFIG,
     agentProfiles: defaultAgentProfiles(),
     agentActions: defaultAgentActions(),
   };
@@ -1280,6 +1426,8 @@ export type ValidationCode =
   | "invalid_profile_kind"
   | "invalid_environment_key"
   | "invalid_profile_secret"
+  | "invalid_secret_reference"
+  | "invalid_ssh"
   | "plaintext_secret"
   | "plaintext_mark_in_file"
   | "conflict"
@@ -1296,6 +1444,12 @@ export interface ConfigDiagnostic {
   /** More to say than the code does: where a key refused by name went (`REFUSED_KEYS`). */
   readonly hint?: string;
   readonly location?: SourceLocation;
+  /**
+   * What a read left out for it, when that is wider than `path` (`readConfig`):
+   * the whole `[[agent_profiles]]` element a key of it is wrong in, the whole
+   * list a value of it is wrong in.
+   */
+  readonly entry?: string;
 }
 
 export class ConfigError extends Error {
@@ -1340,6 +1494,12 @@ export function contentRevision(bytes: Buffer | string): ContentRevision {
 export interface LoadedConfig {
   readonly config: Config;
   readonly revision: ContentRevision;
+  /**
+   * The entries of the file `config` leaves out, each with its key and why
+   * (`readConfig`); empty: the file is used whole. They belong to this
+   * revision: they stand while these bytes do.
+   */
+  readonly problems: readonly ConfigDiagnostic[];
 }
 
 export type ReloadOutcome =
@@ -1537,6 +1697,17 @@ export const REFUSED_KEYS: Readonly<Record<string, RefusedKey>> = {
   "agents.default_presentation": {
     removed:
       "エージェントは、種類が GUI を持つかぎり GUI で起動します (`custom` だけがターミナルです)。既定の表示を選ぶ設定はありません。",
+  },
+  // A key is a secret reference in `api_keys` (`docs/secrets.md`).
+  "claude.api_key_secret": {
+    moved: `\`[claude] api_keys\` にシークレットの参照で書きます (1 つのキーは 1 つだけの並び: \`api_keys = ["devhub://${MIGRATED_NAMESPACE}/<名前>"]\`)。コマンドラインの「${MIGRATE_SECRETS}」を実行すると、保存先の項目を \`devhub://${MIGRATED_NAMESPACE}/<名前>\` に移し、この行を \`api_keys\` に書き換えます。`,
+  },
+  "claude.api_key_env": {
+    removed: `DevHub は API キーを環境変数から読みません。キーをコピーして、コマンドラインの「${SAVE_CLIPBOARD_AS_SECRET}」で \`devhub://${MIGRATED_NAMESPACE}/<名前>\` に保存し、\`[claude] api_keys = ["devhub://${MIGRATED_NAMESPACE}/<名前>"]\` に書いてください。`,
+  },
+  // A secret variable is `secret_env`, by reference (`docs/secrets.md`).
+  "agent_profiles.*.secrets": {
+    moved: `変数とシークレットの参照の組 \`secret_env = { VAR = "devhub://${MIGRATED_NAMESPACE}/<名前>" }\` で書きます。コマンドラインの「${MIGRATE_SECRETS}」を実行すると、保存先の項目を \`devhub://${MIGRATED_NAMESPACE}/<名前>\` に移し、\`secrets\` を \`secret_env\` に書き換えます。`,
   },
   "agent_profiles.*.presentation": {
     removed:
@@ -1840,6 +2011,16 @@ function requireTable(value: unknown, path: string): Record<string, unknown> {
   return value;
 }
 
+/** A table of strings at `path`; absent: none. */
+function stringTable(value: unknown, path: string): Record<string, string> {
+  const strings: Record<string, string> = {};
+  for (const [key, entry] of Object.entries(requireTable(value ?? {}, path))) {
+    if (typeof entry !== "string") fail("invalid_type", `${path}.${key}`);
+    strings[key] = entry;
+  }
+  return strings;
+}
+
 function optionalString(
   table: Record<string, unknown>,
   key: string,
@@ -2085,9 +2266,10 @@ function validateExtensions(
     if (!EXTENSION_NAME.test(name)) fail("invalid_extension", path);
     if (extension.version === "" || /\s/u.test(extension.version))
       fail("invalid_extension", `${path}.version`);
-    for (const [slot, secret] of Object.entries(extension.secrets))
-      if (slot === "" || !isSecretName(secret))
-        fail("invalid_extension", `${path}.secrets.${slot}`);
+    for (const [slot, secret] of Object.entries(extension.secrets)) {
+      if (slot === "") fail("invalid_extension", `${path}.secrets`);
+      checkSecretReference(`${path}.secrets.${slot}`, secret);
+    }
     // The keys and capability names (`ipc/extensionManifest.ts`);
     // against the installed manifest, main's `checkHostGrants`.
     const [hostProblem] = parseHostGrants(extension.hosts).problems;
@@ -2212,6 +2394,7 @@ function validateRuntimes(runtimes: RuntimeConfig): void {
   for (const [key, value] of [
     ["shell", runtimes.shell],
     ["git", runtimes.git],
+    ["op", runtimes.op],
   ] as const) {
     if (value.includes("\0")) {
       fail("invalid_string", `runtimes.${key}`);
@@ -2245,24 +2428,41 @@ function validateAppearance(appearance: AppearanceConfig): void {
   if (!isValidFontFamily(appearance.terminalFontFamily)) {
     fail("invalid_font_family", "appearance.terminal_font_family");
   }
-  if (
-    appearance.terminalFontSize < MIN_TERMINAL_FONT_SIZE ||
-    appearance.terminalFontSize > MAX_TERMINAL_FONT_SIZE ||
-    !Number.isFinite(appearance.terminalLineHeight) ||
-    appearance.terminalLineHeight < 1 ||
-    appearance.terminalLineHeight > 2 ||
-    typeof appearance.terminalFontThicken !== "boolean" ||
-    !Number.isFinite(appearance.terminalScrollSensitivity) ||
-    appearance.terminalScrollSensitivity < 0.1 ||
-    appearance.terminalScrollSensitivity > 20 ||
-    !APPEARANCE_MODES.includes(appearance.mode) ||
-    !TITLE_BAR_MODES.includes(appearance.titleBar) ||
-    (appearance.sidebarDensity !== "compact" &&
-      appearance.sidebarDensity !== "comfortable") ||
-    appearance.terminalMargin > MAX_TERMINAL_MARGIN
-  ) {
-    fail("invalid_appearance", "appearance");
-  }
+  // Each by its own key: a read leaves out only the key that is wrong
+  // (`readConfig`), not the whole table with it.
+  const wrong: readonly (readonly [string, boolean])[] = [
+    [
+      "terminal_font_size",
+      appearance.terminalFontSize < MIN_TERMINAL_FONT_SIZE ||
+        appearance.terminalFontSize > MAX_TERMINAL_FONT_SIZE,
+    ],
+    [
+      "terminal_line_height",
+      !Number.isFinite(appearance.terminalLineHeight) ||
+        appearance.terminalLineHeight < 1 ||
+        appearance.terminalLineHeight > 2,
+    ],
+    [
+      "terminal_font_thicken",
+      typeof appearance.terminalFontThicken !== "boolean",
+    ],
+    [
+      "terminal_scroll_sensitivity",
+      !Number.isFinite(appearance.terminalScrollSensitivity) ||
+        appearance.terminalScrollSensitivity < 0.1 ||
+        appearance.terminalScrollSensitivity > 20,
+    ],
+    ["mode", !APPEARANCE_MODES.includes(appearance.mode)],
+    ["title_bar", !TITLE_BAR_MODES.includes(appearance.titleBar)],
+    [
+      "sidebar_density",
+      appearance.sidebarDensity !== "compact" &&
+        appearance.sidebarDensity !== "comfortable",
+    ],
+    ["terminal_margin", appearance.terminalMargin > MAX_TERMINAL_MARGIN],
+  ];
+  for (const [key, isWrong] of wrong)
+    if (isWrong) fail("invalid_appearance", `appearance.${key}`);
   if ("problem" in parseThemeSelection(appearance.theme)) {
     fail("invalid_theme", "appearance.theme");
   }
@@ -2543,17 +2743,32 @@ function validateAgentProfiles(
       const added = plaintextAdded(profile, before);
       if (added !== undefined) fail(added.code, `${prefix}.${added.path}`);
     }
-    for (const [key, secret] of Object.entries(profile.secrets ?? {})) {
-      if (!isEnvironmentName(key)) {
-        fail("invalid_environment_key", `${prefix}.secrets`);
-      }
-      // One variable, one source: a name in both would leave which value
-      // the program sees to the order the two are applied in.
-      if (!isSecretName(secret) || Object.hasOwn(profile.env, key)) {
-        fail("invalid_profile_secret", `${prefix}.secrets.${key}`);
-      }
-    }
+    checkSecretEnv(profile.secret_env ?? {}, profile.env, prefix);
   });
+}
+
+/**
+ * A `secret_env` (`prefix` its table's owner): each name a variable's, each
+ * value a secret reference, and no variable in `env` too — one variable, one
+ * source, or which value the program sees would be left to the order the two
+ * are applied in.
+ */
+function checkSecretEnv(
+  secretEnv: Readonly<Record<string, string>>,
+  env: Readonly<Record<string, string>>,
+  prefix: string,
+): void {
+  for (const [key, ref] of Object.entries(secretEnv)) {
+    if (!isEnvironmentName(key))
+      fail("invalid_environment_key", `${prefix}.secret_env`);
+    checkSecretReference(`${prefix}.secret_env.${key}`, ref);
+    if (Object.hasOwn(env, key))
+      throw new ConfigError({
+        code: "invalid_profile_secret",
+        path: `${prefix}.secret_env.${key}`,
+        hint: `${key} が ${prefix}.env と ${prefix}.secret_env の両方にあります。変数は片方にだけ書いてください: シークレットなら secret_env に参照で、そうでなければ env に。`,
+      });
+  }
 }
 
 /**
@@ -2721,8 +2936,19 @@ export function validateConfig(
   if (resumeMessageProblem(config.agents.resume_after_limit_message)) {
     fail("invalid_resume_message", "agents.resume_after_limit_message");
   }
+  config.claude.api_keys.forEach((ref, index) =>
+    checkSecretReference(`claude.api_keys[${String(index)}]`, ref),
+  );
   const claudeKey = claudeProblem(config.claude);
   if (claudeKey !== undefined) fail("invalid_claude", `claude.${claudeKey}`);
+  validateSecrets(config.secrets);
+  validateCredentials(config.credentials);
+  validateSsh(config.ssh);
+  checkSecretEnv(
+    config.orchestrator.secret_env,
+    config.orchestrator.env,
+    "orchestrator",
+  );
   // Each account is a Claude profile: its own CLAUDE_CONFIG_DIR, its sign-in.
   for (const id of config.claude.accounts) {
     const named = config.agentProfiles.find((profile) => profile.id === id);
@@ -2800,6 +3026,9 @@ const TOP_LEVEL_KEYS = [
   "orchestrator",
   "agents",
   "claude",
+  "secrets",
+  "credentials",
+  "ssh",
   "agent_profiles",
   "agent_actions",
 ] as const;
@@ -2822,28 +3051,110 @@ function claudeKeyIsDefault(key: string, value: unknown): boolean {
   return value === DEFAULT_CLAUDE_CONFIG[key as keyof ClaudeConfig];
 }
 
+/** `[secrets]`: references and sources, each by its own parser. */
+function validateSecrets(secrets: SecretsConfig): void {
+  secrets.for_agents.forEach((ref, index) =>
+    checkSecretReference(`secrets.for_agents[${String(index)}]`, ref),
+  );
+  secrets.remember_until_quit.forEach((source, index) => {
+    const problem = secretSourceProblem(source);
+    if (problem !== undefined)
+      throw new ConfigError({
+        code: "invalid_secret_reference",
+        path: `secrets.remember_until_quit[${String(index)}]`,
+        hint: problem,
+      });
+  });
+}
+
+/** `[ssh]`: `agent` by its rule; `[[ssh.keys]]` each entry by its schema, then by the rules between its keys. */
+function validateSsh(ssh: SshConfig): void {
+  if (ssh.agent !== undefined) {
+    const problem = sshAgentProblem(ssh.agent);
+    if (problem !== undefined)
+      throw new ConfigError({
+        code: "invalid_ssh",
+        path: "ssh.agent",
+        hint: problem,
+      });
+  }
+  ssh.keys.forEach((entry, index) => {
+    const path = `ssh.keys[${String(index)}]`;
+    const checked = checkValue(SSH_KEY_SCHEMA, entry);
+    if ("error" in checked)
+      throw new ConfigError({
+        code: "invalid_ssh",
+        path: `${path}${checked.path ?? ""}`,
+        hint: checked.error,
+      });
+    const problem = sshKeyProblem(entry);
+    if (problem !== undefined)
+      throw new ConfigError({
+        code:
+          problem.at === ".key" || problem.at === ".passphrase"
+            ? "invalid_secret_reference"
+            : "invalid_ssh",
+        path: `${path}${problem.at}`,
+        hint: problem.problem,
+      });
+  });
+}
+
+/** `[ssh]` as the file has it: `agent` a string, each `[[ssh.keys]]` entry by its schema. */
+function sshFromTable(value: unknown): SshConfig {
+  const table = requireTable(value ?? {}, "ssh");
+  checkKeys(table, SSH_CONFIG_KEYS, "ssh");
+  const agent = table["agent"];
+  if (agent !== undefined && typeof agent !== "string")
+    fail("invalid_type", "ssh.agent");
+  const raw = table["keys"];
+  if (raw !== undefined && !Array.isArray(raw))
+    fail("invalid_type", "ssh.keys");
+  return {
+    agent,
+    keys: ((raw ?? []) as unknown[]).map((entry, index) => {
+      const path = `ssh.keys[${String(index)}]`;
+      if (typeof entry === "object" && entry !== null && !Array.isArray(entry))
+        checkKeys(
+          entry as Record<string, unknown>,
+          Object.keys(SSH_KEY_SCHEMA.keys),
+          path,
+        );
+      const checked = checkValue(SSH_KEY_SCHEMA, entry);
+      if ("error" in checked)
+        throw new ConfigError({
+          code: "invalid_ssh",
+          path: `${path}${checked.path ?? ""}`,
+          hint: checked.error,
+        });
+      return checked.value as SshKeyEntry;
+    }),
+  };
+}
+
+/** `[credentials]`: each source by the one parser of sources. */
+function validateCredentials(credentials: CredentialsConfig): void {
+  credentials.sources.forEach((source, index) => {
+    const problem = secretSourceProblem(source);
+    if (problem !== undefined)
+      throw new ConfigError({
+        code: "invalid_secret_reference",
+        path: `credentials.sources[${String(index)}]`,
+        hint: problem,
+      });
+  });
+}
+
 export function claudeProblem(
   claude: ClaudeConfig,
 ): (typeof CLAUDE_CONFIG_KEYS)[number] | undefined {
-  for (const key of ["api_key_env"] as const) {
-    const name = claude[key];
-    if (
-      name !== undefined &&
-      (!isEnvironmentName(name) || name === "ANTHROPIC_API_KEY")
-    )
-      return key;
-  }
-  for (const key of ["api_key_secret"] as const) {
-    const name = claude[key];
-    if (name !== undefined && !isSecretName(name)) return key;
-  }
   const weekly = claude.api_switch_weekly_percent;
   if (!Number.isInteger(weekly) || weekly < 1 || weekly > 100)
     return "api_switch_weekly_percent";
   const limit = claude.api_monthly_limit_usd;
   if (!Number.isFinite(limit) || limit < 0) return "api_monthly_limit_usd";
   if (
-    !claude.api_keys.every(isApiKeyLabel) ||
+    claude.api_keys.some((ref) => secretRefProblem(ref) !== undefined) ||
     new Set(claude.api_keys).size !== claude.api_keys.length
   )
     return "api_keys";
@@ -3136,7 +3447,7 @@ function agentProfileFromTable(
       "command",
       "args",
       "env",
-      "secrets",
+      "secret_env",
       "hidden",
       "description",
       "advisor",
@@ -3163,16 +3474,7 @@ function agentProfileFromTable(
       env[key] = entry;
     }
   }
-  const secrets: Record<string, string> = {};
-  if (table["secrets"] !== undefined) {
-    const secretsTable = requireTable(table["secrets"], `${prefix}.secrets`);
-    for (const [key, entry] of Object.entries(secretsTable)) {
-      if (typeof entry !== "string") {
-        fail("invalid_type", `${prefix}.secrets.${key}`);
-      }
-      secrets[key] = entry;
-    }
-  }
+  const secretEnv = stringTable(table["secret_env"], `${prefix}.secret_env`);
   return {
     id: optionalString(table, "id", prefix, ""),
     display_name: optionalString(table, "display_name", prefix, ""),
@@ -3187,7 +3489,7 @@ function agentProfileFromTable(
         : optionalString(table, "command", prefix, defaultCommandForKind(kind)),
     args: optionalStringArray(table, "args", prefix, []),
     env,
-    ...(Object.keys(secrets).length === 0 ? {} : { secrets }),
+    ...(Object.keys(secretEnv).length === 0 ? {} : { secret_env: secretEnv }),
     ...(optionalBoolean(table, "hidden", prefix, false)
       ? { hidden: true }
       : {}),
@@ -3218,6 +3520,215 @@ export function parseConfigText(input: string): Record<string, unknown> {
           ? { line: error.line, column: error.column }
           : undefined,
     });
+  }
+}
+
+/**
+ * The file's text with `change` made to what it literally says, its
+ * comments and order kept (`updateTomlDocument`): for a rewrite of keys the
+ * settings no longer accept, which `interpretConfig` would refuse
+ * (`secrets migrate`). `change` says whether it changed anything; undefined
+ * when it did not. Throws the `parse` ConfigError when the text is not TOML.
+ */
+export function rewriteConfigText(
+  input: string,
+  change: (document: Record<string, unknown>) => boolean,
+): string | undefined {
+  const document = structuredClone(parseConfigText(input));
+  return change(document)
+    ? updateTomlDocument(input, document as Record<string, TomlValue>)
+    : undefined;
+}
+
+/** One step of a path into a document: a table's key, or an array's index. */
+type Segment = string | number;
+
+/**
+ * What a document says, read entry by entry: the settings from every entry
+ * DevHub can use, and each entry it cannot, with its key and why.
+ */
+export interface ConfigReading {
+  readonly config: Config;
+  readonly problems: readonly ConfigDiagnostic[];
+}
+
+/**
+ * The entries a whole-file diagnostic is about: none. These are not one
+ * entry's fault, so no entry left out makes the file readable (a schema
+ * version this build does not know is refused rather than half-understood).
+ */
+const WHOLE_FILE_CODES: ReadonlySet<ValidationCode> = new Set([
+  "io",
+  "state_unavailable",
+  "invalid_utf8",
+  "parse",
+  "unsupported_version",
+]);
+
+/**
+ * `path` (a diagnostic's: keys joined by `.`, indices as `[n]`, maybe a
+ * remark after it) as the steps into `document` it names, as far as the
+ * document has them, and how much of `path` those steps spell. A key may
+ * hold a dot (an extension's `owner/repo.x`), so each step is the longest
+ * key of the table that the rest of the path starts with. A key the
+ * document does not have (a required one that is missing) ends the walk at
+ * the table that should have held it.
+ */
+function documentSegments(
+  document: unknown,
+  path: string,
+): { readonly segments: Segment[]; readonly spelt: number } {
+  const segments: Segment[] = [];
+  let node = document;
+  let spelt = 0;
+  for (;;) {
+    const rest = path.slice(spelt);
+    if (Array.isArray(node)) {
+      const index = /^\[(\d+)\]/u.exec(rest);
+      const at = index === null ? undefined : Number(index[1]);
+      if (index === null || at === undefined || at >= node.length) break;
+      segments.push(at);
+      node = node[at];
+      spelt += index[0].length;
+      continue;
+    }
+    if (!isPlainObject(node)) break;
+    const dot = spelt > 0 && rest.startsWith(".") ? 1 : 0;
+    const after = rest.slice(dot);
+    const key = Object.keys(node)
+      .filter(
+        (one) =>
+          after === one ||
+          after.startsWith(`${one}.`) ||
+          after.startsWith(`${one}[`) ||
+          after.startsWith(`${one} `),
+      )
+      .sort((a, b) => b.length - a.length)[0];
+    if (key === undefined) break;
+    segments.push(key);
+    node = node[key];
+    spelt += dot + key.length;
+  }
+  return { segments, spelt };
+}
+
+/**
+ * The entry a problem at `segments` costs: an element of an array of tables
+ * (a profile, a workspace source, a key binding) whole, since such an entry
+ * half-read is not the one the person wrote; a list of values whole, for the
+ * same reason; a key of a table itself.
+ */
+function entryOf(document: unknown, segments: readonly Segment[]): Segment[] {
+  let node = document;
+  for (let at = 0; at < segments.length; at += 1) {
+    const step = segments[at] as Segment;
+    if (typeof step === "number")
+      return isPlainObject((node as unknown[])[step])
+        ? segments.slice(0, at + 1)
+        : segments.slice(0, at);
+    node = (node as Record<string, unknown>)[step];
+  }
+  return [...segments];
+}
+
+/**
+ * Read `document` entry by entry: the settings from every entry that
+ * `interpretConfig` takes, each one it does not left out and said, with its
+ * key (in the file's own numbering) and why. The rest still applies: a
+ * misspelt key, a value of the wrong kind or a profile that does not make
+ * sense costs that entry, never the file. Only a problem that is no entry's
+ * (`WHOLE_FILE_CODES`, or one at the document's root) throws, as before.
+ *
+ * One mechanism for every key: the strict reading is asked again without
+ * the entry it refused, until it takes what is left. Each round takes an
+ * entry out, so it ends.
+ */
+export function readConfig(document: Record<string, unknown>): ConfigReading {
+  const rest = structuredClone(document);
+  // Each array's elements' places in the file, once one is taken out.
+  const places = new WeakMap<unknown[], number[]>();
+  const problems: ConfigDiagnostic[] = [];
+  /** `segments` of `rest` as the file spells and numbers them. */
+  const inFile = (segments: readonly Segment[]): string => {
+    let node: unknown = rest;
+    let text = "";
+    for (const step of segments) {
+      if (typeof step === "number") {
+        const array = node as unknown[];
+        text += `[${String(places.get(array)?.[step] ?? step)}]`;
+        node = array[step];
+      } else {
+        text += text === "" ? step : `.${step}`;
+        node = (node as Record<string, unknown>)[step];
+      }
+    }
+    return text;
+  };
+  const leaveOut = (segments: readonly Segment[]): void => {
+    let parent: unknown = rest;
+    for (const step of segments.slice(0, -1))
+      parent = (parent as Record<Segment, unknown>)[step];
+    const last = segments[segments.length - 1] as Segment;
+    if (Array.isArray(parent) && typeof last === "number") {
+      const order = places.get(parent) ?? parent.map((_, index) => index);
+      order.splice(last, 1);
+      places.set(parent, order);
+      parent.splice(last, 1);
+    } else delete (parent as Record<string, unknown>)[last as string];
+  };
+  for (;;) {
+    let error: ConfigError;
+    try {
+      return { config: interpretConfig(rest), problems };
+    } catch (caught) {
+      if (!(caught instanceof ConfigError)) throw caught;
+      error = caught;
+    }
+    const { diagnostic } = error;
+    if (diagnostic.code === "retired_key") {
+      // Every retired key at once, said once, as the strict reading says
+      // them. Only the key: it does nothing now, so what holds it (a
+      // profile) is as the person meant without it. A key is never an
+      // array's element, so taking one out moves no other.
+      const found = refusedKeysIn(rest);
+      if (found.length === 0) throw error;
+      problems.push(diagnostic);
+      for (const one of found) {
+        const segments: Segment[] = [];
+        let node: unknown = rest;
+        for (const step of one.segments) {
+          const next: Segment = Array.isArray(node) ? Number(step) : step;
+          segments.push(next);
+          node = (node as Record<Segment, unknown>)[next];
+        }
+        leaveOut(segments);
+      }
+      continue;
+    }
+    if (WHOLE_FILE_CODES.has(diagnostic.code) || diagnostic.path === undefined)
+      throw error;
+    const named = documentSegments(rest, diagnostic.path);
+    const entry = entryOf(rest, named.segments);
+    if (entry.length === 0) throw error;
+    // In the file's numbering: an element taken out before does not move
+    // what is said of a later one.
+    const path = inFile(named.segments) + diagnostic.path.slice(named.spelt);
+    const left = inFile(entry);
+    // A key left out that its table cannot do without (a profile's `kind`,
+    // an extension's `version`) comes back as missing: one problem still,
+    // the first, which now costs the table.
+    const earlier = problems.findIndex(
+      (one) => one.path === path && one.code !== "retired_key",
+    );
+    const said = earlier < 0 ? undefined : problems[earlier];
+    if (said !== undefined) problems[earlier] = { ...said, entry: left };
+    else
+      problems.push({
+        ...diagnostic,
+        path,
+        ...(left === path ? {} : { entry: left }),
+      });
+    leaveOut(entry);
   }
 }
 
@@ -3367,7 +3878,7 @@ export function interpretConfig(document: unknown): Config {
   const runtimesTable = requireTable(table["runtimes"] ?? {}, "runtimes");
   checkKeys(
     runtimesTable,
-    ["shell", "git", "tmux_socket_name", "tmux_args"],
+    ["shell", "git", "op", "tmux_socket_name", "tmux_args"],
     "runtimes",
   );
 
@@ -3431,12 +3942,6 @@ export function interpretConfig(document: unknown): Config {
 
   const claudeTable = requireTable(table["claude"] ?? {}, "claude");
   checkKeys(claudeTable, CLAUDE_CONFIG_KEYS, "claude");
-  const claudeText = (key: string): string | undefined => {
-    const value = claudeTable[key];
-    if (value !== undefined && typeof value !== "string")
-      fail("invalid_type", `claude.${key}`);
-    return value as string | undefined;
-  };
   const claudeList = (key: string): readonly string[] => {
     const value = claudeTable[key] ?? [];
     if (
@@ -3471,18 +3976,59 @@ export function interpretConfig(document: unknown): Config {
       "claude",
       true,
     ),
-    api_key_secret: claudeText("api_key_secret"),
-    api_key_env: claudeText("api_key_env"),
     api_monthly_limit_usd: claudeLimit as number,
     accounts: claudeList("accounts"),
     api_keys: claudeList("api_keys"),
   };
 
+  const secretsTable = requireTable(table["secrets"] ?? {}, "secrets");
+  checkKeys(secretsTable, SECRETS_CONFIG_KEYS, "secrets");
+  const secretsAccess = optionalStringArray(
+    secretsTable,
+    "agent_access",
+    "secrets",
+    [],
+  );
+  if (!secretsAccess.every(isProgramGrant)) {
+    fail("invalid_type", "secrets.agent_access");
+  }
+  const secrets: SecretsConfig = {
+    for_agents: optionalStringArray(secretsTable, "for_agents", "secrets", []),
+    remember_until_quit: optionalStringArray(
+      secretsTable,
+      "remember_until_quit",
+      "secrets",
+      [],
+    ),
+    agent_access: grantsOf(secretsAccess as ProgramGrant[]),
+  };
+
+  const credentialsTable = requireTable(
+    table["credentials"] ?? {},
+    "credentials",
+  );
+  checkKeys(credentialsTable, CREDENTIALS_CONFIG_KEYS, "credentials");
+  const credentials: CredentialsConfig = {
+    sources: optionalStringArray(
+      credentialsTable,
+      "sources",
+      "credentials",
+      DEFAULT_CREDENTIALS_CONFIG.sources,
+    ),
+  };
+
+  const ssh = sshFromTable(table["ssh"]);
+
   const browserTable = requireTable(table["browser"] ?? {}, "browser");
-  checkKeys(browserTable, ["mode"], "browser");
-  const browserMode = optionalString(browserTable, "mode", "browser", "off");
-  if (!(BROWSER_MODE_IDS as readonly string[]).includes(browserMode)) {
-    fail("invalid_type", "browser.mode");
+  checkKeys(browserTable, ["agent_access"], "browser");
+  const browserAccess = optionalStringArray(
+    browserTable,
+    "agent_access",
+    "browser",
+    [],
+  );
+  if (!browserAccess.every(isBrowserGrant)) {
+    fail("invalid_type", "browser.agent_access");
   }
   const voiceTable = requireTable(table["voice"] ?? {}, "voice");
   checkKeys(voiceTable, ["enabled", "model"], "voice");
@@ -3551,6 +4097,7 @@ export function interpretConfig(document: unknown): Config {
     runtimes: {
       shell: optionalString(runtimesTable, "shell", "runtimes", DEFAULT_SHELL),
       git: optionalString(runtimesTable, "git", "runtimes", DEFAULT_GIT),
+      op: optionalString(runtimesTable, "op", "runtimes", DEFAULT_OP),
       tmux_socket_name: optionalString(
         runtimesTable,
         "tmux_socket_name",
@@ -3645,7 +4192,7 @@ export function interpretConfig(document: unknown): Config {
       enabled: optionalBoolean(voiceTable, "enabled", "voice", false),
       model: voiceModel as VoiceModelId,
     },
-    browser: { mode: browserMode as BrowserMode },
+    browser: { agentAccess: grantsOf(browserAccess as BrowserGrant[]) },
     keybindings,
     scratch: {
       daily: optionalString(
@@ -3660,19 +4207,11 @@ export function interpretConfig(document: unknown): Config {
       root: orchestratorText("root") ?? DEFAULT_ORCHESTRATOR.root,
       model: orchestratorText("model"),
       effort: orchestratorText("effort"),
-      env: (() => {
-        const table = requireTable(
-          orchestratorTable["env"] ?? {},
-          "orchestrator.env",
-        );
-        const env: Record<string, string> = {};
-        for (const [key, value] of Object.entries(table)) {
-          if (typeof value !== "string")
-            fail("invalid_type", `orchestrator.env.${key}`);
-          env[key] = value;
-        }
-        return env;
-      })(),
+      env: stringTable(orchestratorTable["env"], "orchestrator.env"),
+      secret_env: stringTable(
+        orchestratorTable["secret_env"],
+        "orchestrator.secret_env",
+      ),
       event_prompt:
         orchestratorText("event_prompt") ?? DEFAULT_ORCHESTRATOR.event_prompt,
       init_prompt: orchestratorText("init_prompt"),
@@ -3890,6 +4429,9 @@ export function interpretConfig(document: unknown): Config {
       codex: cliStart("codex"),
     },
     claude,
+    secrets,
+    credentials,
+    ssh,
     workspaceSources:
       rawSources === undefined
         ? defaults.workspaceSources
@@ -3965,6 +4507,7 @@ export function configDocument(config: Config): Record<string, TomlValue> {
     runtimes: {
       shell: config.runtimes.shell,
       git: config.runtimes.git,
+      op: config.runtimes.op,
       tmux_socket_name: config.runtimes.tmux_socket_name,
       tmux_args: [...config.runtimes.tmux_args],
     },
@@ -4071,7 +4614,7 @@ export function configDocument(config: Config): Record<string, TomlValue> {
       model: config.voice.model,
     },
     browser: {
-      mode: config.browser.mode,
+      agent_access: [...config.browser.agentAccess],
     },
     web: {
       enabled: config.web.enabled,
@@ -4118,6 +4661,51 @@ export function configDocument(config: Config): Record<string, TomlValue> {
               ]),
           ),
         }),
+    // Absent while every list is empty.
+    ...(config.secrets.for_agents.length === 0 &&
+    config.secrets.remember_until_quit.length === 0 &&
+    config.secrets.agent_access.length === 0
+      ? {}
+      : {
+          secrets: {
+            ...(config.secrets.for_agents.length === 0
+              ? {}
+              : { for_agents: [...config.secrets.for_agents] }),
+            ...(config.secrets.remember_until_quit.length === 0
+              ? {}
+              : {
+                  remember_until_quit: [...config.secrets.remember_until_quit],
+                }),
+            ...(config.secrets.agent_access.length === 0
+              ? {}
+              : { agent_access: [...config.secrets.agent_access] }),
+          },
+        }),
+    // Absent while it is the default.
+    ...(config.credentials.sources.join("\n") ===
+    DEFAULT_CREDENTIALS_CONFIG.sources.join("\n")
+      ? {}
+      : { credentials: { sources: [...config.credentials.sources] } }),
+    // Absent while nothing is set.
+    ...(config.ssh.keys.length === 0 && config.ssh.agent === undefined
+      ? {}
+      : {
+          ssh: {
+            ...(config.ssh.agent === undefined
+              ? {}
+              : { agent: config.ssh.agent }),
+            ...(config.ssh.keys.length === 0
+              ? {}
+              : {
+                  keys: config.ssh.keys.map((entry) => ({
+                    ...entry,
+                    ...(entry.hosts === undefined
+                      ? {}
+                      : { hosts: [...entry.hosts] }),
+                  })),
+                }),
+          },
+        }),
     agent_actions: agentActionsToTable(config.agentActions),
     agent_profiles: config.agentProfiles.map((profile) => ({
       id: profile.id,
@@ -4126,10 +4714,10 @@ export function configDocument(config: Config): Record<string, TomlValue> {
       command: profile.command,
       args: [...profile.args],
       env: { ...profile.env },
-      ...(profile.secrets === undefined ||
-      Object.keys(profile.secrets).length === 0
+      ...(profile.secret_env === undefined ||
+      Object.keys(profile.secret_env).length === 0
         ? {}
-        : { secrets: { ...profile.secrets } }),
+        : { secret_env: { ...profile.secret_env } }),
       ...(profile.hidden === true ? { hidden: true } : {}),
       ...(profile.description === undefined
         ? {}
@@ -4158,6 +4746,23 @@ export function configOntoDocument(source: string, config: Config): string {
 }
 
 // -------------------------------------------------------------------- store
+
+/**
+ * `loaded`, if it is the whole file; refused otherwise. A write is the
+ * document the settings say and nothing else (`tomlDocument.ts`), so one made
+ * over a file with entries left out would take those entries out of the
+ * file, or put defaults in their place, for good: the damage a read that
+ * leaves them out exists to avoid. The refusal names the first and says
+ * what to do.
+ */
+function whole(loaded: LoadedConfig): LoadedConfig {
+  const [first, ...more] = loaded.problems;
+  if (first === undefined) return loaded;
+  throw new ConfigError({
+    ...first,
+    hint: `${first.hint === undefined ? "" : `${first.hint}${/[。.]$/u.test(first.hint) ? "" : "。"}`}DevHub は${more.length === 0 ? "この項目" : `この項目を含む ${String(more.length + 1)} か所`}を読み取れないまま使わずにいるため、${CONFIG_FILE_NAME} への書き込みはしません（書くとその項目が消えます）。${CONFIG_FILE_NAME} で直すか消してから、もう一度してください。`,
+  });
+}
 
 function ioError(error: unknown): ConfigError {
   if (
@@ -4236,6 +4841,15 @@ export class ConfigStore {
       ) {
         throw error;
       }
+      // A link whose target is not there (a dotfiles folder not mounted
+      // yet) is a file that cannot be read now, not a first launch: writing
+      // the defaults would put a file in the link's place for good.
+      if (await this.isLink())
+        throw new ConfigError({
+          code: "io",
+          path: "ENOENT",
+          hint: "リンク先のファイルがないため読み取れませんでした。リンクは書き換えません。リンク先が読めるようになったら、設定ウィンドウの再読み込みか DevHub の再起動で読み込みます。",
+        });
       // No file yet. Write the defaults down, so that the first thing a person
       // opens is a document stating what DevHub is actually doing.
       text = renderTomlDocument(configDocument(defaultConfig()));
@@ -4286,6 +4900,17 @@ export class ConfigStore {
   }
 
   /**
+   * Refuse, as a save would, while what the settings are written over is
+   * not the whole file: a file that does not read now, or entries of it
+   * DevHub leaves out. For what acts before it saves (a socket move).
+   */
+  checkWritable(): void {
+    if (this.diagnostic !== undefined) throw new ConfigError(this.diagnostic);
+    const active = this.active;
+    if (active !== undefined) whole(active);
+  }
+
+  /**
    * Write a whole configuration down.
    *
    * Written over the document that is there, not in place of it: the file keeps
@@ -4301,14 +4926,15 @@ export class ConfigStore {
     if (actual !== expectedRevision) {
       throw new ConfigError({ code: "conflict" }, expectedRevision, actual);
     }
-    // The revision is one that loaded, so this text decodes.
-    const written = this.decode(text).config;
+    // The revision is one that loaded, so this text decodes; but only a file
+    // read whole is written over (`whole`).
+    const written = whole(this.decode(text)).config;
     // A key of the file the Settings window was sent as a mark is the
     // file's value again; one it was not, the save refuses.
     const unmasked = unmaskConfig(config, written);
     validateConfig(unmasked, "save", written);
     const output = updateTomlDocument(text, configDocument(unmasked));
-    const loaded = this.decode(output);
+    const loaded = whole(this.decode(output));
     await this.atomicWrite(output, actual);
     this.active = loaded;
     this.diagnostic = undefined;
@@ -4350,11 +4976,20 @@ export class ConfigStore {
   }
 
   private decode(text: string): LoadedConfig {
-    const document = parseConfigText(text);
+    const reading = readConfig(parseConfigText(text));
     return {
-      config: interpretConfig(document),
+      config: reading.config,
       revision: contentRevision(text),
+      problems: reading.problems,
     };
+  }
+
+  /** Whether the file is a symbolic link (whatever its target). */
+  private async isLink(): Promise<boolean> {
+    return lstat(this.paths.file).then(
+      (stats) => stats.isSymbolicLink(),
+      () => false,
+    );
   }
 
   /**
@@ -4416,29 +5051,47 @@ export class ConfigStore {
  */
 
 export interface SettingsCheck {
-  /** The file loads: DevHub would adopt it. */
+  /** The file loads whole: DevHub would adopt every entry of it. */
   readonly ok: boolean;
-  /** Why it would be refused, when it would: the code, the key, the line. */
+  /**
+   * Why the file would not be read at all, when it would not: the code, the
+   * line. DevHub then keeps the settings it runs on.
+   */
   readonly problem?: string;
+  /**
+   * The entries DevHub would leave out, each with its code and key; the
+   * rest of the file it would adopt.
+   */
+  readonly leftOut?: readonly string[];
 }
 
 export function checkSettingsText(text: string): SettingsCheck {
+  let reading: ConfigReading;
   try {
-    interpretConfig(parseConfigText(text));
+    reading = readConfig(parseConfigText(text));
   } catch (error) {
-    return { ok: false, problem: problemText(error) };
+    return {
+      ok: false,
+      problem:
+        error instanceof ConfigError
+          ? diagnosticText(error.diagnostic)
+          : String(error),
+    };
   }
-  return { ok: true };
+  return reading.problems.length === 0
+    ? { ok: true }
+    : { ok: false, leftOut: reading.problems.map(diagnosticText) };
 }
 
-function problemText(error: unknown): string {
-  if (!(error instanceof ConfigError)) return String(error);
-  const { code, path, hint, location } = error.diagnostic;
+/** A diagnostic as the check prints it: the code, the key (and what was left out for it), the line. */
+export function diagnosticText(diagnostic: ConfigDiagnostic): string {
+  const { code, path, hint, location, entry } = diagnostic;
   return [
     code,
     ...(path === undefined
       ? []
       : [`(${path})${hint === undefined ? "" : `: ${hint}`}`]),
+    ...(entry === undefined ? [] : [`[${entry} ごと使わない]`]),
     ...(location === undefined
       ? []
       : [`(${String(location.line)} 行目、${String(location.column)} 列目)`]),
@@ -4450,9 +5103,10 @@ export function settingsCheckMessage(
   file: string,
   check: SettingsCheck,
 ): string {
-  return check.ok
-    ? `${file}: OK。DevHub はこのまま読み込めます。`
-    : `${file}: 読み込めません: ${check.problem ?? "理由不明"}\nDevHub は最後に読み込めた設定で動き続けます。`;
+  if (check.ok) return `${file}: OK。DevHub はこのまま読み込めます。`;
+  if (check.leftOut !== undefined)
+    return `${file}: 次の項目は読み込めないため使いません。ほかの設定はそのまま読み込みます:\n${check.leftOut.map((one) => `- ${one}`).join("\n")}`;
+  return `${file}: 読み込めません: ${check.problem ?? "理由不明"}\nDevHub は最後に読み込めた設定 (この起動でまだなければデフォルト) で動き続けます。ファイルは書き換えません。`;
 }
 
 /** Re-exported so `writeFile` stays a single import for callers that need it. */

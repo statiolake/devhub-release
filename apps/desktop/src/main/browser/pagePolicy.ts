@@ -4,7 +4,9 @@
  * is a view of main's (`tabViews.ts`); a popup with features is a window.
  *
  * - Its preferences are DevHub's (`guestPreferences`): sandboxed,
- *   isolated, no Node, no preload, never focused by its own navigation.
+ *   isolated, no Node, never focused by its own navigation, and one
+ *   preload of DevHub's, which gives the page back Chromium's own `prompt`
+ *   and nothing else (`preload/tabPage.ts`).
  * - A popup with features — `window.open(url, name, "width=…")`, the shape
  *   an OAuth sign-in takes — opens in a small window of its own over
  *   DevHub's, which keeps `window.opener`; every other open is a new tab
@@ -12,14 +14,17 @@
  */
 
 /**
- * The preferences a tab's page is given (`tabViews.ts`). Throttled in the background as the platform does it, but not
+ * The preferences a tab's page is given (`tabViews.ts`), with `preload`
+ * the path of DevHub's tab preload (`preload/tabPage.ts`, built into
+ * `out/preload/tabPage.js`). Throttled in the background as the platform does it, but not
  * while an Agent works on it (`agentHold.ts`): that page is a page in front,
  * whatever the window and the tab. A popup's
  * window is given the same, and is focused as a window is when it opens,
  * unless an Agent's act opened it (`popupWindowOptions`).
  */
-export function guestPreferences(): Electron.WebPreferences {
+export function guestPreferences(preload: string): Electron.WebPreferences {
 	return {
+		preload,
 		sandbox: true,
 		contextIsolation: true,
 		nodeIntegration: false,
@@ -65,7 +70,8 @@ export function popupDisposition(
 
 /**
  * The window a popup with features opens in: small, over DevHub's, in the
- * opener's session (Electron keeps it for a popup), with a tab's preferences.
+ * opener's session (Electron keeps it for a popup), with a tab's preferences
+ * (`preferences`, `guestPreferences`).
  * One an Agent's act opened is not shown here: a window shown is a window
  * focused, which ends whatever the person was typing in DevHub's window
  * (#335). Its opener shows it without the focus (`showInactive`) once made.
@@ -74,6 +80,7 @@ export function popupWindowOptions(
 	parent: Electron.BaseWindow | undefined,
 	features: string,
 	byAgent: boolean,
+	preferences: Electron.WebPreferences,
 ): Electron.BrowserWindowConstructorOptions {
 	const size = (name: string, fallback: number): number => {
 		const match = new RegExp(`(?:^|,)\\s*${name}\\s*=\\s*(\\d+)`, "u").exec(
@@ -88,6 +95,6 @@ export function popupWindowOptions(
 		...(parent === undefined ? {} : { parent }),
 		show: !byAgent,
 		autoHideMenuBar: true,
-		webPreferences: guestPreferences(),
+		webPreferences: preferences,
 	};
 }

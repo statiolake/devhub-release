@@ -1,13 +1,13 @@
 /** The tree shown again (`tree.ts`, "What it shows, kept"): revealed to the open file, else as it was left. */
 
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import type {
   ContextMenuRequestWire,
   EditorFileTreeViewWire,
   EditorListingWire,
   EditorTreeOpWire,
 } from "../../../ipc/contract";
-import { setPersonBindings } from "../personKeymap";
+import { forgetPersonBindings, setPersonBindings } from "../personKeymap";
 import { addBuffer } from "../../session/buffers";
 import { withFilesBuffer } from "../../session/fileTree";
 import {
@@ -289,6 +289,10 @@ describe("two windows on the one tree", () => {
     expect(p.tree.open).toBe(true);
   });
 });
+
+// The table "the file operations" set (at collection) is put away after the
+// file: the files run after this one in its worker read their own.
+afterAll(forgetPersonBindings);
 
 describe("the file operations", () => {
   const keys = (p: ReturnType<typeof page>, ...typed: string[]) => {

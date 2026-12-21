@@ -157,6 +157,10 @@ interface AskOf {
 	readonly later?: Promise<readonly AskRow[]>;
 	/** Its rows' sessions are previewed (`PaneQuestion.sessionPreview`). */
 	readonly sessionPreview?: boolean;
+	/** Not answered by `pane answer`: what it says instead (`PersonQuestion.cliRefusal`). */
+	readonly cliRefusal?: string;
+	/** How long it waits; `ASK_TIMEOUT_MS` when not said. */
+	readonly timeoutMs?: number;
 }
 
 class Declined extends Error {
@@ -325,6 +329,15 @@ export interface PersonQuestion {
 	readonly question: string;
 	/** Its rows, each with the word that answers it from the CLI. */
 	readonly rows: readonly (PaneQuestionRow & { readonly word: string })[];
+	/**
+	 * Set for a question `pane answer` must not answer — the approval of a
+	 * secret's fill, which any shell of the person's user could otherwise
+	 * give for itself (`secrets/credentials.ts`): what `pane answer` says
+	 * instead, and `pane asks` shows in place of its words.
+	 */
+	readonly cliRefusal?: string;
+	/** How long it waits for the person; `ASK_TIMEOUT_MS` when not said. */
+	readonly timeoutMs?: number;
 }
 
 /** A question waiting for the person (`pane asks`). */
@@ -339,6 +352,8 @@ export interface PendingAsk {
 	readonly words: readonly string[];
 	/** ms since the epoch. */
 	readonly since: number;
+	/** Not answered by `pane answer`: how it is answered instead. */
+	readonly cliRefusal?: string;
 }
 
 interface Waiting extends PendingAsk {
@@ -1115,6 +1130,8 @@ export class PaneService {
 				title: ask.title,
 				question: ask.question,
 				rows: ask.rows,
+				...(ask.cliRefusal === undefined ? {} : { cliRefusal: ask.cliRefusal }),
+				...(ask.timeoutMs === undefined ? {} : { timeoutMs: ask.timeoutMs }),
 			},
 		);
 	}
@@ -1168,6 +1185,7 @@ export class PaneService {
 			what: ask.what,
 			words,
 			since: this.clock.now(),
+			...(ask.cliRefusal === undefined ? {} : { cliRefusal: ask.cliRefusal }),
 			settle: (answer) => {
 				if (done) return;
 				done = true;
@@ -1180,7 +1198,7 @@ export class PaneService {
 			waiting.settle(undefined);
 		};
 		caller.gone?.addEventListener("abort", onGone);
-		const timer = this.clock.sleep(ASK_TIMEOUT_MS).then(() => {
+		const timer = this.clock.sleep(ask.timeoutMs ?? ASK_TIMEOUT_MS).then(() => {
 			waiting.settle(undefined);
 		});
 		void timer;
@@ -1729,6 +1747,7 @@ export class PaneService {
 			throw new Error(
 				`待っている質問 ${request.ask} はありません (pane asks で一覧できます)。`,
 			);
+		if (waiting.cliRefusal !== undefined) throw new Error(waiting.cliRefusal);
 		if (!waiting.words.includes(request.answer))
 			throw new Error(
 				`${request.answer} は ${request.ask} の答えではありません。答えは ${waiting.words.join(", ")} です。`,
@@ -2172,7 +2191,7 @@ function asksAnswer(asks: readonly PendingAsk[]): PaneAnswer {
 				: asks
 						.map(
 							(ask) =>
-								`${ask.id}  ${ask.who} → ${ask.pane}: ${ask.what}  (pane answer ${ask.id} ${ask.words.join("|")})`,
+								`${ask.id}  ${ask.who} → ${ask.pane}: ${ask.what}  (${ask.cliRefusal ?? `pane answer ${ask.id} ${ask.words.join("|")}`})`,
 						)
 						.join("\n"),
 		data: { asks },

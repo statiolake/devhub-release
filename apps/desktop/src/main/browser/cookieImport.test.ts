@@ -1,23 +1,33 @@
 /**
  * The import, end to end over its ports: the person's two choices, only
- * the chosen sites decrypted and set, and one notice saying what came in,
- * what did not and why — and what Agents at Full may do with it.
+ * the chosen sites' chosen kinds decrypted and set — cookies into the
+ * profile, saved passwords into DevHub's login entries — and one notice
+ * saying, each kind apart, what came in, what did not and why, and what
+ * Agents may do with it.
  */
 
 import { createCipheriv } from "node:crypto";
-import { describe, expect, it } from "vitest";
-import type { CookieSiteRow } from "../../model/cookieSites.js";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { CookieSiteRow, ImportChoice } from "../../model/cookieSites.js";
 import {
 	CHROMIUM_BROWSERS,
 	type ChromiumProfile,
 	type StoredCookie,
+	type StoredLogin,
 } from "./chromiumStore.js";
+import { saveImportedLogins } from "../secrets/loginImport.js";
+import { LoginBook } from "../secrets/logins.js";
+import type { DevhubRef } from "../../model/secretRef.js";
 import { chromiumKey, LINUX_ITERATIONS } from "./cookieCrypto.js";
 import {
 	type CookieImportPorts,
 	expirationSeconds,
 	type ImportNotice,
-	importBrowserCookies,
+	importFromBrowser,
+	loginCandidates,
 	setDetails,
 } from "./cookieImport.js";
 import { KeyUnavailable } from "./cookieKeys.js";
@@ -54,44 +64,105 @@ function cookie(over: Partial<StoredCookie>): StoredCookie {
 	};
 }
 
+function login(over: Partial<StoredLogin>): StoredLogin {
+	return {
+		signonRealm: "https://github.com/",
+		originUrl: "https://github.com/login",
+		username: "alice@example.test",
+		encrypted: v10("pa55-github"),
+		...over,
+	};
+}
+
 const profile: ChromiumProfile = {
 	browser: CHROMIUM_BROWSERS[0]!,
 	directory: "Default",
 	name: "仕事",
 	cookies: "/store/Cookies",
+	logins: [],
 };
+
+let state = "";
+beforeEach(() => {
+	state = mkdtempSync(join(tmpdir(), "devhub-import-test-"));
+});
+afterEach(() => {
+	rmSync(state, { recursive: true, force: true });
+});
+
+/** DevHub's store, in memory: what was set where. */
+function memoryStore(): {
+	values: Map<string, string>;
+	set(ref: DevhubRef, value: string): Promise<void>;
+	list(namespace?: string): Promise<readonly DevhubRef[]>;
+} {
+	const values = new Map<string, string>();
+	const refs = new Map<string, DevhubRef>();
+	return {
+		values,
+		set: async (ref, value) => {
+			values.set(ref.uri, value);
+			refs.set(ref.uri, ref);
+		},
+		list: async (namespace) =>
+			[...refs.values()].filter(
+				(ref) => namespace === undefined || ref.namespace === namespace,
+			),
+	};
+}
 
 function ports(
 	cookies: readonly StoredCookie[],
-	answer: (rows: readonly CookieSiteRow[]) => readonly string[] | undefined,
+	/** The sites chosen: a list is each kind those sites have, as the sheet starts. */
+	answer: (
+		rows: readonly CookieSiteRow[],
+	) => readonly string[] | ImportChoice | undefined,
 	more: Partial<CookieImportPorts> = {},
+	stores: Readonly<Record<string, readonly StoredLogin[]>> = {},
 ): {
 	ports: CookieImportPorts;
 	set: Electron.CookiesSetDetails[];
 	said: ImportNotice[];
 	offered: (readonly CookieSiteRow[])[];
+	book: LoginBook;
+	store: ReturnType<typeof memoryStore>;
 } {
 	const set: Electron.CookiesSetDetails[] = [];
 	const said: ImportNotice[] = [];
 	const offered: (readonly CookieSiteRow[])[] = [];
+	const book = new LoginBook(join(state, "logins.json"));
+	const store = memoryStore();
+	const files = Object.keys(stores);
 	return {
 		set,
 		said,
 		offered,
+		book,
+		store,
 		ports: {
 			platform: "linux",
-			profiles: async () => [profile],
+			profiles: async () => [{ ...profile, logins: files }],
 			chooseProfile: async (profiles) => profiles[0],
 			readStore: async () => ({ metaVersion: 23, cookies }),
-			chooseSites: async (_source, rows) => {
+			readLogins: async (file) => stores[file] ?? [],
+			chooseSites: async ({ rows }) => {
 				offered.push(rows);
-				return answer(rows);
+				const sites = answer(rows);
+				if (sites === undefined || "cookies" in sites) return sites;
+				const has = (kind: "cookies" | "passwords") =>
+					rows
+						.filter((row) => sites.includes(row.site) && row[kind] > 0)
+						.map((row) => row.site);
+				return { cookies: has("cookies"), passwords: has("passwords") };
 			},
 			keys: async () => ({ keys: { v10: [peanuts], v11: [] } }),
 			setCookie: async (details) => {
 				set.push(details);
 			},
 			flush: async () => undefined,
+			saveLogins: (namespace, logins, hint) =>
+				saveImportedLogins(book, store, namespace, logins, hint),
+			credentialSources: () => ["devhub://web"],
 			nowSeconds: () => NOW,
 			say: (notice) => {
 				said.push(notice);
@@ -124,11 +195,11 @@ describe("an import", () => {
 					.filter((row) => row.sensitive === undefined)
 					.map((row) => row.site),
 		);
-		await importBrowserCookies(p);
+		await importFromBrowser(p);
 		expect(offered[0]).toEqual([
-			{ site: "example.com", cookies: 1 },
-			{ site: "github.com", cookies: 1 },
-			{ site: "google.com", cookies: 1, sensitive: "identity" },
+			{ site: "example.com", cookies: 1, passwords: 0 },
+			{ site: "github.com", cookies: 1, passwords: 0 },
+			{ site: "google.com", cookies: 1, passwords: 0, sensitive: "identity" },
 		]);
 		expect(
 			set.map((details) => [details.url, details.name, details.value]),
@@ -139,9 +210,9 @@ describe("an import", () => {
 		expect(said).toHaveLength(1);
 		expect(said[0]!.level).toBe("info");
 		expect(said[0]!.summary).toBe(
-			"Google Chrome（仕事） から 2 サイトの Cookie 2 件を取り込みました。",
+			"Google Chrome（仕事） から Cookie 2 件（2 サイト）を取り込みました。",
 		);
-		expect(said[0]!.detail).toContain("Full");
+		expect(said[0]!.detail).toContain("フルセッション");
 		// No value anywhere in what is said.
 		expect(JSON.stringify(said)).not.toContain("s3cret");
 	});
@@ -159,10 +230,10 @@ describe("an import", () => {
 			],
 			(rows) => rows.map((row) => row.site),
 		);
-		await importBrowserCookies(p);
+		await importFromBrowser(p);
 		expect(set.map((details) => details.name)).toEqual(["kept"]);
 		expect(said[0]!.detail).toMatch(
-			/期限切れの 1 件と.*Partitioned.*1 件は取り込んでいません/u,
+			/Cookie のうち期限切れの 1 件と.*Partitioned.*1 件は取り込んでいません/u,
 		);
 	});
 
@@ -187,10 +258,10 @@ describe("an import", () => {
 				}),
 			},
 		);
-		await importBrowserCookies(p);
+		await importFromBrowser(p);
 		expect(said[0]!.level).toBe("error");
 		expect(said[0]!.summary).toContain("一部は取り込めませんでした");
-		expect(said[0]!.detail).toContain("1 件は復号できませんでした");
+		expect(said[0]!.detail).toContain("Cookie 1 件は復号できませんでした");
 		expect(said[0]!.detail).toContain(
 			"secret-tool がインストールされていません",
 		);
@@ -198,7 +269,7 @@ describe("an import", () => {
 
 	it("does nothing when the person cancels either question", async () => {
 		const cancelled = ports([cookie({})], () => undefined);
-		await importBrowserCookies(cancelled.ports);
+		await importFromBrowser(cancelled.ports);
 		expect(cancelled.set).toEqual([]);
 		expect(cancelled.said).toEqual([]);
 		const noProfile = ports(
@@ -208,7 +279,7 @@ describe("an import", () => {
 				chooseProfile: async () => undefined,
 			},
 		);
-		await importBrowserCookies(noProfile.ports);
+		await importFromBrowser(noProfile.ports);
 		expect(noProfile.offered).toEqual([]);
 	});
 
@@ -220,7 +291,7 @@ describe("an import", () => {
 				);
 			},
 		});
-		await importBrowserCookies(refused.ports);
+		await importFromBrowser(refused.ports);
 		expect(refused.set).toEqual([]);
 		expect(refused.said[0]).toEqual({
 			level: "error",
@@ -228,10 +299,227 @@ describe("an import", () => {
 			detail: "キーチェーンの「Chrome Safe Storage」を読めませんでした。",
 		});
 		const none = ports([], () => undefined, { profiles: async () => [] });
-		await importBrowserCookies(none.ports);
+		await importFromBrowser(none.ports);
 		expect(none.said[0]!.summary).toContain(
 			"プロファイルが見つかりませんでした",
 		);
+	});
+});
+
+describe("saved passwords", () => {
+	const both = {
+		"/store/Login Data": [
+			login({}),
+			login({
+				signonRealm: "https://console.example.test/",
+				username: "admin",
+				encrypted: v10("pa55-admin"),
+			}),
+			// The same origin and id in the account's store: once.
+			login({ encrypted: v10("other") }),
+			login({ signonRealm: "android://hash@com.example.app/" }),
+			login({ signonRealm: "https://nouser.example.test/", username: "" }),
+			login({
+				signonRealm: "https://federated.example.test/",
+				encrypted: new Uint8Array(),
+			}),
+			login({ signonRealm: "https://accounts.google.com/" }),
+		],
+		"/store/Login Data For Account": [login({ encrypted: v10("other") })],
+	};
+
+	it("become DevHub login entries in devhub://web, for the chosen sites only, said without a value", async () => {
+		const run = ports(
+			[cookie({})],
+			(rows) =>
+				rows
+					.filter((row) => row.sensitive === undefined)
+					.map((row) => row.site),
+			{},
+			both,
+		);
+		await importFromBrowser(run.ports);
+		expect(run.offered[0]).toEqual([
+			{ site: "example.test", cookies: 0, passwords: 1 },
+			{ site: "github.com", cookies: 1, passwords: 1 },
+			{ site: "google.com", cookies: 0, passwords: 1, sensitive: "identity" },
+		]);
+		expect(run.book.list()).toEqual([
+			{
+				ref: "devhub://web/github.com-1",
+				origins: ["https://github.com"],
+				user: "alice@example.test",
+				hints: ["imported from Google Chrome（仕事）"],
+			},
+			{
+				ref: "devhub://web/example.test-1",
+				origins: ["https://console.example.test"],
+				user: "admin",
+				hints: ["imported from Google Chrome（仕事）"],
+			},
+		]);
+		// The profile's own store wins over the account's for the same login.
+		expect(Object.fromEntries(run.store.values)).toEqual({
+			"devhub://web/github.com-1": "pa55-github",
+			"devhub://web/example.test-1": "pa55-admin",
+		});
+		const notice = run.said[0]!;
+		expect(notice.level).toBe("info");
+		expect(notice.summary).toBe(
+			"Google Chrome（仕事） から Cookie 1 件（1 サイト）とパスワード 2 件（2 サイト）を取り込みました。",
+		);
+		expect(notice.detail).toContain(
+			"パスワードは devhub://web に保存しました（新しく 2 件、前からあったものを更新 0 件）",
+		);
+		expect(notice.detail).toContain(
+			"アプリ用やフェデレーションなどウェブのオリジンのない 1 件、ユーザー ID のない 1 件、パスワードの保存されていない 1 件は取り込んでいません",
+		);
+		expect(notice.detail).not.toContain("[credentials] sources");
+		const said = JSON.stringify(run.said);
+		for (const value of ["pa55", "other", "s3cret"])
+			expect(said).not.toContain(value);
+	});
+
+	it("come in alone when only passwords are chosen, the cookies untouched and unsaid", async () => {
+		const run = ports(
+			[cookie({})],
+			() => ({ cookies: [], passwords: ["github.com"] }),
+			{},
+			both,
+		);
+		await importFromBrowser(run.ports);
+		expect(run.set).toEqual([]);
+		expect(run.book.list().map((record) => record.ref)).toEqual([
+			"devhub://web/github.com-1",
+		]);
+		const notice = run.said[0]!;
+		expect(notice.summary).toBe(
+			"Google Chrome（仕事） からパスワード 1 件（1 サイト）を取り込みました。",
+		);
+		expect(notice.detail).not.toContain("フルセッション");
+		expect(notice.detail).not.toContain("Cookie");
+	});
+
+	it("are left alone when only cookies are chosen, and not said", async () => {
+		const run = ports(
+			[cookie({})],
+			() => ({ cookies: ["github.com"], passwords: [] }),
+			{},
+			both,
+		);
+		await importFromBrowser(run.ports);
+		expect(run.set.map((details) => details.name)).toEqual(["user_session"]);
+		expect(run.book.list()).toEqual([]);
+		expect([...run.store.values.keys()]).toEqual([]);
+		const notice = run.said[0]!;
+		expect(notice.summary).toBe(
+			"Google Chrome（仕事） から Cookie 1 件（1 サイト）を取り込みました。",
+		);
+		expect(notice.detail).not.toContain("パスワード");
+	});
+
+	it("bring in nothing, and ask for no key, when no kind of any site is chosen", async () => {
+		let asked = false;
+		const run = ports(
+			[cookie({})],
+			() => ({ cookies: [], passwords: [] }),
+			{
+				keys: async () => {
+					asked = true;
+					return { keys: { v10: [peanuts], v11: [] } };
+				},
+			},
+			both,
+		);
+		await importFromBrowser(run.ports);
+		expect(asked).toBe(false);
+		expect(run.set).toEqual([]);
+		expect(run.said).toEqual([]);
+	});
+
+	it("update what an earlier import brought in, never doubling it, and keep the person's hints", async () => {
+		const first = ports([], (rows) => rows.map((row) => row.site), {}, both);
+		await importFromBrowser(first.ports);
+		first.book.edit("devhub://web/github.com-1", {
+			hints: ["imported from Google Chrome（仕事）", "admin test user"],
+		});
+		const again = ports(
+			[],
+			(rows) => rows.map((row) => row.site),
+			{
+				saveLogins: (namespace, logins, hint) =>
+					saveImportedLogins(first.book, first.store, namespace, logins, hint),
+			},
+			{
+				"/store/Login Data": [login({ encrypted: v10("changed") })],
+			},
+		);
+		await importFromBrowser(again.ports);
+		expect(first.book.list()).toHaveLength(3);
+		expect(first.book.find("devhub://web/github.com-1")?.hints).toEqual([
+			"imported from Google Chrome（仕事）",
+			"admin test user",
+		]);
+		expect(first.store.values.get("devhub://web/github.com-1")).toBe("changed");
+		expect(again.said[0]!.detail).toContain(
+			"新しく 0 件、前からあったものを更新 1 件",
+		);
+	});
+
+	it("say the line to add when devhub://web is not a credentials source", async () => {
+		const run = ports(
+			[],
+			(rows) => rows.map((row) => row.site),
+			{ credentialSources: () => ["op://Private"] },
+			{ "/store/Login Data": [login({})] },
+		);
+		await importFromBrowser(run.ports);
+		expect(run.said[0]!.detail).toContain(
+			'settings.toml の [credentials] sources に "devhub://web" を加えてください',
+		);
+	});
+
+	it("say a password that could not be decrypted, and import the rest", async () => {
+		const run = ports(
+			[],
+			(rows) => rows.map((row) => row.site),
+			{},
+			{
+				"/store/Login Data": [
+					login({}),
+					login({
+						signonRealm: "https://bad.example.test/",
+						encrypted: Buffer.from("v20xxxxxxxxxxxxxxxx"),
+					}),
+				],
+			},
+		);
+		await importFromBrowser(run.ports);
+		expect(run.book.list().map((record) => record.ref)).toEqual([
+			"devhub://web/github.com-1",
+		]);
+		expect(run.said[0]!.level).toBe("error");
+		expect(run.said[0]!.detail).toContain(
+			"パスワード 1 件は復号できませんでした（うち 1 件は対応していない暗号化形式）",
+		);
+	});
+});
+
+describe("which saved passwords can be entries", () => {
+	it("are web origins with a user id and a password, each once", () => {
+		const { candidates, leftOut } = loginCandidates([
+			[
+				login({ signonRealm: "https://App.Example.test:8443/" }),
+				login({ signonRealm: "http://plain.example.test/realm" }),
+				login({ signonRealm: "federation://example.test/idp.example.test" }),
+			],
+			[login({ signonRealm: "https://app.example.test:8443/" })],
+		]);
+		expect(candidates.map((one) => [one.origin, one.site, one.user])).toEqual([
+			["https://app.example.test:8443", "example.test", "alice@example.test"],
+			["http://plain.example.test", "example.test", "alice@example.test"],
+		]);
+		expect(leftOut).toEqual({ notWeb: 1, noUser: 0, noPassword: 0 });
 	});
 });
 

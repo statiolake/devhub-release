@@ -6,13 +6,14 @@ import { describe, expect, it } from "vitest";
  * While anything is shown in the float layer, every browser page is a
  * still (`floats.ts`), so a float drawn anywhere else hides behind a live
  * page. What makes a thing a float is its tier: every rule of the
- * document's stylesheets that sets one (`--z-sidebar` and up) is written
- * for the layer (`:where(#floats) …`), so a float mounted outside it is not
- * drawn at its tier at all. The exceptions say where they are instead.
+ * document's stylesheets that sets a popup's tier (`--z-pane-popover` and
+ * up, but `--z-status-bar`, the bar's own) is written for the layer
+ * (`:where(#floats) …`), so a float mounted outside it is not drawn at its
+ * tier at all. The exceptions say where they are instead.
  */
 
 const FLOAT_TIER =
-  /z-index:\s*var\(--z-(sidebar|popover|menu|sheet|toast|tooltip)\)/u;
+  /z-index:\s*var\(--z-(pane-popover|pane-menu|status-bar-popover|sidebar|sheet|toast|tooltip)\)/u;
 
 /** How a rule written for the layer starts. */
 const IN_LAYER = ":where(#floats) ";
@@ -22,13 +23,17 @@ const IN_LAYER = ":where(#floats) ";
  * - the notices stand beside the live pages, so a page the person works
  *   in is never a still for one (`toasts/besidePages.ts`); where no room is
  *   left, the stack itself is moved into the layer (`ToastStack.tsx`);
- * - the floating Sidebar is a region, never moved: the pages are stills
- *   while it is lifted (`ShellDocument.tsx`, `lifted`);
+ * - the Sidebar is a region, never moved: the pages are stills while it
+ *   is lifted over them (`ShellDocument.tsx`, `lifted`);
  * - a window of its own's notices (`pageNotices/PageNoticesHere.tsx`) are
  *   drawn only in Settings, the Task Manager and the Token Manager, which
  *   have no float layer and no live page to hide behind.
  */
-const BESIDE = [".toast-stack", ".region[data-lifted]", ".page-notices-here"];
+const BESIDE = [
+  ".toast-stack",
+  '.region[data-region="sidebar"]',
+  ".page-notices-here",
+];
 
 /**
  * The surfaces drawn inside one frame: a float of theirs (`position:
@@ -97,7 +102,7 @@ describe("a float of the window's", () => {
     for (const { selector, body } of floatRules().filter((rule) =>
       rule.selector.startsWith(IN_LAYER),
     ))
-      expect(body.trim(), selector).toMatch(/^z-index: var\(--z-[a-z]+\);$/u);
+      expect(body.trim(), selector).toMatch(/^z-index: var\(--z-[a-z-]+\);$/u);
   });
 
   it("is given a tier by a script only where it is put in the layer", () => {
@@ -109,7 +114,8 @@ describe("a float of the window's", () => {
           ? [path]
           : [];
       });
-    const tier = /var\(--z-(sidebar|popover|menu|sheet|toast|tooltip)\)/u;
+    const tier =
+      /var\(--z-(pane-popover|pane-menu|status-bar-popover|sidebar|sheet|toast|tooltip)\)/u;
     const setting = [
       ...scripts("src/shell"),
       ...scripts("src/editor/page"),

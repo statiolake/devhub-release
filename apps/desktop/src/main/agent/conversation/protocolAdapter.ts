@@ -40,6 +40,7 @@ import type {
 	SentOrigin,
 	Transcript,
 } from "../../../model/conversation.js";
+import type { GoalRequest } from "../../../model/goal.js";
 
 export type ConversationCommand =
 	/**
@@ -91,7 +92,14 @@ export type ConversationCommand =
 	 * answers is in `Transcript.mcp`: a refusal as its `failure`, a success
 	 * as the servers asked about again.
 	 */
-	| { readonly kind: "mcp"; readonly request: McpRequest };
+	| { readonly kind: "mcp"; readonly request: McpRequest }
+	/**
+	 * Ask the CLI to set, pause, resume or clear the Agent's goal
+	 * (`model/goal.ts`), only as `SessionFacts.goals` allows. Written at once,
+	 * whatever the turn is doing; what the CLI makes of it arrives as
+	 * `Transcript.goal`, a refusal as a notice.
+	 */
+	| { readonly kind: "goal"; readonly request: GoalRequest };
 
 export type McpRequest =
 	| { readonly action: "refresh" }

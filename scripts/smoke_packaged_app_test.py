@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 
 import subprocess
 import sys
@@ -171,7 +170,7 @@ class AppLayout(unittest.TestCase):
 
 	def lay_out(self) -> None:
 		self.write("package.json", '{"main": "out/main/main.js"}')
-		self.write("product.json", '{"commit": "abc", "toolsVersion": "4"}')
+		self.write("product.json", '{"commit": "abc"}')
 		for relative in (
 			"out/main/main.js",
 			"out/vt/ghostty-vt.wasm",
@@ -286,15 +285,6 @@ class AppLayout(unittest.TestCase):
 		faults = check_app_layout(self.app, "linux-x64")
 		self.assertTrue(any("out/openssh/bin/ssh is missing" in fault for fault in faults))
 		self.assertTrue(any("ssh-pkcs11-helper is missing or not executable" in fault for fault in faults))
-
-	def test_wants_no_ssh_from_a_build_declared_without_one(self) -> None:
-		# toolsVersion 4 landed, tools-4 not yet pinned: tools-3 is bundled.
-		self.lay_out()
-		self.write("product.json", '{"commit": "abc", "toolsVersion": "4", "toolsDownloadVersion": "3"}')
-		faults = check_app_layout(self.app, "linux-x64")
-		self.assertTrue(any("out/openssh is there" in fault for fault in faults))
-		shutil.rmtree(self.app / "out/openssh")
-		self.assertEqual(check_app_layout(self.app, "linux-x64"), [])
 
 	def test_names_a_build_that_states_no_commit(self) -> None:
 		self.lay_out()

@@ -3,7 +3,7 @@
    own. The items start on the cards' left edge and end on their right. */
 .status-bar {
   position: absolute;
-  z-index: var(--z-raised);
+  z-index: var(--z-status-bar);
   box-sizing: border-box;
   padding: 0 var(--inset);
   color: var(--secondary);
@@ -168,7 +168,7 @@
 /* A float of the window's: its tier is in the float layer
    (`window/floats.ts`), and nowhere else. */
 :where(#floats) .status-bar-card {
-  z-index: var(--z-popover);
+  z-index: var(--z-status-bar-popover);
 }
 
 .status-bar-card:focus {

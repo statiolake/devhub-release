@@ -286,6 +286,7 @@ describe("runtime resolution in the imported environment", () => {
 	const runtimes = {
 		shell: "/bin/sh",
 		git: ABSENT_TOOL,
+		op: "op",
 		tmux_socket_name: "devhub",
 		tmux_args: [],
 	};
@@ -341,6 +342,7 @@ describe("why an executable could not be found", () => {
 	const runtimes = {
 		shell: "/bin/sh",
 		git: ABSENT_TOOL,
+		op: "op",
 		tmux_socket_name: "devhub",
 		tmux_args: [],
 	};

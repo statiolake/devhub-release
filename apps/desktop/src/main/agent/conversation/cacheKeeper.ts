@@ -32,9 +32,10 @@ export interface CacheKeepSettings {
 	/** `[agents] auto_compact_min_tokens`: smaller conversations are left alone. */
 	readonly minTokens: number;
 	/**
-	 * `[agents] sleep_idle_after_seconds`: how long a GUI Agent's CLI may sit
-	 * with nothing going on before it is stopped to free its memory, compacted
-	 * or not (`AgentConversation`, "Asleep"); 0, never.
+	 * `[agents] sleep_idle_after_seconds`: the longest a GUI Agent's CLI may
+	 * sit with nothing going on before it is stopped to free its memory,
+	 * compacted or not; sooner once its prompt cache has gone cold
+	 * (`AgentConversation`, "Asleep"). 0, never, after a compaction or the cache's end either.
 	 */
 	readonly sleepIdleAfterSeconds: number;
 }

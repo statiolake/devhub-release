@@ -435,6 +435,29 @@ describe("what a phone may call", () => {
 		expect(worked).toHaveLength(4);
 	});
 
+	it("refuses an Agent's goal from the phone, saying to set it on the desktop, and still sends its messages", async () => {
+		const base = await start();
+		for (const request of [
+			{ action: "set", objective: "全テストが通るまで直す" },
+			{ action: "pause" },
+			{ action: "resume" },
+			{ action: "clear" },
+		]) {
+			const refused = await call(base, "conversation.command", [
+				"A1",
+				{ kind: "goal", request },
+			]);
+			expect(refused.status).toBe(403);
+			expect(await refused.text()).toContain("デスクトップの DevHub で");
+		}
+		expect(worked).toHaveLength(0);
+		const send = { kind: "send", text: "/goal は送らない", images: [] };
+		expect(
+			(await call(base, "conversation.command", ["A1", send])).status,
+		).toBe(200);
+		expect(worked.map((each) => each.args[0])).toEqual([send]);
+	});
+
 	it("reads an answer's and a question's pictures as the window does, bytes as bytes", async () => {
 		const base = await start();
 		expect(
@@ -533,18 +556,17 @@ describe("a command from a phone", () => {
 describe("a Workspace's switches from a phone", () => {
 	it("sets what its Agents may do through the window's own call, and nothing else of the browser", async () => {
 		const base = await start();
-		expect(
-			(await call(base, "setAgentAccess", ["W", { browser: "off" }])).status,
-		).toBe(200);
+		const grant = { agentId: "a1", grant: "private", on: true };
+		expect((await call(base, "setAgentAccess", ["W", grant])).status).toBe(200);
 		expect(
 			(await call(base, "setAgentAccess", ["W", { terminal: "full" }])).status,
 		).toBe(200);
 		expect(asked.slice(-2)).toEqual([
-			{ channel: CHANNELS.setAgentAccess, args: ["W", { browser: "off" }] },
+			{ channel: CHANNELS.setAgentAccess, args: ["W", grant] },
 			{ channel: CHANNELS.setAgentAccess, args: ["W", { terminal: "full" }] },
 		]);
-		// No browser of its own: no tabs, no navigation, no second mode call.
-		for (const call_ of ["browser.get", "browser.setMode", "browser.navigate"])
+		// No browser of its own: no tabs, no navigation.
+		for (const call_ of ["browser.get", "browser.navigate"])
 			expect((await call(base, call_, ["W"])).status).toBe(403);
 	});
 });

@@ -70,7 +70,8 @@ import {
 } from "../../ipc/extensionManifest.js";
 import { PART_CALL_TIMEOUT_MS } from "../parts/processes.js";
 import { RestartBudget } from "../restarts.js";
-import { CallLog, Redactions, summarizeArguments } from "./callLog.js";
+import { Redactions } from "../../model/redactions.js";
+import { CallLog, summarizeArguments } from "./callLog.js";
 import { BrokerPages } from "./pages.js";
 import { BrokerLanguages } from "./languages.js";
 import { BrokerEditor } from "./editor.js";

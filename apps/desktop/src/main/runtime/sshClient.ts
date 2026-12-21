@@ -254,9 +254,9 @@ async function checkClient(
 export const CONTROL_STAMP = ".openssh";
 
 /**
- * What the stamp says for a client: its OpenSSH version and the tools release
- * it came in (`bundledToolsRelease`), since one OpenSSH can be rebuilt in another
- * release with other options.
+ * What the stamp says for a client: its OpenSSH version and the build of
+ * DevHub's tools it came in (`bundledSshBuild`, the tools' key), since one
+ * OpenSSH can be built again with other options.
  */
 export function controlStamp(version: string, build: string): string {
 	return build === ""

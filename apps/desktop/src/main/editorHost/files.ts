@@ -158,7 +158,18 @@ export interface EditorFilesOptions {
 	 * Mac. Without it the tree's trash is refused, never a delete.
 	 */
 	trash?(path: string): Promise<void>;
+	/**
+	 * Every failure of a file access here, with the path it was at and
+	 * which of the two it was for (`act`: a file's read, write or follow,
+	 * or the tree's listing and operations), whatever else is done with it:
+	 * the one place a macOS privacy refusal is told apart
+	 * (`shell/privacyRefusals.ts`). Only for a Workspace on this Mac.
+	 */
+	accessFailed?(act: FilesAct, failure: unknown, path: string): void;
 }
+
+/** What a file access was for: a file (the Editor's) or the file tree. */
+export type FilesAct = "file" | "tree";
 
 /** How long a create, rename or delete may take. */
 const PATH_DEADLINE_MS = 30_000;
@@ -298,6 +309,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 			});
 			if (result.code !== 0) {
 				const said = result.stderr.toString("utf8").trim();
+				this.options.accessFailed?.("file", said, path);
 				return {
 					kind: "failed",
 					reason:
@@ -318,7 +330,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 				created: now === null,
 			};
 		} catch (error: unknown) {
-			return { kind: "failed", reason: plainReason(failureText(error)) };
+			return { kind: "failed", reason: this.failed("file", error, path) };
 		} finally {
 			this.writing.delete(path);
 		}
@@ -383,7 +395,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 			if (directory) return { kind: "done" };
 			return await this.shell(['set -C; : > "$1"', path]);
 		} catch (error: unknown) {
-			return { kind: "failed", reason: plainReason(failureText(error)) };
+			return { kind: "failed", reason: this.failed("tree", error, path) };
 		}
 	}
 
@@ -410,7 +422,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 			if (done.kind === "done") this.forget(from);
 			return done;
 		} catch (error: unknown) {
-			return { kind: "failed", reason: plainReason(failureText(error)) };
+			return { kind: "failed", reason: this.failed("tree", error, from) };
 		}
 	}
 
@@ -423,7 +435,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 			await (await this.resolve()).removeTree(path);
 			return { kind: "done" };
 		} catch (error: unknown) {
-			return { kind: "failed", reason: plainReason(failureText(error)) };
+			return { kind: "failed", reason: this.failed("tree", error, path) };
 		}
 	}
 
@@ -446,7 +458,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 			runtime = await this.resolve();
 			root = await runtime.realpath(op.root);
 		} catch (error: unknown) {
-			const reason = plainReason(failureText(error));
+			const reason = this.failed("tree", error, op.root);
 			const paths =
 				op.kind === "create"
 					? [op.path]
@@ -455,7 +467,9 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 						: op.paths;
 			return { done, failed: paths.map((path) => ({ path, reason })) };
 		}
-		const confine = new Confinement(runtime, root);
+		const confine = new Confinement(runtime, root, (error, path) => {
+			this.options.accessFailed?.("tree", error, path);
+		});
 		const outside = (path: string) =>
 			`${posix.basename(path)} はツリーのルート (${op.root}) の外にあります`;
 		switch (op.kind) {
@@ -539,7 +553,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 						await trash(path);
 						done.push({ path });
 					} catch (error: unknown) {
-						fail(path, plainReason(failureText(error)));
+						fail(path, this.failed("tree", error, path));
 					}
 				}
 				break;
@@ -576,7 +590,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 			if (way === "move") this.forget(from);
 			return { path: to };
 		} catch (error: unknown) {
-			return { reason: plainReason(failureText(error)) };
+			return { reason: this.failed("tree", error, from) };
 		}
 	}
 
@@ -619,8 +633,18 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 				})),
 			};
 		} catch (error: unknown) {
-			return { kind: "failed", reason: plainReason(failureText(error)) };
+			return { kind: "failed", reason: this.failed("tree", error, directory) };
 		}
+	}
+
+	/**
+	 * A failure's words for the page, and the failure handed on as it was
+	 * (`accessFailed`): the operation says its own failure, and a privacy
+	 * refusal is said besides.
+	 */
+	private failed(act: FilesAct, error: unknown, path: string): string {
+		this.options.accessFailed?.(act, error, path);
+		return plainReason(failureText(error));
 	}
 
 	/** `sh -c script sh args…` on the machine: done, or what it said. */
@@ -638,6 +662,9 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 		});
 		if (result.code === 0) return { kind: "done" };
 		const said = result.stderr.toString("utf8").trim();
+		// The path the act is on: the file made, or the one moved or copied.
+		if (args[0] !== undefined)
+			this.options.accessFailed?.("tree", said, args[0]);
 		return {
 			kind: "failed",
 			reason:
@@ -673,6 +700,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 				`[devhub] the file tree does not follow ${directory}`,
 				error,
 			);
+			this.options.accessFailed?.("tree", error, directory);
 			return;
 		}
 		watcher.on("error", () => {
@@ -784,11 +812,14 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 				limits: PROBE_LIMITS,
 			});
 		} catch (error: unknown) {
-			return `failed:${plainReason(failureText(error))}`;
+			return `failed:${this.failed("file", error, path)}`;
 		}
 		const said = result.stdout.toString("utf8").trim().split(/\s+/u)[0] ?? "";
-		if (result.code !== 0)
-			return `failed:${result.stderr.toString("utf8").trim()}`;
+		if (result.code !== 0) {
+			const stderr = result.stderr.toString("utf8").trim();
+			this.options.accessFailed?.("file", stderr, path);
+			return `failed:${stderr}`;
+		}
 		if (said === "absent") return null;
 		return said;
 	}
@@ -896,7 +927,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 		} catch (error: unknown) {
 			return {
 				kind: "refused",
-				reason: plainReason(failureText(error)),
+				reason: this.failed("file", error, path),
 				failed: true,
 			};
 		}
@@ -938,6 +969,7 @@ export class EditorFiles<R extends FilesRuntime = TreeRuntime> {
 			// A directory that is gone has nothing to follow; its files read
 			// as deleted on the next look.
 			console.error(`[devhub] the Editor does not follow ${directory}`, error);
+			this.options.accessFailed?.("file", error, directory);
 			return;
 		}
 		watcher.on("error", (error) => {
@@ -1026,6 +1058,8 @@ class Confinement {
 	constructor(
 		private readonly runtime: TreeRuntime,
 		private readonly root: string,
+		/** A path that could not be resolved, as it failed (`accessFailed`). */
+		private readonly failed: (error: unknown, path: string) => void,
 	) {}
 
 	/**
@@ -1047,7 +1081,10 @@ class Confinement {
 		}
 		try {
 			return posix.join(await this.runtime.realpath(at), ...rest);
-		} catch {
+		} catch (error: unknown) {
+			// Refused as outside the root, as a path that cannot be resolved
+			// is; the failure is handed on besides.
+			this.failed(error, at);
 			return undefined;
 		}
 	}

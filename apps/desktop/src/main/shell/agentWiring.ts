@@ -246,6 +246,15 @@ export interface AgentWiringOptions {
 	 */
 	readonly sessionContext?: (agentId: AgentId) => string | undefined;
 	/**
+	 * What an Agent's processes on `machine` get for ssh
+	 * (`main/secrets/ssh/sshSecrets.ts`): its own agent socket and DevHub's
+	 * askpass. Undefined: nothing (another machine, or no SSH secrets).
+	 */
+	readonly sshEnvironment?: (
+		machine: RuntimeId,
+		agentId: AgentId,
+	) => Readonly<Record<string, string>> | undefined;
+	/**
 	 * The CLI session DevHub has on record for `agentId` (the session-meta
 	 * keeper's, else its task's record: what a task's resume goes on with).
 	 * Restart Session of a terminal Agent whose CLI has exited goes on with
@@ -268,7 +277,7 @@ export interface AgentWiringOptions {
 	 * (`claudeBilling.ts`); undefined: the CLI on the subscription. Asked at
 	 * each start of its host's CLI: launch, restart, rewind, wake.
 	 */
-	readonly claudeBackend?: (agentId: AgentId) => SdkLaunch | undefined;
+	readonly claudeBackend?: (agentId: AgentId) => Promise<SdkLaunch | undefined>;
 	/**
 	 * What a Claude GUI Agent's CLI starts with on top of its profile's
 	 * environment (`claudeAccounts.ts`: the account it is on); undefined:
@@ -438,12 +447,12 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 	 * A Claude CLI as the backend its Agent is on now: the CLI itself on the
 	 * subscription, the SDK bridge on API billing (only ever on this Mac).
 	 */
-	const billed = (
+	const billed = async (
 		profile: AgentProfile,
 		agentId: AgentId,
 		machine: RuntimeId,
 		plain: AgentSessionCommand,
-	): AgentSessionCommand => {
+	): Promise<AgentSessionCommand> => {
 		if (profile.kind !== "claude" || machine !== "local") return plain;
 		const env = options.claudeLaunchEnv?.(
 			agentId,
@@ -452,7 +461,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		);
 		const cli =
 			env === undefined ? plain : { ...plain, env: { ...plain.env, ...env } };
-		const sdk = options.claudeBackend?.(agentId);
+		const sdk = await options.claudeBackend?.(agentId);
 		return sdk === undefined ? cli : sdkBackendCommand(cli, sdk);
 	};
 	const sessions = new AgentSessions(options.ptys);
@@ -496,6 +505,14 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 	 * model puts back (a close's rollback) is the same ended Agent.
 	 */
 	const ended = new Set<AgentId>();
+	/**
+	 * The GUI Agents whose running host this DevHub started — launched, or
+	 * started in another's place — and so runs in this DevHub's environment
+	 * (`hostStart.ts`). A host found running from an earlier DevHub is not
+	 * here: the next start of its CLI is made in a host of this DevHub's, so
+	 * a PATH fixed by starting DevHub again reaches the Agent's CLI.
+	 */
+	const hostsHere = new Set<AgentId>();
 	/**
 	 * Each GUI Agent's trust, asked once per open in this DevHub
 	 * (`agent/folderTrust.ts`): its launch asks, and its conversation, which
@@ -626,16 +643,25 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		/**
 		 * What the running host's environment was composed from: a start of
 		 * the CLI in place keeps it, so one composed from another profile or
-		 * account needs a host of its own (`hostStart.ts`). Asked once the
-		 * start's account is decided (`claudeLaunchEnv` may move it).
+		 * account, or a host an earlier DevHub started (not in `hostsHere`),
+		 * needs a host of its own (`hostStart.ts`). Asked once the start's
+		 * account is decided (`claudeLaunchEnv` may move it).
 		 */
 		let hostStart: HostStart = startNow();
+		// Read at each start, not when the conversation is made: its
+		// launch may still be under way then.
 		const fresh = (): { freshHost?: true } =>
-			startsAnotherHost(hostStart, startNow()) ? { freshHost: true } : {};
+			startsAnotherHost(
+				hostsHere.has(agentId) ? hostStart : undefined,
+				startNow(),
+			)
+				? { freshHost: true }
+				: {};
 		const replace: ReplaceHost = async (cli, mark, why) => {
 			const now = startNow();
 			await replaceHost(machine, agentId, now.profile, root, cli, mark, why);
 			hostStart = now;
+			hostsHere.add(agentId);
 		};
 		/** The host as main opens it: for a conversation run here, or the engine's on another machine. */
 		const mainsHost = () =>
@@ -656,18 +682,20 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 						const profile = profileNow();
 						const now = profile === opened ? skilled : await skilledProfile();
 						return {
-							...billed(
+							...(await billed(
 								profile,
 								agentId,
 								machine,
 								guiAgentCli(
-									now,
-									await profileProcess(profile, () =>
-										options.machineRuntime(machine),
+									skill === undefined ? now : { ...now, devhubCli: skill.cli },
+									await profileProcess(
+										profile,
+										() => options.machineRuntime(machine),
+										agentId,
 									),
 									session,
 								),
-							),
+							)),
 							...fresh(),
 						};
 					},
@@ -723,14 +751,17 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 								command: skilled.command,
 								args: [...skilled.args],
 								bare: skilled.bare,
+								...(skill === undefined ? {} : { devhubCli: skill.cli }),
 							};
 						},
 						freshHost: () => fresh().freshHost === true,
 						replaceHost: replace,
 						processEnv: async () =>
 							(
-								await profileProcess(profileNow(), () =>
-									options.machineRuntime(machine),
+								await profileProcess(
+									profileNow(),
+									() => options.machineRuntime(machine),
+									agentId,
 								)
 							).env,
 						host: mainsHost,
@@ -753,9 +784,9 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 							kind === "codex" && prepared
 								? developerInstructions()
 								: undefined,
-						backend: () =>
+						backend: async () =>
 							kind === "claude" && machine === "local"
-								? options.claudeBackend?.(agentId)
+								? await options.claudeBackend?.(agentId)
 								: undefined,
 						launchEnv: (session) =>
 							kind === "claude" && machine === "local"
@@ -999,6 +1030,7 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 	): Promise<void> => {
 		await registry.close(agentId);
 		trustOutcomes.delete(agentId);
+		hostsHere.delete(agentId);
 		signIns.get(agentId)?.cancel();
 		signIns.delete(agentId);
 		const runtime = options.machineRuntime(machine);
@@ -1095,16 +1127,19 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		const directory = await stateDirectory(machine, agentId);
 		// Composed before anything is touched: a profile that is refused now
 		// (a key given as plain text) leaves the running host as it is.
-		const started = await profileProcess(profile, () => runtime);
+		const started = await profileProcess(profile, () => runtime, agentId);
 		const shell = await agentShellEnvironment(profile.kind, () => runtime);
 		const command = withContext(
-			hostSessionCommand(
-				directory,
-				underShell(
-					{ file: cli.file, args: cli.args, env: cli.env ?? started.env },
-					shell,
+			withEnvironment(
+				hostSessionCommand(
+					directory,
+					underShell(
+						{ file: cli.file, args: cli.args, env: cli.env ?? started.env },
+						shell,
+					),
+					started.secrets,
 				),
-				started.secrets,
+				options.sshEnvironment?.(machine, agentId),
 			),
 			options.sessionContext?.(agentId),
 		);
@@ -1435,17 +1470,22 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		// The profile as its program's environment, its secrets where
 		// the machine's reader finds them — refused here, in DevHub's
 		// words, before anything is made for it.
-		const started = await profileProcess(profile, () =>
-			options.machineRuntime(machine),
+		const started = await profileProcess(
+			profile,
+			() => options.machineRuntime(machine),
+			agentId,
 		);
 		if (profile.bare && presentation !== "gui")
 			throw new Error(
 				`${profile.displayName} is a bare profile: its Agents run in DevHub's conversation view (GUI) only`,
 			);
+		const devhubSkill = profile.bare
+			? undefined
+			: await options.devhubSkill?.(machine);
 		const skilled = profile.bare
 			? profile
 			: withOrchestratorSkill(
-					withDevhubSkill(profile, await options.devhubSkill?.(machine)),
+					withDevhubSkill(profile, devhubSkill),
 					options.orchestratorSkill?.(machine, agentId),
 				);
 		// Claude Code's shell, decided on the Agent's machine before
@@ -1493,7 +1533,17 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			command = hostSessionCommand(
 				directory,
 				underShell(
-					billed(profile, agentId, machine, guiAgentCli(trusted, started)),
+					await billed(
+						profile,
+						agentId,
+						machine,
+						guiAgentCli(
+							devhubSkill === undefined
+								? trusted
+								: { ...trusted, devhubCli: devhubSkill.cli },
+							started,
+						),
+					),
 					shell,
 				),
 				started.secrets,
@@ -1504,9 +1554,13 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			agentId,
 			workspaceId,
 			root: workspaceRoot,
-			command: withContext(command, options.sessionContext?.(agentId)),
+			command: withContext(
+				withEnvironment(command, options.sshEnvironment?.(machine, agentId)),
+				options.sessionContext?.(agentId),
+			),
 			runs: presentation === "gui" ? "host" : "cli",
 		});
+		if (presentation === "gui") hostsHere.add(agentId);
 	};
 
 	registerAgentAdapter({
@@ -2053,8 +2107,10 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 		);
 		// Read again for each start: a key put in the store since is the one
 		// the restarted program gets.
-		const started = await profileProcess(profile, () =>
-			options.machineRuntime(machine),
+		const started = await profileProcess(
+			profile,
+			() => options.machineRuntime(machine),
+			agentId,
 		);
 		await sessions.respawn({
 			machine,
@@ -2062,7 +2118,10 @@ export function wireAgents(options: AgentWiringOptions): AgentWiring {
 			workspaceId: workspace.id,
 			root: workspace.root,
 			command: withContext(
-				underShell(terminalCommand(profile, started, skilled.args), shell),
+				withEnvironment(
+					underShell(terminalCommand(profile, started, skilled.args), shell),
+					options.sshEnvironment?.(machine, agentId),
+				),
 				options.sessionContext?.(agentId),
 			),
 			runs: "cli",
@@ -2343,6 +2402,16 @@ export function cacheKeepSettingsOf(config: Config): CacheKeepSettings {
 		minTokens: config.agents.auto_compact_min_tokens,
 		sleepIdleAfterSeconds: config.agents.sleep_idle_after_seconds,
 	};
+}
+
+/** `command` with `env` over its own (an Agent's ssh variables); the same object for none. */
+export function withEnvironment(
+	command: AgentSessionCommand,
+	env: Readonly<Record<string, string>> | undefined,
+): AgentSessionCommand {
+	return env === undefined || Object.keys(env).length === 0
+		? command
+		: { ...command, env: { ...command.env, ...env } };
 }
 
 /** `command` with `DEVHUB_CONTEXT` set to `context`, when there is one. */

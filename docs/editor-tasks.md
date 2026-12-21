@@ -971,7 +971,7 @@ and CW2's container toolchain then needs no change above the seam.
   the one RPC"):
   - locally, Electron as Node (`ELECTRON_RUN_AS_NODE=1`);
   - on a host and in a container, a delivered Node at
-    `~/.devhub-server/node/<v>`, the tools release carrying it as it
+    `~/.devhub-server/node/<v>`, the app carrying it as it
     carries rg.
 
   Find, and record in `bundled-binaries.md`, a Node build that starts on

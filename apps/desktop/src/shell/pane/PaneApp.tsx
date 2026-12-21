@@ -786,15 +786,22 @@ function TreeView({
             }}
           />
         ) : layout === undefined ? (
-          // A Workspace starts with nothing, and may stay so.
+          // A Workspace starts with nothing, and may stay so. Its way on is
+          // the prefix's `c`, the same line and the same picker (a terminal,
+          // an Agent, a browser, the Editor, …), named with the keys bound
+          // to it.
           <Empty
             title="何も開いていません"
             message="開いたターミナルやファイルがここに並びます。"
             actions={{
               primary: {
-                label: "新しいターミナル",
+                label: nameWithKeys(
+                  "開くものを選ぶ…",
+                  ["pane", ...paneKeyWords("c")],
+                  keys,
+                ),
                 run: () => {
-                  act(["tab", "new"]);
+                  act(paneKeyWords("c"));
                 },
               },
             }}

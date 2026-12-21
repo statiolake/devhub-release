@@ -1,13 +1,12 @@
 #!/usr/bin/env python3
-"""The tools release: its names, its tarball's layout, and the workflow that
-publishes it.
+"""DevHub's tools: their key, their tarball's layout, and the workflow that
+builds them on CI.
 
-`scripts/build_tools.py` writes the tarball, `.github/workflows/tools.yml`
-publishes it, immutable, from the CI of the repository that builds the app,
-and `apps/desktop/scripts/fetch-binaries.mjs` downloads it by its tag and
-name from the checkout's own repository (`repository.mjs`). Nothing checks
-at runtime that these agree. If they do not, the app build finds no release
-(and builds this machine's tools from source, saying so).
+`scripts/build_tools.py` builds the tarballs (or takes them from its cache,
+by key), `apps/desktop/scripts/fetch-binaries.mjs` runs it for every target
+the app carries, and `.github/workflows/tools.yml` builds each target on a
+runner of its own and hands it to the jobs that build the app in the same
+run. No release is published or asked.
 
     python3 -m unittest discover -s scripts -p "*_test.py"
 """
@@ -22,9 +21,21 @@ import unittest
 from pathlib import Path
 
 import build_tools
-from build_tools import TOOLS, check_layout, pack, release_tag, tarball_name, top_level_dir
+from build_tools import (
+	INPUTS,
+	MODULES,
+	TOOLS,
+	assessment_hint,
+	check_layout,
+	input_files,
+	pack,
+	tarball_name,
+	tool_key,
+	tools_key,
+	top_level_dir,
+)
 from build_tmux import TARGETS
-from product_metadata import PRODUCT, bundled_tools_release
+from product_metadata import PRODUCT
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -35,32 +46,26 @@ class Pins(unittest.TestCase):
 			with self.subTest(tool=tool):
 				self.assertEqual(PRODUCT[f"{tool}Version"], version)
 
-	def test_the_bundled_release_is_this_one_or_the_one_before_it(self) -> None:
-		# `toolsDownloadVersion`, when stated, names an earlier release the app
-		# bundles instead of the one this tree builds (`toolsVersion`).
-		built = int(build_tools.tools_version())
-		bundled = int(bundled_tools_release(PRODUCT))
-		self.assertIn(bundled, (built, built - 1))
-		if "toolsDownloadVersion" in PRODUCT:
-			self.assertNotEqual(PRODUCT["toolsDownloadVersion"], build_tools.tools_version())
-
-	def test_the_app_build_names_the_release_and_its_assets_as_they_are_built(self) -> None:
-		# No repository is written anywhere: the tree is the same in the
-		# development repository and its public mirror (docs/release-mirror.md).
+	def test_the_tools_have_no_version_of_their_own(self) -> None:
+		# A build is named by its inputs' key, never by a release number.
+		self.assertNotIn("toolsVersion", PRODUCT)
+		self.assertNotIn("toolsDownloadVersion", PRODUCT)
 		self.assertNotIn("toolsDownloadUrls", PRODUCT)
-		fetch = (REPO_ROOT / "apps" / "desktop" / "scripts" / "fetch-binaries.mjs").read_text()
-		version, target = "${toolsDownloadVersion}", "${platform}"
-		self.assertIn(f"`{tarball_name(version, target)}`", fetch)
-		self.assertIn(f"`{release_tag(version)}`", fetch)
-
-	def test_the_release_is_not_pinned_in_the_tree(self) -> None:
-		# Tools builds are not reproducible, so a pin would hold for one
-		# repository's release only; the release is immutable instead.
 		self.assertNotIn("toolsDownloadSha256", PRODUCT)
 
+	def test_the_app_build_builds_the_tools_and_asks_no_repository(self) -> None:
+		# Each repository builds from its own tree alone (docs/release-mirror.md).
+		fetch = (REPO_ROOT / "apps" / "desktop" / "scripts" / "fetch-binaries.mjs").read_text()
+		self.assertIn('"build_tools.py"', fetch)
+		self.assertIn('"--paths-file"', fetch)
+		for asked in ("releases/download", "gh release", "git remote", "-release"):
+			with self.subTest(asked=asked):
+				self.assertNotIn(asked, fetch)
+		self.assertFalse((REPO_ROOT / "apps" / "desktop" / "scripts" / "repository.mjs").exists())
+
 	def test_the_only_upstream_binaries_pinned_are_rg_and_node(self) -> None:
-		# Every binary DevHub carries is its own tools release's (immutable,
-		# not pinned), but ripgrep,
+		# Every binary DevHub carries is its own build (built with the app, not
+		# pinned), but ripgrep,
 		# which upstream publishes as exactly what DevHub needs: a static musl
 		# build per Linux host, and this Mac's own; and Node, the hosts' only
 		# (docs/bundled-binaries.md says which hosts its build starts on).
@@ -139,9 +144,112 @@ class Pins(unittest.TestCase):
 
 class Names(unittest.TestCase):
 	def test_names(self) -> None:
-		self.assertEqual(release_tag("1"), "tools-1")
-		self.assertEqual(tarball_name("1", "linux-x64"), "devhub-tools-1-linux-x64.tar.gz")
+		self.assertEqual(tarball_name("linux-x64", "0123abcd"), "devhub-tools-linux-x64-0123abcd.tar.gz")
 		self.assertEqual(top_level_dir("linux-arm64"), "devhub-tools-linux-arm64")
+
+
+class Key(unittest.TestCase):
+	def test_is_the_digest_of_every_build_input(self) -> None:
+		names = {path.relative_to(REPO_ROOT).as_posix() for path in input_files()}
+		for script in ("build_tools.py", "build_tmux.py", "build_bash.py", "build_openssh.py", "check_baseline_cpu.py"):
+			with self.subTest(script=script):
+				self.assertIn(f"scripts/{script}", names)
+		self.assertIn("scripts/tools-build.Dockerfile", names)
+		patches = {path.name for path in (REPO_ROOT / "scripts" / "tmux-patches").glob("*.patch")}
+		self.assertTrue(patches)
+		for patch in patches:
+			self.assertIn(f"scripts/tmux-patches/{patch}", names)
+		self.assertIn("scripts/tmux-patches/*.patch", INPUTS["tmux"])
+
+	def test_each_tool_is_keyed_by_what_its_build_reads(self) -> None:
+		# A change to one tool's own script builds that tool again, and takes
+		# the others from the cache; a change to what every tool reads builds all.
+		self.assertEqual(set(MODULES), set(TOOLS))
+		self.assertEqual(set(INPUTS), {"tools", "tarball", *TOOLS})
+		shared = {path.relative_to(REPO_ROOT).as_posix() for path in input_files(("tools",))}
+		self.assertIn("scripts/build_tmux.py", shared)
+		self.assertIn("scripts/tools-build.Dockerfile", shared)
+		for tool in TOOLS:
+			with self.subTest(tool=tool):
+				self.assertRegex(tool_key(tool), r"^[0-9a-f]{20}$")
+				own = {path.relative_to(REPO_ROOT).as_posix() for path in input_files((tool,))}
+				self.assertTrue(own)
+				self.assertNotIn("scripts/build_tools.py", own | shared)
+		self.assertEqual(len({tool_key(tool) for tool in TOOLS}), len(TOOLS))
+
+	def test_is_stable_and_short(self) -> None:
+		self.assertRegex(tools_key(), r"^[0-9a-f]{20}$")
+		self.assertEqual(tools_key(), tools_key())
+
+	def test_ci_keys_its_cache_on_it(self) -> None:
+		workflow = (REPO_ROOT / ".github" / "workflows" / "tools.yml").read_text()
+		self.assertIn("scripts/build_tools.py --print-key", workflow)
+		self.assertIn("actions/cache@", workflow)
+		self.assertIn("~/.cache/devhub/tools", workflow)
+		self.assertNotIn("hashFiles(", workflow)
+
+
+class Assessment(unittest.TestCase):
+	def test_a_slow_first_start_names_the_setting_that_stops_it(self) -> None:
+		hint = assessment_hint((0.25, 0.004))
+		assert hint is not None
+		self.assertIn("Developer Tools", hint)
+		self.assertIn("Privacy & Security", hint)
+		self.assertIn("spctl developer-mode enable-terminal", hint)
+
+	def test_says_nothing_when_a_new_program_starts_as_fast_as_an_old_one(self) -> None:
+		self.assertIsNone(assessment_hint((0.006, 0.004)))
+		self.assertIsNone(assessment_hint(None))
+
+
+class Configure(unittest.TestCase):
+	def test_answers_are_kept_only_for_autoconf_and_reused_when_they_hold(self) -> None:
+		import os
+		import subprocess
+		from unittest import mock
+
+		import build_tmux
+
+		with tempfile.TemporaryDirectory() as directory:
+			tree = Path(directory) / "pkg-1.0"
+			tree.mkdir()
+			store = Path(directory) / "store"
+			script = tree / "configure"
+			script.write_text(
+				"#!/bin/sh\n# Generated by GNU Autoconf 2.72.\n"
+				'for a; do case $a in --cache-file=*) f=${a#--cache-file=};; esac; done\n'
+				'if [ -s "$f" ]; then echo reused >> "$0.runs"; else echo asked >> "$0.runs"; fi\n'
+				'echo ac_cv_x=yes > "$f"\n'
+			)
+			script.chmod(0o755)
+			env = dict(os.environ, CC="cc")
+			with mock.patch.dict(os.environ, {build_tmux.CONFIGURE_CACHE_VARIABLE: str(store)}):
+				build_tmux.configure(["./configure"], tree, env, ["a"])
+				build_tmux.configure(["./configure"], tree, env, ["a"])
+				build_tmux.configure(["./configure"], tree, dict(env, CFLAGS="-O0"), ["a"])
+				# A library built before it into the prefix changed (LibreSSL, for OpenSSH).
+				build_tmux.configure(["./configure"], tree, env, ["b"])
+			self.assertEqual((tree / "configure.runs").read_text().split(), ["asked", "reused", "asked", "asked"])
+			self.assertEqual(len(list(store.glob("pkg-1.0-*.cache"))), 3)
+
+			# zlib's configure is not autoconf's, and refuses an option it does not know.
+			script.write_text('#!/bin/sh\n[ $# -eq 0 ] || exit 1\n')
+			with mock.patch.dict(os.environ, {build_tmux.CONFIGURE_CACHE_VARIABLE: str(store)}):
+				build_tmux.configure(["./configure"], tree, env, ["a"])
+			script.write_text("#!/bin/sh\nexit 3\n")
+			with self.assertRaises(subprocess.CalledProcessError):
+				build_tmux.configure(["./configure"], tree, env, ["a"])
+
+	def test_make_jobs_is_the_share_build_tools_gives(self) -> None:
+		import os
+		from unittest import mock
+
+		import build_tmux
+
+		with mock.patch.dict(os.environ, {build_tmux.MAKE_JOBS_VARIABLE: "3"}):
+			self.assertEqual(build_tmux.make_jobs(), 3)
+		with mock.patch.dict(os.environ, {build_tmux.MAKE_JOBS_VARIABLE: ""}):
+			self.assertEqual(build_tmux.make_jobs(), build_tmux.available_cpus())
 
 
 class Layout(unittest.TestCase):
@@ -158,10 +266,10 @@ class Layout(unittest.TestCase):
 
 	def test_pack_writes_what_check_layout_and_the_app_read(self) -> None:
 		built = {tool: self.tool_tarball(tool) for tool in TOOLS}
-		tarball = pack("7", "linux-x64", built, self.work / "out")
-		self.assertEqual(tarball.name, "devhub-tools-7-linux-x64.tar.gz")
-		manifest = check_layout(tarball, "linux-x64")
-		self.assertEqual(manifest["toolsVersion"], "7")
+		tarball = pack("0123abcd", "linux-x64", built, self.work / "out")
+		self.assertEqual(tarball.name, "devhub-tools-linux-x64-0123abcd.tar.gz")
+		manifest = check_layout(tarball, "linux-x64", "0123abcd")
+		self.assertEqual(manifest["key"], "0123abcd")
 		self.assertEqual(manifest["platform"], "linux-x64")
 		self.assertEqual(
 			{tool: entry["file"] for tool, entry in manifest["tools"].items()},
@@ -170,7 +278,9 @@ class Layout(unittest.TestCase):
 
 	def test_refuses_a_tool_tarball_that_is_not_what_tools_json_states(self) -> None:
 		built = {tool: self.tool_tarball(tool) for tool in TOOLS}
-		tarball = pack("7", "linux-x64", built, self.work / "out")
+		tarball = pack("0123abcd", "linux-x64", built, self.work / "out")
+		with self.assertRaises(SystemExit):
+			check_layout(tarball, "linux-x64", "another")
 		with tarfile.open(tarball) as archive:
 			members = [(m, archive.extractfile(m)) for m in archive.getmembers()]
 			contents = {m.name: (m, f.read() if f else b"") for m, f in members}
@@ -182,11 +292,11 @@ class Layout(unittest.TestCase):
 					member.size = len(data)
 				archive.addfile(member, io.BytesIO(data))
 		with self.assertRaises(SystemExit):
-			check_layout(broken, "linux-x64")
+			check_layout(broken, "linux-x64", "0123abcd")
 
 
 class Workflow(unittest.TestCase):
-	"""The workflow that publishes it, read as text."""
+	"""The workflow that builds them on CI, read as text."""
 
 	def setUp(self) -> None:
 		self.workflow = (REPO_ROOT / ".github" / "workflows" / "tools.yml").read_text()
@@ -204,16 +314,17 @@ class Workflow(unittest.TestCase):
 	def test_is_called_by_the_workflows_that_build_the_app(self) -> None:
 		self.assertIn("workflow_call:", self.workflow)
 		self.assertNotIn("tags:", self.workflow)
-		self.assertIn("scripts/build_tools.py --print-version", self.workflow)
 		for name in ("ci.yml", "nightly.yml"):
 			with self.subTest(workflow=name):
 				caller = (REPO_ROOT / ".github" / "workflows" / name).read_text()
 				self.assertIn("uses: ./.github/workflows/tools.yml", caller)
+				# The jobs that build the app take the tools this run built.
+				self.assertIn("pattern: tools-*", caller)
+				self.assertIn("path: ~/.cache/devhub/tools", caller)
 
-	def test_publishes_only_from_main_and_checks_the_release_is_immutable(self) -> None:
-		self.assertIn('"refs/heads/main"', self.workflow)
-		self.assertIn("dist/devhub-tools-*.tar.gz", self.workflow)
-		self.assertGreaterEqual(self.workflow.count("--jq .immutable"), 2)
+	def test_publishes_nothing(self) -> None:
+		self.assertNotIn("gh release", self.workflow)
+		self.assertNotIn("contents: write", self.workflow)
 
 	def test_nightly_publishes_no_tool_release_of_its_own(self) -> None:
 		nightly = (REPO_ROOT / ".github" / "workflows" / "nightly.yml").read_text()

@@ -14,6 +14,7 @@
  */
 
 import type { JsonValue } from "../../ipc/extensionHost.js";
+import type { Redactions } from "../../model/redactions.js";
 
 /** What the log keeps of one extension: its last 2 MiB. */
 export const CALL_LOG_BYTES = 2 * 1024 * 1024;
@@ -135,25 +136,6 @@ export function summarizeArguments(
   return args
     .map((value, index) => summarize(kinds[index] ?? "size", value))
     .join(", ");
-}
-
-/** Every value DevHub handed out, replaced by exact match. */
-export class Redactions {
-  readonly #values = new Set<string>();
-
-  /** A value handed out (a secret): never in a line from now on. */
-  add(value: string): void {
-    if (value.length > 0) this.#values.add(value);
-  }
-
-  apply(text: string): string {
-    let out = text;
-    // Longest first, so a secret that contains another is gone whole.
-    for (const value of [...this.#values].sort((a, b) => b.length - a.length)) {
-      out = out.replaceAll(value, "‹redacted›");
-    }
-    return out;
-  }
 }
 
 /** One extension's log: its last `CALL_LOG_BYTES` of lines. */

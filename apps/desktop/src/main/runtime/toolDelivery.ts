@@ -24,7 +24,7 @@
  * architecture, checks its sha256 against `product.json`, and leaves each
  * tool's tarball, still compressed, in `out/host-tools/<os>-<arch>/`, with
  * `out/host-tools/manifest.json` naming them. tmux and bash come from
- * DevHub's own tools release (`scripts/build_tools.py`), rg from
+ * DevHub's own tools build (`scripts/build_tools.py`), rg from
  * ripgrep's and node from nodejs.org and unofficial-builds.nodejs.org. On a host, the tarball is sent as bytes over the connection
  * that is already open, to the stdin of a `tar`. Neither this Mac nor the host
  * reaches the internet for it. A NAS behind a firewall has no route to

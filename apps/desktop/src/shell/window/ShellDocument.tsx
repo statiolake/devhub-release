@@ -12,14 +12,16 @@
  * (`pageHost/browserPlaces.ts`), so everything here paints over it. The
  * shell region is in the flow (not positioned): its ground is painted with
  * the root's, under the stills. Every other region is positioned and makes no
- * stacking context (`document.css`), so what is in it — a popover, a menu, a
- * divider — sits in the document's one stacking order (`tokens.css`) and
- * paints over the regions drawn after it: a popup is never trapped under a
- * region that happens to be laid over its own. The regions keep one order in
- * the document whatever is on screen (a region is never moved, which would
- * reset what it holds); the order is the draw order `windowRegions` gives
- * where two that are shown overlap, and the floating Sidebar is lifted by its
- * tier (`--z-sidebar`) rather than by moving.
+ * stacking context (`document.css`) but the Sidebar's, so what is in it — a
+ * popover, a menu, a divider — sits in the document's one stacking order
+ * (`tokens.css`), at the layer of what opened it, and paints over the
+ * regions drawn after it: a popup is never trapped under a region that
+ * happens to be laid over its own. The layers are the panes, then the status
+ * bar, then the Sidebar. The regions keep one order in the document whatever
+ * is on screen (a region is never moved, which would reset what it holds);
+ * the order is the draw order `windowRegions` gives where two that are shown
+ * overlap, and the Sidebar is over the content by its layer (`--z-sidebar`)
+ * rather than by moving.
  *
  * # A region not on screen
  *

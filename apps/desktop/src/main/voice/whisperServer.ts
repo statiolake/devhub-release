@@ -30,6 +30,7 @@ import { createServer } from "node:net";
 import { availableParallelism } from "node:os";
 
 import { cleanSpawnArgs } from "../terminal/cleanSpawn.js";
+import { childEnvironment } from "../shell/loginEnvironment.js";
 
 import { VOICE_SAMPLE_RATE } from "../../ipc/voice.js";
 import type { TranscribeOptions, Transcriber } from "./dictationStream.js";
@@ -72,8 +73,9 @@ export const NODE_DEPS: WhisperServerDeps = {
 	// A server that lives as long as DevHub: started with nothing of main's
 	// open but its stdio (`cleanSpawn.ts`).
 	spawn: (binary, args) => {
-		const program = cleanSpawnArgs(binary, args, undefined, process.env);
+		const program = cleanSpawnArgs(binary, args, undefined, childEnvironment());
 		return nodeSpawn(program.file, [...program.args], {
+			env: childEnvironment(),
 			stdio: ["ignore", "ignore", "pipe"],
 		});
 	},

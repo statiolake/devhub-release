@@ -90,7 +90,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "bool",
         default: "true",
         means:
-          "端末とエージェントを、GUI アプリが受け取る素の環境ではなく、ログインシェルの環境 (PATH など) で始める。",
+          "DevHub が起動するすべてのプログラム (端末、エージェント、gh や git、言語サーバー) を、GUI アプリが受け取る素の環境ではなく、ログインシェルの環境 (PATH など) で始める。",
         example: "false",
       },
       {
@@ -143,6 +143,15 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         default: '"git"',
         means: "DevHub が使う git。",
         example: '"/usr/bin/git"',
+        machine: true,
+      },
+      {
+        key: "runtimes.op",
+        type: "string: 絶対パス、~/...、または PATH 上の名前",
+        default: '"op"',
+        means:
+          "op://… の参照と 1Password のログイン項目を読む 1Password CLI。DevHub は同梱しない (入れていなければ、op:// を使ったときにそう言って断る)。",
+        example: '"/opt/homebrew/bin/op"',
         machine: true,
       },
       {
@@ -421,10 +430,10 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
       },
       {
         key: "extensions.*.secrets",
-        type: "table of slot = secret name",
+        type: "table of slot = secret reference",
         means:
-          "拡張機能が宣言する各スロットを、DevHub のシークレットストア (`devhub --tell secrets set <name>`) のどのシークレットで埋めるか。値はファイルには書かない。",
-        example: '{ token = "docker-hub-token" }',
+          "拡張機能が宣言する各スロットを、どのシークレットの参照で埋めるか: devhub://<名前空間>/<名前> (DevHub の保存先。`devhub --tell secrets set <参照>` で入れる) か op://<保管庫>/<項目>/<フィールド> (1Password。DevHub が op で読む)。拡張機能が値を書けるのは devhub:// のスロットだけ。値はファイルには書かない。",
+        example: '{ token = "devhub://local/docker-hub-token" }',
       },
       {
         key: "extensions.*.hosts",
@@ -459,12 +468,12 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
     header: "[browser]",
     keys: [
       {
-        key: "browser.mode",
-        type: "string",
-        default: '"off"',
+        key: "browser.agent_access",
+        type: 'string array of "full_session" | "private" | "send_files" | "receive_files" | "fill_logins"',
+        default: "[]",
         means:
-          '各ワークスペースが始まるとき (新しいもの、DevHub が起動するたびにすべて) にエージェントが内蔵ブラウザでしてよいこと: "full" (フルセッションのコンテナ、DevHub が保つプロファイルを含むすべてのタブ)、"secret" (シークレットのコンテナ 1、2、3 … だけ — シークレットタブ)、"off"。マスター自身はいつでもどのコンテナも開ける。ワークスペースごとに、この起動の間だけ変えられる (ブラウザのペーンとエージェントのステータスバーの Full · Secret Only · Off)。',
-        example: '"secret"',
+          'エージェントが内蔵ブラウザでしてよいことの既定。エージェントごとに、マスターがそのエージェントのステータスバーのブラウザの項目 (またはコマンド browser_access_*) でチェックを付け外しするまで、この値に従う (付け外しは DevHub を終えるまで続き、保存されない): "full_session" (フルセッション: マスターのサインインを保つプロファイルのタブとクッキー)、"private" (プライベート: エージェント自身のシークレットコンテナ)、"send_files" (ページに送るファイルを確かめずに送る。ワークスペースのフォルダの中からだけ)、"receive_files" (ページからのダウンロードを聞かずにワークスペースの .devhub/downloads に保存する。マスターが常に許可しないと決めたサイトは除く)、"fill_logins" (ログイン情報を入力する: ページのログインフォームに、[credentials] sources のログイン情報の入力を頼める。入力のたびにマスターが承認し、値はエージェントに渡らない。docs/secrets.md)。"full_session" か "private" がなければ、エージェントはブラウザを使えない。マスター自身はいつでもどのコンテナも開ける。',
+        example: '["private"]',
       },
     ],
   },
@@ -617,7 +626,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         type: "number >= 0 (seconds)",
         default: "3600",
         means:
-          "GUI エージェントの CLI (とそれが始めたもの) を、何も起きないままこの時間たったら止める。次のメッセージでまた始まる。0: 止めない。",
+          "GUI エージェントの CLI (とそれが始めたもの) を、何も起きないままこの時間たったら止める。Claude はプロンプトキャッシュが切れた時点で、これより早く止める。次のメッセージでまた始まる。0: 止めない (キャッシュ切れや圧縮の後も)。",
         example: "1800",
       },
       {
@@ -679,16 +688,114 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
     ],
   },
   {
+    header: "[secrets]",
+    docs: "docs/secrets.md",
+    note: "シークレットの値はどの設定にも書かない。設定に書くのは参照だけ: devhub://<名前空間>/<名前> (DevHub の保存先。macOS ではキーチェーン、ほかでは 0600 のファイル) か op://<保管庫>/<項目>/<フィールド> (1Password。DevHub が [runtimes] op の 1Password CLI で読む。読むたびに 1Password が承認を求めることがあり、[secrets] remember_until_quit に保管庫を書けば DevHub を終えるまで値を覚える)。DevHub の保存先の値は `pbpaste | devhub --tell secrets set <参照>` で入れる。`devhub --tell secrets refs` は設定が名指す参照とその場所を、`devhub --tell secrets migrate` は参照より前の形 (名前だけのシークレット、api_key_secret、プロファイルの secrets) を参照に移す。",
+    keys: [
+      {
+        key: "secrets.for_agents",
+        type: "array of secret references",
+        default: "[]",
+        means:
+          "エージェントが自分の求めで DevHub に使ってもらえる参照 (コマンドに渡す値など)。ここにないものはエージェントの求めでは使わない。マスターが設定に書いたもの (API キー、プロファイルの secret_env、拡張機能のスロット) にはいらない。エージェントがブラウザの欄に入れるよう頼める (browser fill-secret。ブラウザの許可「ログイン情報を入力する」が要り、入力のたびにマスターが承認する)。",
+        example: '["devhub://local/github-token"]',
+      },
+      {
+        key: "secrets.remember_until_quit",
+        type: "array of sources (devhub://<名前空間> か op://<保管庫>)",
+        default: "[]",
+        means:
+          "一度読んだ値を DevHub が終わるまで覚えておく出どころ。ないもの (既定) は使うたびに読み直す。`secrets set` や `secrets delete`、設定の変更で覚えた値は捨てる。",
+        example: '["devhub://work"]',
+      },
+      {
+        key: "secrets.agent_access",
+        type: 'string array of "secrets_for_programs"',
+        default: "[]",
+        means:
+          'エージェントのブラウザの外の許可の既定 ([browser] agent_access のブラウザの許可と同じ仕組み)。エージェントごとに、マスターがそのエージェントのステータスバーの許可の項目 (またはコマンド agent_access_secrets_for_programs) でチェックを付け外しするまで、この値に従う (付け外しは DevHub を終えるまで続き、保存されない。付け外ししていないエージェントには、この値の変更がすぐ届く): "secrets_for_programs" (コマンドと SSH にシークレットを渡す: [secrets] for_agents のシークレットをコマンドに環境変数か標準入力で、ssh にパスワード、鍵のパスフレーズ、鍵での署名を渡すよう頼める。渡すたびにマスターが承認する)。決めるのはマスター: エージェントは頼まれずにこのキーを書かない。',
+        example: '["secrets_for_programs"]',
+      },
+    ],
+  },
+  {
+    header: "[credentials]",
+    docs: "docs/secrets.md",
+    note: "ブラウザのログイン情報の出どころ。サイトごとには何も書かない: ページのオリジンに合う項目が、ここに並べた出どころから見つかる。DevHub の項目は `devhub --tell secrets logins add` で入れる (ID・パスワード・ヒント。パスワードは標準入力から読み、DevHub の保存先にだけ置く)。エージェントが入力を頼めるのは、ブラウザの許可「ログイン情報を入力する」があるときだけで、入力のたびにマスターが承認する。",
+    keys: [
+      {
+        key: "credentials.sources",
+        type: "array of sources (devhub://<名前空間> か op://<保管庫>)",
+        default: '["devhub://web"]',
+        means:
+          "ログイン情報を探す出どころ。この順に候補になる。devhub://<名前空間> は DevHub の項目のうちその名前空間に参照を置くもの。op://<保管庫> (1Password) はその保管庫のログイン項目で、ウェブサイトがページに合うもの (ユーザー名が ID、タグがヒント)。読めなかった出どころは、候補を探すときにその理由を言う。",
+        example: '["devhub://web", "devhub://staging"]',
+      },
+    ],
+  },
+  {
+    header: "[ssh]",
+    docs: "docs/secrets.md",
+    note: "DevHub 自身の ssh (SSH ワークスペースの接続) が何で認証するか。入り方ごとに 1 か所: パスワードは [credentials] sources のログイン情報 (オリジン ssh://<ホスト>)、DevHub が持つ鍵は [[ssh.keys]]、それ以外の鍵はマスター自身の ssh-agent (ここの agent。なければ DevHub を起動したときの SSH_AUTH_SOCK)。Tailscale SSH のホストには設定はいらない (認証はホストの側で、check のときのサインインは DevHub が知らせる)。ssh はホストが受け付ける方法を ~/.ssh/config のとおりに順に試す。",
+    keys: [
+      {
+        key: "ssh.agent",
+        type: "path (絶対か ~/。ssh-agent のソケット)",
+        means:
+          "DevHub 自身の ssh が、[[ssh.keys]] にない鍵を頼むマスター自身の ssh-agent。書かなければ、DevHub を起動したときの SSH_AUTH_SOCK のもの。1Password の SSH エージェントや、SSH_AUTH_SOCK と別のエージェントを使うときに書く。使うのは DevHub 自身の接続 (そのホストへの接続だと session-bind で確かめられたもの) だけで、エージェントの ssh は今までどおり SSH_AUTH_SOCK のエージェントだけに届く (ここのエージェントには届かない)。署名を承認するかはそのエージェントが決める (1Password からは、頼んでいるのは DevHub に見える)。ソケットに届かなければ、`devhub --tell secrets log` にその理由が出る。",
+        example:
+          '"~/Library/Group Containers/2BUA8C4S2C.com.1password/t/agent.sock"',
+        machine: true,
+      },
+    ],
+  },
+  {
+    header: "[[ssh.keys]]",
+    docs: "docs/secrets.md",
+    note: 'SSH の鍵。値はどこにも書かない: key は秘密鍵の中身を保存した参照、passphrase はパスフレーズの参照。key の鍵は DevHub 自身の SSH エージェントが署名のたびに参照から読んでメモリの中で署名し (ディスクに書かず、渡さない)、passphrase のある file の鍵も DevHub のエージェントがファイルを読んで復号し、署名する (パスフレーズは ssh にも誰にも渡さない)。SSH のパスワードは [credentials] sources のログイン情報で、オリジンは ssh://<ホスト>。DevHub 自身の SSH ワークスペースの接続は、ここの鍵と合うパスワードを承認なしで使う。エージェントの ssh が使うには「コマンドと SSH にシークレットを渡す」の許可と、そのたびのマスターの承認が要る (許可のないエージェントの ssh には、DevHub の鍵を見せもしない)。\n\n```toml\n[[ssh.keys]]\nkey = "devhub://ssh/deploy"\npassphrase = "devhub://ssh/deploy-pass"\nhosts = ["build.example.com"]\n\n[[ssh.keys]]\nfile = "~/.ssh/id_ed25519"\npassphrase = "op://Private/Laptop SSH/passphrase"\n```',
+    keys: [
+      {
+        key: "ssh.keys[].key",
+        type: "secret reference (file とどちらか一方)",
+        means:
+          "秘密鍵の中身 (OpenSSH の形か PEM。ssh-keygen が書いたファイルそのまま) を保存した参照。署名のたびに参照から読み、暗号化されていれば passphrase で復号して、DevHub のエージェントがメモリの中でだけ使う (公開鍵だけを DevHub を終えるまで覚える)。`devhub --tell secrets set devhub://ssh/deploy < ~/.ssh/deploy` で入れる。",
+        example: '"devhub://ssh/deploy"',
+      },
+      {
+        key: "ssh.keys[].file",
+        type: "path (絶対か ~/。key とどちらか一方)",
+        means:
+          "このマシンの鍵のファイル (既定の名前か ~/.ssh/config の IdentityFile で ssh が使うもの)。ファイルはそのまま。passphrase があれば、DevHub のエージェントが署名のたびにファイルを読み、passphrase で復号してメモリの中で署名する。ssh はパスフレーズを聞かず、DevHub もパスフレーズを誰にも渡さない (askpass はパスフレーズの問いに答えない)。passphrase がなければ、ssh が自分でファイルを読む。",
+        example: '"~/.ssh/id_ed25519"',
+        machine: true,
+      },
+      {
+        key: "ssh.keys[].passphrase",
+        type: "secret reference",
+        means:
+          "鍵のパスフレーズを保存した参照。暗号化されていない鍵にはいらない。",
+        example: '"devhub://ssh/deploy-pass"',
+      },
+      {
+        key: "ssh.keys[].hosts",
+        type: "array of host names (key の鍵だけ)",
+        means:
+          "この鍵で署名するホスト。ほかのホストへの接続には使わない。接続先は ssh が知らせるホスト鍵 (session-bind@openssh.com) で確かめ、その鍵が known_hosts でこの名前のものかを見る。ないとどのホストにも使う。",
+        example: '["build.example.com"]',
+      },
+    ],
+  },
+  {
     header: "[claude]",
     docs: "docs/claude-billing.md",
-    note: "ここにキーは書かない: ここに書くのはキーのある場所 (DevHub のシークレットストア — macOS ではキーチェーン、ほかでは 0600 のファイル — に `devhub --tell secrets set <name>` で入れたもの、または DevHub を起動するときの環境変数)。使う順は、まずサブスクリプション、DevHub が数えた支出が月の上限より下なら API キー (Agent SDK のバックエンド。プランの月の API クレジットで払える)、次にプランの追加の使用量、それから再び API キー。キーの作り方: サードパーティのアプリに API キーを渡す OAuth や CLI の道はない (Claude Code 自身の Console へのログインは Claude Code の中だけのもので、使い回せない) ので、マスターが Claude Console で作る。まず claude.ai でプランに Console の組織を結びつけ (Settings > Billing > API credits)、月のクレジットがそこに入るようにする。API キー (api_key_secret): その組織で Console > Settings > API keys (platform.claude.com/settings/keys)。それから `pbpaste | devhub --tell secrets set anthropic-api-key`。値は標準入力から読み、表示しない。",
+    note: 'ここにキーは書かない: ここに書くのはキーの参照 (api_keys。DevHub の保存先 — macOS ではキーチェーン、ほかでは 0600 のファイル — に `devhub --tell secrets set <参照>` で入れたもの)。使う順は、まずサブスクリプション、DevHub が数えた支出が月の上限より下なら API キー (Agent SDK のバックエンド。プランの月の API クレジットで払える)、次にプランの追加の使用量、それから再び API キー。キーの作り方: サードパーティのアプリに API キーを渡す OAuth や CLI の道はない (Claude Code 自身の Console へのログインは Claude Code の中だけのもので、使い回せない) ので、マスターが Claude Console で作る。まず claude.ai でプランに Console の組織を結びつけ (Settings > Billing > API credits)、月のクレジットがそこに入るようにする。API キー: その組織で Console > Settings > API keys (platform.claude.com/settings/keys)。それから `pbpaste | devhub --tell secrets set devhub://local/anthropic-api-key` で入れ、api_keys = ["devhub://local/anthropic-api-key"] と書く。値は標準入力から読み、表示しない。',
     keys: [
       {
         key: "claude.api_switch",
         type: "bool",
         default: "false",
         means:
-          "Claude の 5 時間か週の枠がいっぱいの間 (やエージェントが上限で止まったとき)、この Mac の Claude GUI エージェントを、番と番の間に同じセッションのまま、API キーで Agent SDK のバックエンドで動かす。枠がリセットされたら idle のときに CLI とサブスクリプションに戻る。その間に始まる新しい Claude のセッションは SDK で始まる。エージェントには API の印が出る。api_key_secret か api_key_env が要る。",
+          "Claude の 5 時間か週の枠がいっぱいの間 (やエージェントが上限で止まったとき)、この Mac の Claude GUI エージェントを、番と番の間に同じセッションのまま、API キーで Agent SDK のバックエンドで動かす。枠がリセットされたら idle のときに CLI とサブスクリプションに戻る。その間に始まる新しい Claude のセッションは SDK で始まる。エージェントには API の印が出る。api_keys にキーが要る。",
         example: "true",
       },
       {
@@ -716,22 +823,6 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         example: "true",
       },
       {
-        key: "claude.api_key_secret",
-        type: "string",
-        means:
-          "DevHub のシークレットストアにある Console の API キーの名前 (キーはパイプで入れる: `devhub --tell secrets set <name> < key.txt`)。Agent SDK のバックエンドが SDK の env オプション (ANTHROPIC_API_KEY) にだけ読み込む。api_key_env より優先する。Agent SDK の使用量として請求され、結びつけた Console の組織のプランの月の API クレジットで払える。",
-        example: '"anthropic-api-key"',
-        machine: true,
-      },
-      {
-        key: "claude.api_key_env",
-        type: "string (変数名。ANTHROPIC_API_KEY は不可)",
-        means:
-          "シークレットが指定されていないとき、API キーを持つ環境変数。DevHub (つまり各エージェントのホスト) が起動するときの環境に入っている必要がある。",
-        example: '"DEVHUB_ANTHROPIC_API_KEY"',
-        machine: true,
-      },
-      {
         key: "claude.api_monthly_limit_usd",
         type: "number >= 0 (USD)",
         default: "0",
@@ -749,11 +840,13 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
       },
       {
         key: "claude.api_keys",
-        type: "array of labels (小文字、数字、_ -)",
+        type: "array of secret references",
         default: "[]",
         means:
-          "API バックエンドの API キーの組を、使う順に。ラベル work はシークレット anthropic-api-key.work (devhub --tell secrets set anthropic-api-key.work。macOS ではキーチェーンの項目 devhub.anthropic-api-key.work)。使っているキーを API がクレジット不足で断ったら、API のエージェントは次のキーで続ける。すべてのキーが断られてはじめて API は尽きる。claude.accounts とは独立: クレジットはサブスクリプションではなくキーの Console の組織のもの。空: api_key_secret / api_key_env だけ。",
-        example: '["work", "personal"]',
+          "API バックエンドの API キーを、シークレットの参照で、使う順に (1 つのキーは 1 つだけの並び)。devhub://<名前空間>/<名前> は DevHub の保存先 (`pbpaste | devhub --tell secrets set <参照>`)、op://… は 1Password (この起動で読むのに失敗するまでは使えるキーと見なす)。Agent SDK のバックエンドを始めるたびに DevHub が値を読み、ブリッジが読んで消すファイルで渡す。SDK の env オプション (ANTHROPIC_API_KEY) にだけ入る。使っているキーを API がクレジット不足で断ったら、API のエージェントは次のキーで続ける。すべてのキーが断られてはじめて API は尽きる。claude.accounts とは独立: クレジットはサブスクリプションではなくキーの Console の組織のもの。空: キーなし、API では動かさない。",
+        example:
+          '["devhub://work/anthropic-api-key", "devhub://local/anthropic-api-key.personal"]',
+        machine: true,
       },
     ],
   },
@@ -792,7 +885,7 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         key: "agent_profiles[].args",
         type: "string array",
         means:
-          "毎回の起動に足す引数。キーは書かない: --api-key や --token のあるプロファイルは始めない (そのファイルも通知付きで読み込む)。キーは secrets で指定する。",
+          "毎回の起動に足す引数。キーは書かない: --api-key や --token のあるプロファイルは始めない (そのファイルも通知付きで読み込む)。キーは secret_env で指定する。",
         example: '["--model", "opus"]',
       },
       {
@@ -802,11 +895,11 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         example: '{ CLAUDE_CONFIG_DIR = "~/.claude-work" }',
       },
       {
-        key: "agent_profiles[].secrets",
-        type: "table NAME = secret name",
+        key: "agent_profiles[].secret_env",
+        type: "table NAME = secret reference",
         means:
-          "値が DevHub のシークレットストア (`devhub --tell secrets set <name>`) にある変数を、そこでの名前で。起動は CLI が始まる直前にそれぞれを読む (GUI エージェントのホストは CLI を始めるたびに読むので、再起動すればその後ストアに入れたキーも使う)。値は設定にも argv にもログにも出ない。ホストでは、DevHub がまず接続の標準入力でそこの ~/.devhub/secrets/<name> (0600、そのログインの 0700 のディレクトリー) に写しを書き、起動はそれを読む。そこでの起動、再起動、セッションの一覧のたびに書き直す。DevHub はその写しを消さない: マスターが消す (そこで rm ~/.devhub/secrets/<name>) まで、ホストに、コンテナの書き込み層に (そこからコミットしたイメージにも) 残る。変数は env かここのどちらか一方に書く。",
-        example: '{ CURSOR_API_KEY = "cursor-api-key" }',
+          "値がシークレットの変数を、その参照で: devhub://<名前空間>/<名前> (DevHub の保存先。`pbpaste | devhub --tell secrets set <参照>` で入れる) か op://<保管庫>/<項目>/<フィールド> (1Password。DevHub が op で読む)。DevHub は起動のたびに値を読み、プログラムが動くマシンの ~/.devhub/secrets (0600、そのログインの 0700 のディレクトリー) のファイルに接続の標準入力で書き、起動はプログラムを始める直前にそれを読んで消す。GUI エージェントのホストは CLI を始めるたびに読むので、DevHub はそのたびに置き直す (再起動すればその後保存先に入れたキーも使う)。読まれずに残ったファイルは、そのマシンへの次の書き込みが 10 分を過ぎたものを消す。値は設定にも argv にもログにも出ない。変数は env かここのどちらか一方に書く。env に devhub:// と書いても参照ではなくその文字列のまま渡る。",
+        example: '{ CURSOR_API_KEY = "devhub://local/cursor-api-key" }',
       },
       {
         key: "agent_profiles[].hidden",
@@ -989,6 +1082,14 @@ export const CONFIG_REFERENCE: readonly ConfigSectionReference[] = [
         default: "{}",
         means: `すべての Orchestrator のセッションの環境。プロファイルと同じ規則でキーは書かない: ${secretRuleSentence()} 値のあるものは保存せず、ファイルにそれがある間は Orchestrator のセッションを始めず、そう通知し続ける。`,
         example: '{ CLAUDE_CODE_AUTO_COMPACT_WINDOW = "256000" }',
+      },
+      {
+        key: "orchestrator.secret_env",
+        type: "table NAME = secret reference",
+        default: "{}",
+        means:
+          "すべての Orchestrator のセッションの、値がシークレットの変数を参照で。agent_profiles[].secret_env と同じ規則。",
+        example: '{ GH_TOKEN = "devhub://local/github-token" }',
       },
       {
         key: "orchestrator.usage_limit_percent",

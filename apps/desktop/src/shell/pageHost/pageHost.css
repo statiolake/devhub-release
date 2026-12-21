@@ -288,7 +288,7 @@
 /* A float of the window's: its tier is in the float layer
    (`window/floats.ts`), and nowhere else. */
 :where(#floats) .browser-question {
-  z-index: var(--z-popover);
+  z-index: var(--z-pane-popover);
 }
 
 /* The link a question is about (`Question`): all of it, the scheme and
@@ -313,13 +313,37 @@
   line-height: var(--leading);
 }
 
+/* A page's dialog (`DialogQuestion`): its words as the page wrote them,
+   lines kept, a few lines at most and the rest scrolled to; whose page it
+   is under them; a prompt's field across the question. */
+.browser-question-dialog .browser-note-text {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.browser-question-message {
+  display: block;
+  max-height: calc(6 * var(--leading));
+  overflow-y: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.browser-question-who {
+  color: var(--secondary);
+  font-size: var(--text-small);
+}
+
 /* The words of a declined ask (`Notes`): the one field under the toolbar,
    its answers after it. */
 .browser-note-form {
   gap: var(--space-1);
 }
 
-.browser-note-form input {
+.browser-note-form input,
+.browser-question-dialog input {
   flex: 1;
   min-width: 0;
   height: var(--control-height);

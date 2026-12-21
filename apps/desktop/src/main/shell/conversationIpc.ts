@@ -28,6 +28,7 @@ import {
 	type CliDefaults,
 	type CliSetting,
 } from "../../model/cliDefaults.js";
+import type { GoalRequest } from "../../model/goal.js";
 import type { AgentProfileChoice } from "../../model/profileChoices.js";
 import type { AgentId, AgentPresentation } from "../../model/domain.js";
 import { sessionScope } from "../agent/conversation/resume.js";
@@ -540,6 +541,11 @@ function requestFrom(wire: unknown):
 				break;
 			}
 			return { kind: "set-setting", which: command.which, id: command.id };
+		case "goal": {
+			const request = goalRequestWire(command.request);
+			if (request === undefined) break;
+			return { kind: "goal", request };
+		}
 		case "mcp": {
 			const request = command.request as Partial<{
 				action: unknown;
@@ -562,6 +568,33 @@ function requestFrom(wire: unknown):
 		}
 	}
 	throw new Error(`${JSON.stringify(wire)} is not a conversation command`);
+}
+
+/** A goal request as the page sent it, checked field by field (`model/goal.ts`). */
+function goalRequestWire(value: unknown): GoalRequest | undefined {
+	const request = value as Partial<Record<string, unknown>> | null;
+	switch (request?.["action"]) {
+		case "pause":
+		case "resume":
+		case "clear":
+			return { action: request["action"] };
+		case "set": {
+			const objective = request["objective"];
+			const budget = request["tokenBudget"];
+			if (typeof objective !== "string" || objective.trim() === "") return;
+			if (
+				budget !== undefined &&
+				!(
+					typeof budget === "number" &&
+					Number.isSafeInteger(budget) &&
+					budget > 0
+				)
+			)
+				return;
+			return { action: "set", objective, tokenBudget: budget };
+		}
+	}
+	return undefined;
 }
 
 /**

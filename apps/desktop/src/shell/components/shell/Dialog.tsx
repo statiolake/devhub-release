@@ -229,7 +229,8 @@ export function Dialog({
       // The keys stay in the dialog.
       const stops = [
         ...(panel.current?.querySelectorAll<HTMLElement>(
-          'input, textarea, select, button:not(:disabled), [tabindex="0"]',
+          // A roving tabindex's other members (`-1`) are no stop.
+          'input:not(:disabled):not([tabindex="-1"]), textarea, select, button:not(:disabled), [tabindex="0"]',
         ) ?? []),
       ];
       if (stops.length === 0) return;

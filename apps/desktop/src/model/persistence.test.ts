@@ -1,6 +1,7 @@
 import { chmod, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import type { DevhubRef } from "./secretRef.js";
 import { AppModel } from "./appModel.js";
 import {
   AgentProfile,
@@ -120,10 +121,10 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
     readonly values = new Map<string, string>();
     sets = 0;
     refuse: string | undefined;
-    async set(name: string, value: string): Promise<void> {
+    async set(ref: DevhubRef, value: string): Promise<void> {
       this.sets += 1;
       if (this.refuse !== undefined) throw new Error(this.refuse);
-      this.values.set(name, value);
+      this.values.set(ref.uri, value);
     }
   }
 
@@ -194,7 +195,7 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
     const keys = new FakeKeys();
     const { state } = await store.loadState();
     const { report } = await startState(store, state, keys, accept);
-    const name = `agent-${AG_B}.openai_api_key`;
+    const name = `devhub://local/agent-${AG_B}.openai_api_key`;
     expect(report).toEqual({
       moved: [
         {
@@ -214,7 +215,7 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
     const restored = hydrateModel(saved, [codex], today());
     expect(agentIds(restored)).toEqual([AG_A, AG_B]);
     const agent = restored.snapshot().workspaces[0].agents[1]!;
-    expect([...agent.profile.secrets]).toEqual([["OPENAI_API_KEY", name]]);
+    expect([...agent.profile.secretEnv]).toEqual([["OPENAI_API_KEY", name]]);
     expect([...agent.profile.env]).toEqual([["CODEX_HOME", "/h"]]);
     // Where the person was is where they are.
     expect(restoreNavigation(saved)).toEqual({
@@ -230,7 +231,9 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
     expect(await filesHoldingTheKey()).toEqual([]);
     const notice = movedKeysNotice(report.moved, "Keychain")!;
     expect(notice).toContain("env OPENAI_API_KEY");
-    expect(notice).toContain(`Keychain: agent-${AG_B}.openai_api_key`);
+    expect(notice).toContain(
+      `Keychain: devhub://local/agent-${AG_B}.openai_api_key`,
+    );
     expect(notice).toContain("out of its state file and its backup");
     for (const text of [notice, JSON.stringify(report)])
       expect(text).not.toContain(KEY);
@@ -341,13 +344,13 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
     const keys = new FakeKeys();
     const { state } = await store.loadState();
     const { report } = await startState(store, state, keys, accept);
-    const name = `agent-${AG_B}.cursor_api_key`;
+    const name = `devhub://local/agent-${AG_B}.cursor_api_key`;
     expect(report.moved[0]!.names).toEqual([name]);
     expect(report.moved[0]!.unread).toEqual([]);
     expect([...keys.values]).toEqual([[name, KEY]]);
     const record = state.workspaces[0]!.agents[1]!;
     expect(record.profile_args).toEqual(["-e", "x"]);
-    expect(record.profile_secrets).toEqual({ CURSOR_API_KEY: name });
+    expect(record.profile_secret_env).toEqual({ CURSOR_API_KEY: name });
     expect(await filesHoldingTheKey()).toEqual([]);
   });
 
@@ -370,12 +373,12 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
       const keys = new FakeKeys();
       const { state } = await store.loadState();
       const { report } = await startState(store, state, keys, accept);
-      const name = `agent-${AG_B}.arg-${flag}`;
+      const name = `devhub://local/agent-${AG_B}.arg-${flag}`;
       expect(report.moved[0]!.unread).toEqual([name]);
       expect([...keys.values]).toEqual([[name, KEY]]);
       const record = state.workspaces[0]!.agents[1]!;
       expect(record.profile_args).toEqual([]);
-      expect(record.profile_secrets).toBeUndefined();
+      expect(record.profile_secret_env).toBeUndefined();
       expect(movedKeysNotice(report.moved, "file")).toContain(
         `nothing reads ${name}: a restart of it starts without that key`,
       );
@@ -389,7 +392,7 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
       name: "Codex",
       machine: "local" as const,
       given: ["env OPENAI_API_KEY"],
-      names: [`agent-${AG_A}.openai_api_key`],
+      names: [`devhub://local/agent-${AG_A}.openai_api_key`],
       unread: [],
     };
     const two = {
@@ -397,12 +400,12 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
       agentId: AG_B,
       name: "Cursor",
       given: ["the argument --api-key"],
-      names: [`agent-${AG_B}.cursor_api_key`],
+      names: [`devhub://local/agent-${AG_B}.cursor_api_key`],
     };
     const text = movedKeysNotice([one, two], "file")!;
     expect(text).toContain("The Agent Codex was started");
     expect(text).toContain("The Agent Cursor was started");
-    expect(text).toContain(`agent-${AG_B}.cursor_api_key`);
+    expect(text).toContain(`devhub://local/agent-${AG_B}.cursor_api_key`);
     expect(movedKeysNotice([], "file")).toBeUndefined();
   });
 
@@ -483,41 +486,50 @@ describe("an Agent whose launch snapshot gives a key as plain text", () => {
         agents: [
           record(kept, {
             profile_env: {},
-            profile_secrets: { OPENAI_API_KEY: `agent-${kept}.openai_api_key` },
+            profile_secret_env: {
+              OPENAI_API_KEY: `devhub://local/agent-${kept}.openai_api_key`,
+            },
           }),
           record(held, { profile_env: { OPENAI_API_KEY: KEY } }),
         ],
       },
     ];
     const names = [
-      "anthropic-api-key",
-      `agent-${kept}.openai_api_key`,
+      "devhub://local/anthropic-api-key",
+      `devhub://local/agent-${kept}.openai_api_key`,
       // A held Agent's first key, written before the store refused the
       // next: removed, and written again by the next start's try.
-      `agent-${held}.openai_api_key`,
-      `agent-${held}.arg-token`,
-      `agent-${gone}.openai_api_key`,
-      `agent-${gone}.arg-token`,
+      `devhub://local/agent-${held}.openai_api_key`,
+      `devhub://local/agent-${held}.arg-token`,
+      `devhub://local/agent-${gone}.openai_api_key`,
+      `devhub://local/agent-${gone}.arg-token`,
       // Named in a profile of the settings.
-      `agent-${gone}.anthropic_api_key`,
+      `devhub://local/agent-${gone}.anthropic_api_key`,
     ];
     expect(
-      snapshotSecretsToSweep(names, state, [`agent-${gone}.anthropic_api_key`]),
+      snapshotSecretsToSweep(names, state, [
+        `devhub://local/agent-${gone}.anthropic_api_key`,
+      ]),
     ).toEqual({
-      remove: [`agent-${held}.openai_api_key`, `agent-${gone}.openai_api_key`],
-      unread: [`agent-${gone}.arg-token`],
+      remove: [
+        `devhub://local/agent-${held}.openai_api_key`,
+        `devhub://local/agent-${gone}.openai_api_key`,
+      ],
+      unread: [`devhub://local/agent-${gone}.arg-token`],
     });
-    expect(unreadKeyNotice(`agent-${gone}.arg-token`)).toContain(
-      `devhub --tell secrets delete agent-${gone}.arg-token`,
+    expect(unreadKeyNotice(`devhub://local/agent-${gone}.arg-token`)).toContain(
+      `devhub --tell secrets delete devhub://local/agent-${gone}.arg-token`,
     );
   });
 
   it("is kept under a name the store takes, however long the variable", () => {
     const short = snapshotSecretName(AG_B, "OPENAI_API_KEY");
-    expect(short).toBe(`agent-${AG_B}.openai_api_key`);
+    expect(short).toBe(`devhub://local/agent-${AG_B}.openai_api_key`);
     const long = snapshotSecretName(AG_B, "AWS_BEARER_TOKEN_BEDROCK");
-    expect(long).toMatch(/^agent-[0-9a-f-]{36}\.[0-9a-f]{16}$/u);
-    expect(long.length).toBeLessThanOrEqual(64);
+    expect(long).toMatch(
+      /^devhub:\/\/local\/agent-[0-9a-f-]{36}\.[0-9a-f]{16}$/u,
+    );
+    expect(long.slice("devhub://local/".length).length).toBeLessThanOrEqual(64);
   });
 });
 
@@ -810,26 +822,26 @@ describe("projection", () => {
     model.addAgent(
       WS_A,
       AG_B,
-      cursor(new Map([["CURSOR_API_KEY", "cursor-api-key"]])),
+      cursor(new Map([["CURSOR_API_KEY", "devhub://local/cursor-api-key"]])),
       "tui",
     );
     const state = stateFromSnapshot(model.snapshot());
     const record = state.workspaces[0].agents.find(
       (one) => one.agent_id === AG_B,
     )!;
-    expect(record.profile_secrets).toEqual({
-      CURSOR_API_KEY: "cursor-api-key",
+    expect(record.profile_secret_env).toEqual({
+      CURSOR_API_KEY: "devhub://local/cursor-api-key",
     });
     expect(
-      "profile_secrets" in
+      "profile_secret_env" in
         state.workspaces[0].agents.find((one) => one.agent_id === AG_A)!,
     ).toBe(false);
     // The snapshot's, not the profile's as it is configured now.
     const restored = hydrateModel(state, [codex, cursor(new Map())], today());
-    expect([...restored.agent(AG_B)!.profile.secrets]).toEqual([
-      ["CURSOR_API_KEY", "cursor-api-key"],
+    expect([...restored.agent(AG_B)!.profile.secretEnv]).toEqual([
+      ["CURSOR_API_KEY", "devhub://local/cursor-api-key"],
     ]);
-    expect(restored.agent(AG_A)?.profile.secrets.size).toBe(0);
+    expect(restored.agent(AG_A)?.profile.secretEnv.size).toBe(0);
   });
 
   it("round-trips whether the orchestrator manages a Workspace, absent as not", () => {
@@ -1155,6 +1167,39 @@ describe("a version-3 file with a close in it", () => {
     // that can be resumed from a file is the thing this version removed.
     expect(JSON.stringify(written)).not.toContain("agents_step");
     expect(JSON.stringify(written)).not.toContain("progress");
+  });
+});
+
+describe("a version-14 file whose Agent keeps keys by store name", () => {
+  it("loads them as references in devhub://local/, under profile_secret_env", async () => {
+    const state = freshState();
+    const agent = {
+      ...stateFromSnapshot(populatedModel().snapshot()).workspaces[0]!
+        .agents[0]!,
+      profile_env: {},
+    } as Record<string, unknown>;
+    delete agent["profile_secret_env"];
+    agent["profile_secrets"] = { CURSOR_API_KEY: "cursor-api-key" };
+    const file = {
+      ...state,
+      schema_version: 14,
+      workspaces: [
+        {
+          ...stateFromSnapshot(populatedModel().snapshot()).workspaces[0]!,
+          agents: [agent],
+        },
+      ],
+    };
+    const directory = makeScratchDir("state");
+    const path = join(directory, "state.json");
+    await writeFile(path, JSON.stringify(file), { mode: 0o600 });
+    const loaded = (await new JsonStateStore(path).loadState()).state;
+    expect(loaded.schema_version).toBe(STATE_SCHEMA_VERSION);
+    const record = loaded.workspaces[0]!.agents[0]!;
+    expect(record.profile_secret_env).toEqual({
+      CURSOR_API_KEY: "devhub://local/cursor-api-key",
+    });
+    expect("profile_secrets" in record).toBe(false);
   });
 });
 

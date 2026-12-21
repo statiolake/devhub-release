@@ -32,6 +32,7 @@
 import type { ContentChange, Disposable } from "../core/buffer";
 import type { LspInfoView, LspServerRow } from "../core/context";
 import { sortDiagnostics } from "../core/languageFeatures";
+import type { EditorNotice } from "./notices";
 import type {
   Answer,
   CodeAction,
@@ -48,6 +49,9 @@ import type {
 import {
   describePeer,
   LSP_FEATURE_METHODS,
+  LSP_SERVERS_TIMEOUT_MS,
+  RPC_ERRORS,
+  RpcError,
   RpcPeer,
   type DocFile,
   type DocTextChange,
@@ -148,6 +152,11 @@ export interface PageHostsOptions {
   reconnect(): void;
   /** Something a host sent that the page cannot take: said, never dropped. */
   anomaly(text: string): void;
+  /**
+   * A host that will not say its servers (`serversUnsaid`): said to the
+   * person whole, the peer's own words as `technical`.
+   */
+  report(notice: EditorNotice): void;
   /** Servers, states, what is provided or diagnosed changed: draw again. */
   changed(): void;
   /** Milliseconds a request may wait at most (the core's deadlines are shorter). */
@@ -221,6 +230,26 @@ export const MERGE: Readonly<
 export const HOVER_SEPARATOR = "\n\n---\n\n";
 
 const DEFAULT_REQUEST_TIMEOUT_MS = 60_000;
+
+/**
+ * What the page says when host `name` will not say its servers (its
+ * `lsp/servers` failed): that the Workspace has no language servers, why
+ * in the person's terms, and the one thing that starts its hosts again.
+ * The peer's name and its own words are `technical`.
+ */
+export function serversUnsaid(name: string, failure: unknown): EditorNotice {
+  const words = failure instanceof Error ? failure.message : String(failure);
+  const timedOut =
+    failure instanceof RpcError && failure.code === RPC_ERRORS.timedOut;
+  const minutes = String(Math.round(LSP_SERVERS_TIMEOUT_MS / 60_000));
+  return {
+    summary: "このワークスペースでは言語サーバーが動いていません。",
+    detail: timedOut
+      ? `拡張機能のホストが ${minutes} 分待っても言語サーバーを知らせなかったため、補完や定義へのジャンプは使えません。DevHub を再起動すると、ホストを起動し直してもう一度用意します。`
+      : "拡張機能のホストが DevHub から言語サーバーの設定を受け取れなかったため、補完や定義へのジャンプは使えません。DevHub を再起動すると、ホストを起動し直してもう一度受け取ります。",
+    technical: `${name}: lsp/servers failed: ${words}`,
+  };
+}
 
 /** A peer's key: `ui`, or a host's roles (`machine+toolchain`). */
 function keyOf(roles: readonly string[]): string {
@@ -439,16 +468,22 @@ export class PageHosts {
       byServer.set(server, diagnostics);
       this.#options.changed();
     });
-    rpc.request("lsp/servers", null).then(
+    // A host still being readied (its extensions delivered, its packages
+    // installed) answers once it is: waited for as long as it waits.
+    rpc.request("lsp/servers", null, LSP_SERVERS_TIMEOUT_MS).then(
       (said) => {
         this.#servers(connection, said);
       },
       (failure: unknown) => {
         // A port replaced or closed meanwhile is no fault of the host's.
         if (rpc.closed) return;
-        this.#options.anomaly(
-          `${name} did not say its language servers: ${failure instanceof Error ? failure.message : String(failure)}`,
-        );
+        const notice = serversUnsaid(name, failure);
+        // `:lsp info` and the status item say it as long as it holds.
+        this.#servers(connection, {
+          servers: [],
+          problems: [notice.summary],
+        });
+        this.#options.report(notice);
       },
     );
   }

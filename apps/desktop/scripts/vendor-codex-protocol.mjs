@@ -62,6 +62,10 @@ const ROOTS = [
   "v2/ListMcpServerStatusParams",
   "v2/ListMcpServerStatusResponse",
   "v2/McpServerRefreshResponse",
+  "v2/ThreadGoalSetParams",
+  "v2/ThreadGoalSetResponse",
+  "v2/ThreadGoalClearParams",
+  "v2/ThreadGoalClearResponse",
 ];
 
 const SCHEMA = "codex-rs/app-server-protocol/schema/typescript";

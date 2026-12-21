@@ -53,7 +53,7 @@ printf '\n==> DevHub packages\n'
 pnpm run build:packages
 
 # `--no-zip` is ours, not package-nightly.py's: stop at dist/DevHub.app. The
-# per-push CI build uses it — its bundle is tested and thrown away, so the zip
+# CI build uses it — its bundle is tested and thrown away, so the zip
 # would be minutes spent on an archive nobody downloads.
 # The zip's name is package-nightly.py's, the one the nightly release
 # publishes under.

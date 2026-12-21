@@ -352,7 +352,7 @@ export function codexStructuredArgs(args: readonly string[]): {
 /** What a listing or a history needs of the profile: its command, as resolved on the machine. */
 export type SessionProfile = Pick<
 	AgentProfile,
-	"id" | "kind" | "command" | "args" | "env" | "displayName" | "secrets"
+	"id" | "kind" | "command" | "args" | "env" | "displayName" | "secretEnv"
 >;
 
 /**

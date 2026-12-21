@@ -1,6 +1,7 @@
 /**
- * How an Agent's page takes a drop (`docs/page-drops.md`): into its input
- * (its terminal, or its conversation's composer), as every page does; but
+ * How an Agent's page — and the Orchestrator's, whose tasks' composers are
+ * the conversation's box — takes a drop (`docs/page-drops.md`): into its
+ * input (its terminal, or its conversation's composer), as every page does; but
  * files from the OS are asked about first (`placeDroppedFiles`): their paths
  * as they are, or copied into the Workspace's folder and the copies' paths,
  * or — in a composer, when every file is a picture it can send — attached.
@@ -19,10 +20,15 @@ import {
 } from "./registry";
 
 export interface AgentDropPorts {
-  readonly workspaceId: string;
+  /**
+   * The page's Workspace: where a copy goes, unless the input names its
+   * own (`DropInput.workspaceId`). None: the copy is offered, saying why
+   * it cannot be made.
+   */
+  readonly workspaceId: string | undefined;
   /** `ShellBridge.placeDroppedFiles`. */
   place(
-    workspaceId: string,
+    workspaceId: string | undefined,
     paths: readonly string[],
     canAttach: boolean,
   ): Promise<DropPlacementWire>;
@@ -54,7 +60,7 @@ export function agentDrop(ports: AgentDropPorts): PageDrop {
         );
       const attach = found.input.attach;
       const placed = await ports.place(
-        ports.workspaceId,
+        found.input.workspaceId ?? ports.workspaceId,
         paths,
         attach !== undefined && pictures,
       );

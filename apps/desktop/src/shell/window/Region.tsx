@@ -54,7 +54,7 @@ export function Region({
 }: {
   readonly child: LayoutChild;
   readonly zoom?: number;
-  /** The floating Sidebar, over the content (`--z-sidebar`). */
+  /** The floating Sidebar, over the content: the pages are stills while it is. */
   readonly lifted?: boolean;
   /**
    * No longer in the layout and drawn for its leaving only (a glance's

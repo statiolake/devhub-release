@@ -10,10 +10,11 @@
  * Each is copied into the escalation's own folder,
  * `<userData>/devhub/escalations/<id>/`, beside the pictures its body names
  * (`escalationFiles.ts`), when the escalation is raised or asked again, and
- * the entry's Markdown points at the copies — where the body names a picture
- * by its file name (`![alt](shot.png)`), there; the rest under a `## 添付`
- * section — so the board draws them with the thread's own renderer (and its
- * lightbox), and `escalation show` lists them.
+ * the entry's Markdown points at the copies where the body names each by its
+ * file name (`![alt](shot.png)`), so the board draws them in place with the
+ * thread's own renderer (and its lightbox), and `escalation show` shows
+ * them. One the body does not place is refused (`model/escalationVisuals.ts`):
+ * nothing is listed under the body.
  *
  * Pictures only (PNG, JPEG, GIF, WebP, SVG), checked by their bytes, at most
  * `MAX_FILE` each and `MAX_TOTAL` for one command.
@@ -21,8 +22,13 @@
 
 import { mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
-import { codeRanges, IMAGE, MAX_FILE, MAX_TOTAL } from "./escalationFiles.js";
-import { ATTACHMENTS_HEADING } from "../../model/escalationAttachments.js";
+import { MAX_FILE, MAX_TOTAL } from "./escalationFiles.js";
+import {
+	pointReferences,
+	sharedNames,
+	unreferencedAttachments,
+} from "../../model/escalationVisuals.js";
+import { unreferencedRefusal } from "./escalationRefusals.js";
 
 export { MAX_FILE, MAX_TOTAL };
 
@@ -165,20 +171,12 @@ function safeName(name: string): string {
 }
 
 /**
- * The heading of the section the attachments are drawn under: read back by
- * the task view (`model/escalationAttachments.ts`), so the shape written here
- * is the one it parses.
- */
-export { ATTACHMENTS_HEADING };
-
-/**
- * Copy `files` into the escalation's folder and place them in `markdown`.
- *
- * A picture the body names where it belongs — `![alt](shot.png)`, the
- * file's own name — is drawn there: the reference is pointed at the copy.
- * Those the body does not name go under a `## 添付` section the entry ends
- * with, each under its caption (or its name). Code spans and fences are left
- * alone. A name two attachments share cannot be named inline: it is refused.
+ * Copy `files` into the escalation's folder and place them in `markdown`:
+ * each picture the body names where it belongs — `![alt](shot.png)`, the
+ * file's own name — is drawn there, the reference pointed at the copy
+ * (an empty alt takes the file's caption). Code spans and fences are left alone. A file the body does not name is
+ * refused (`unreferencedRefusal`), and so is a name two attachments share
+ * (it cannot be named inline); both before anything is written.
  */
 export function placeEscalationAttachments(
 	markdown: string,
@@ -187,55 +185,36 @@ export function placeEscalationAttachments(
 ): string {
 	if (files.length === 0) return markdown;
 	checkAttachments(files);
-	mkdirSync(folder, { recursive: true });
+	for (const file of files) checkCaption(file.caption);
+	const unplaced = unreferencedAttachments(markdown, [
+		...new Set(files.map((file) => basename(file.name))),
+	]);
+	if (unplaced.length > 0)
+		throw new AttachmentError(unreferencedRefusal(unplaced));
+	const shared = sharedNames(files.map((file) => basename(file.name)));
+	if (shared.length > 0)
+		throw new AttachmentError(
+			`${shared.join("、")} は複数の添付の名前です。本文に置くには別々の名前にしてください。`,
+		);
 	const taken = new Set(safeReaddir(folder));
 	const copies = files.map((file, index) => {
 		let to = `a${String(index + 1)}-${safeName(file.name)}`;
 		for (let n = 2; taken.has(to); n += 1)
 			to = `a${String(index + 1)}-${String(n)}-${safeName(file.name)}`;
 		taken.add(to);
-		return { file, name: basename(file.name), path: join(folder, to) };
+		const caption = checkCaption(file.caption);
+		return {
+			file,
+			name: basename(file.name),
+			path: join(folder, to),
+			...(caption === undefined ? {} : { alt: caption }),
+		};
 	});
-	const named = new Set<string>();
-	const code = codeRanges(markdown);
-	let body = "";
-	let last = 0;
-	for (const match of markdown.matchAll(IMAGE)) {
-		const at = match.index;
-		if (code.some(([from, to]) => at >= from && at < to)) continue;
-		const raw = match[3]!;
-		const target = raw.startsWith("<") ? raw.slice(1, -1) : raw;
-		const same = copies.filter((one) => one.name === decoded(target));
-		if (same.length === 0) continue;
-		if (same.length > 1)
-			throw new AttachmentError(
-				`${target} は ${String(same.length)} 個の添付に当たります。本文に置くには別々の名前にしてください。`,
-			);
-		const one = same[0]!;
-		named.add(one.path);
-		body +=
-			markdown.slice(last, at) +
-			`${match[1]!}![${match[2]!}](<${one.path}>${match[4] ?? ""})`;
-		last = at + match[0].length;
-	}
-	body += markdown.slice(last);
+	// An empty alt takes the caption `--attach FILE=CAPTION` gave.
+	const body = pointReferences(markdown, copies);
+	mkdirSync(folder, { recursive: true });
 	for (const one of copies) writeFileSync(one.path, one.file.bytes);
-	const rest = copies.filter((one) => !named.has(one.path));
-	if (rest.length === 0) return body;
-	const parts = rest.map((one) => {
-		const caption = checkCaption(one.file.caption);
-		const label = (caption ?? one.name).replace(/[[\]]/gu, "");
-		return `${caption === undefined ? `*${one.name}*` : `**${caption}** — *${one.name}*`}\n\n![${label}](<${one.path}>)`;
-	});
-	return `${body.replace(/\s+$/u, "")}\n\n## ${ATTACHMENTS_HEADING}\n\n${parts.join("\n\n")}`;
-}
-
-function decoded(target: string): string {
-	try {
-		return decodeURI(target);
-	} catch {
-		return target;
-	}
+	return body;
 }
 
 function safeReaddir(folder: string): string[] {

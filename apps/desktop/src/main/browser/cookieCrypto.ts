@@ -1,7 +1,8 @@
 /**
- * Chromium's cookie encryption on macOS and Linux (`components/os_crypt`),
- * read: what `importBrowserCookies` decrypts a cookie with
- * (`docs/browser.md`, "Importing cookies from Chrome or Edge").
+ * Chromium's encryption on macOS and Linux (`components/os_crypt`), read:
+ * what `importFromBrowser` decrypts a cookie and a saved password with
+ * (`docs/browser.md`, "Importing cookies and passwords from Chrome or
+ * Edge"). Both stores use the same `os_crypt` and the same key.
  *
  * - A value is `v10` or `v11`, then AES-128-CBC with an IV of sixteen
  *   spaces and PKCS#7 padding.
@@ -10,9 +11,13 @@
  *   Storage"), 1 on Linux (`v10`: the fixed `peanuts`; `v11`: the
  *   keyring's). Chromium once encrypted with an empty password when
  *   KWallet answered nothing, so Linux tries that key after the others.
- * - From the store's meta version 24 the plaintext starts with
- *   SHA-256(host_key): checked, then taken off. A wrong key is told by bad
- *   padding, a hash that does not match, or text that is not UTF-8.
+ * - A cookie: from the store's meta version 24 the plaintext starts with
+ *   SHA-256(host_key): checked, then taken off. A saved password has no
+ *   such hash. A wrong key is told by bad padding, a hash that does not
+ *   match, or text that is not UTF-8 — for a password, by the padding and
+ *   the UTF-8 alone, so a wrong key that happens to give valid padding and
+ *   text (rare: about one in 256 for the padding, less with the text) is
+ *   not told; the one key macOS has makes that moot there.
  *
  * Pure: no file, no process, no Electron. A value is only ever in memory,
  * and no failure carries it.
@@ -54,12 +59,42 @@ const IV = Buffer.alloc(16, " ");
 const HASH_PREFIX_FROM = 24;
 const utf8 = new TextDecoder("utf-8", { fatal: true });
 
-/** One stored value, decrypted with the first key that opens it. */
+/** One stored cookie value, decrypted with the first key that opens it. */
 export function decryptCookieValue(
 	encrypted: Uint8Array,
 	hostKey: string,
 	metaVersion: number,
 	keys: CookieKeys,
+): Decrypted {
+	const hostHash =
+		metaVersion >= HASH_PREFIX_FROM
+			? createHash("sha256").update(hostKey, "utf8").digest()
+			: undefined;
+	return decryptWith(encrypted, keys, (plain) => {
+		if (hostHash === undefined) return plain;
+		if (plain.length < 32 || !plain.subarray(0, 32).equals(hostHash)) {
+			return undefined;
+		}
+		return plain.subarray(32);
+	});
+}
+
+/** One saved password (`logins.password_value`), decrypted with the first key that opens it. */
+export function decryptPasswordValue(
+	encrypted: Uint8Array,
+	keys: CookieKeys,
+): Decrypted {
+	return decryptWith(encrypted, keys, (plain) => plain);
+}
+
+/**
+ * A value of either store: the first key whose plaintext `unwrap` accepts
+ * and that is UTF-8 text.
+ */
+function decryptWith(
+	encrypted: Uint8Array,
+	keys: CookieKeys,
+	unwrap: (plain: Buffer) => Buffer | undefined,
 ): Decrypted {
 	const prefix = Buffer.from(encrypted.subarray(0, 3)).toString("latin1");
 	const candidates =
@@ -69,20 +104,11 @@ export function decryptCookieValue(
 		return { ok: false, failure: "unknown-format" };
 	}
 	if (candidates.length === 0) return { ok: false, failure: "no-key" };
-	const hostHash =
-		metaVersion >= HASH_PREFIX_FROM
-			? createHash("sha256").update(hostKey, "utf8").digest()
-			: undefined;
 	for (const key of candidates) {
 		const plain = openWith(key, body);
 		if (plain === undefined) continue;
-		let text = plain;
-		if (hostHash !== undefined) {
-			if (plain.length < 32 || !plain.subarray(0, 32).equals(hostHash)) {
-				continue;
-			}
-			text = plain.subarray(32);
-		}
+		const text = unwrap(plain);
+		if (text === undefined) continue;
 		try {
 			return { ok: true, value: utf8.decode(text) };
 		} catch {

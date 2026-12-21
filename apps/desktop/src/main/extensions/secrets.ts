@@ -1,39 +1,62 @@
 /**
  * An extension's secrets (`secrets.get`, `secrets.set`;
- * `docs/editor-extensions.md`, "Secrets"): DevHub's secret store, by
- * the name the person mapped a declared slot to (`[extensions."o/r"] secrets
- * = { slot = "name" }`). The broker has checked that the slot is declared
- * for the calling part, that it is mapped, and the per-host grant; this is
- * the read and the write, and nothing else holds a value: no log line, no
- * error and no page ever carries one.
+ * `docs/editor-extensions.md`, "Secrets"): the value of the secret
+ * reference the person mapped a declared slot to (`[extensions."o/r"]
+ * secrets = { slot = "devhub://<namespace>/<name>" }`). The broker has
+ * checked that the slot is declared for the calling part, that it is
+ * mapped, and the per-host grant; this is the read, through the resolver
+ * (`main/secrets/resolver.ts`), and the write, into DevHub's store, and
+ * nothing else holds a value: no log line, no error and no page ever
+ * carries one.
  */
 
-import { isSecretName, type SecretStore } from "../secrets/secretStore.js";
+import { secretRef, type SecretRef } from "../../model/secretRef.js";
+import type { SecretResolver } from "../secrets/resolver.js";
+import type { SecretStore } from "../secrets/secretStore.js";
 
 export class ExtensionSecrets {
-	readonly #store: Pick<SecretStore, "get" | "set" | "label">;
+	readonly #resolver: Pick<SecretResolver, "resolve" | "readable">;
+	readonly #store: Pick<SecretStore, "set">;
 
-	constructor(store: Pick<SecretStore, "get" | "set" | "label">) {
+	constructor(
+		resolver: Pick<SecretResolver, "resolve" | "readable">,
+		store: Pick<SecretStore, "set">,
+		/** A value was stored: whatever kept or probed it looks again. */
+		private readonly changed: (ref: string) => void = () => undefined,
+	) {
+		this.#resolver = resolver;
 		this.#store = store;
 	}
 
-	get(name: unknown): Promise<string | undefined> {
-		return this.#store.get(this.#named(name));
+	/** The value; none: DevHub's store holds none there yet. */
+	async get(reference: unknown): Promise<string | undefined> {
+		const ref = this.#ref(reference);
+		// A reference DevHub cannot read is refused by the resolver, saying why.
+		if (ref.scheme === "devhub" && !(await this.#resolver.readable(ref)))
+			return undefined;
+		const value = await this.#resolver.resolve(ref, "拡張機能のシークレット");
+		return value.reveal("extension");
 	}
 
-	set(name: unknown, value: unknown): Promise<void> {
+	async set(reference: unknown, value: unknown): Promise<void> {
 		if (typeof value !== "string" || value === "") {
 			throw new Error("a secret is a non-empty text");
 		}
-		return this.#store.set(this.#named(name), value);
+		const ref = this.#ref(reference);
+		if (ref.scheme !== "devhub")
+			throw new Error(
+				`the slot is mapped to ${ref.uri}, which DevHub does not write: map it to a reference of DevHub's own store (devhub://<namespace>/<name>) for the extension to set it`,
+			);
+		await this.#store.set(ref, value);
+		this.changed(ref.uri);
 	}
 
-	#named(name: unknown): string {
-		if (typeof name !== "string" || !isSecretName(name)) {
+	#ref(reference: unknown): SecretRef {
+		if (typeof reference !== "string") {
 			throw new Error(
-				"the slot is mapped to something that is not a secret name",
+				"the slot is mapped to something that is not a secret reference",
 			);
 		}
-		return name;
+		return secretRef(reference);
 	}
 }

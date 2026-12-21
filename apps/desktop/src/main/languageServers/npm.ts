@@ -32,6 +32,7 @@ import { readTar, writeEntries, type ArchiveEntry } from "./archive.js";
 import type { LockedArtifact } from "./lock.js";
 import { PackageRefused } from "./registry.js";
 import type { PlaceTarget } from "./target.js";
+import { childEnvironment } from "../shell/loginEnvironment.js";
 
 /** How npm is run here. */
 export interface NpmProgram {
@@ -86,7 +87,7 @@ function run(
 	return new Promise((resolve, reject) => {
 		const child = spawn(program.node.path, [program.cli, ...args], {
 			cwd,
-			env: { ...process.env, ...program.node.environment },
+			env: { ...childEnvironment(), ...program.node.environment },
 			stdio: ["ignore", "pipe", "pipe"],
 		});
 		const chunks: Buffer[] = [];

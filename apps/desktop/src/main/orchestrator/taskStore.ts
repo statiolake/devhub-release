@@ -160,6 +160,7 @@ import {
 import {
 	CLOSED_KEPT,
 	editDraft,
+	editableDraft,
 	promoteDraft,
 	raiseByDevhub,
 	releaseScreened,
@@ -1860,6 +1861,11 @@ export class TaskStore {
 		const { file, escalation } = editDraft(this.#file, id, by, changes);
 		this.#commit(file);
 		return escalation;
+	}
+
+	/** Draft `id`, when `by` may amend its words now (`editableDraft`); refused otherwise. */
+	requireEditableDraft(id: number, by: string | undefined): Escalation {
+		return editableDraft(this.#file, id, by);
 	}
 
 	/** Draft `id` shown (`promoteDraft`): its hour starts now. */

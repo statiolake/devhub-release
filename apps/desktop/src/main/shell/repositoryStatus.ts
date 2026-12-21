@@ -116,7 +116,8 @@ export interface WatchedWorkspace {
 export interface RepositoryStatusDeps {
 	/** The git for one machine, resolved on it. */
 	readonly gitCommand: (runtime: Runtime) => Promise<GitCommand>;
-	readonly environment: Readonly<Record<string, string | undefined>>;
+	/** This machine's child environment (`childEnvironment`), read at each use. */
+	readonly environment: () => Readonly<Record<string, string | undefined>>;
 	readonly workspaces: () => readonly WatchedWorkspace[];
 	readonly publish: (status: RepositoryStatusWire) => void;
 	/** What the two clocks wait on: stretched while nobody is looking (`pollCadence.ts`). */
@@ -831,7 +832,7 @@ export class RepositoryStatusWatcher {
 			// sits on may have neither, and would be a second set of credentials
 			// to keep if it did. All that came from the far end is the key — the
 			// remote, and the branch — which is what `read` has just collected.
-			const credentials = await readGitHubToken(this.deps.environment);
+			const credentials = await readGitHubToken(this.deps.environment());
 			if (credentials.kind !== "token") {
 				// Two problems with two fixes. Telling somebody who has no `gh` to
 				// run `gh auth login` is advice that cannot work, given for a reason

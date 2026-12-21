@@ -10,6 +10,12 @@
  */
 
 import {
+	defaultGrants,
+	type BrowserGrant,
+	type ProgramGrant,
+} from "../../model/browserAccess.js";
+import {
+	existsSync,
 	mkdirSync,
 	readFileSync,
 	realpathSync,
@@ -55,7 +61,7 @@ import {
 	browserReadsStdin,
 	parseBrowserWords,
 } from "./cliCommand.js";
-import { BrowserControl, NotTheAgentsTurn, OFF_MESSAGE } from "./control.js";
+import { BrowserControl, NotTheAgentsTurn } from "./control.js";
 import { DebuggerMux, GateClosed, refuseOnParameters } from "./debuggerMux.js";
 import {
 	PLAYWRIGHT_TOOL,
@@ -65,7 +71,15 @@ import {
 	type AxNode,
 } from "./driver.js";
 import { agentNavigable, pageMethodAllowed, PolicyRefusal } from "./policy.js";
-import { chromiumUserAgent, pageNavigable, uniquePath } from "./session.js";
+import {
+	chromiumUserAgent,
+	downloadRefusal,
+	downloadSite,
+	pageNavigable,
+	saveDownloads,
+	uniquePath,
+	type DownloadHooks,
+} from "./session.js";
 import { acceptKey, decodeFrame, encodeFrame } from "./websocket.js";
 import { makeTempDir } from "../../model/testTemp.js";
 import type { RegionInstance } from "../shell/regionInstances.js";
@@ -80,6 +94,8 @@ const unusedPage = new Proxy({} as GuestPage, {
 	},
 });
 
+/** What a view refuses with, in these tests. */
+const NOT_GRANTED = "not granted";
 describe("what an Agent may send a page", () => {
 	it("refuses everything that reaches past the page: the three attacks measured on DevHub's own UI", () => {
 		// Listing DevHub's windows, attaching to one (and so evaluating in it),
@@ -181,7 +197,7 @@ describe("what an Agent may send a page", () => {
 		// Switched off: a client in the middle of a sequence stops at its next command.
 		let off = false;
 		const gated = mux.open(() => undefined, {
-			gate: () => (off ? OFF_MESSAGE : undefined),
+			gate: () => (off ? NOT_GRANTED : undefined),
 		});
 		await gated.send("Runtime.evaluate", { expression: "1" });
 		off = true;
@@ -219,7 +235,7 @@ describe("what an Agent may send a page", () => {
 		});
 		let off = false;
 		const client = mux.open(() => undefined, {
-			gate: () => (off ? OFF_MESSAGE : undefined),
+			gate: () => (off ? NOT_GRANTED : undefined),
 		});
 		// A move: Chromium's own (a press is the page's, below).
 		const press = client.send("Input.dispatchMouseEvent", {
@@ -533,7 +549,15 @@ describe("the audit log", () => {
 });
 
 describe("who has the browser", () => {
-	const control = (on = true) => new BrowserControl(() => undefined, { on });
+	/** A browser's control, and Agent a1's view of it while `granted` says. */
+	const control = (granted = true) => {
+		const state = { granted };
+		const shared = new BrowserControl(() => undefined);
+		const agent = shared.forAgent("a1", () =>
+			state.granted ? undefined : NOT_GRANTED,
+		);
+		return { shared, agent, state };
+	};
 
 	it("puts DevHub's browser first in --help for a look at a page (#326)", () => {
 		expect(BROWSER_USAGE).toContain(
@@ -543,35 +567,32 @@ describe("who has the browser", () => {
 		expect(BROWSER_USAGE).toContain("自分のブラウザを代わりに使わない");
 	});
 
-	it("says, while off, to ask the person in their words and not to use a browser of its own", () => {
-		expect(OFF_MESSAGE).toContain("エージェントに許可されていません");
-		expect(OFF_MESSAGE).toContain(
-			"自前のブラウザ (Playwright・puppeteer・ヘッドレス) は使わず",
-		);
-		expect(OFF_MESSAGE).toMatch(
-			/「このワークスペースのブラウザをエージェントが使えるようにしてください: .*Full か Secret Only を選びます.*」/u,
-		);
-		expect(OFF_MESSAGE).toContain(
-			"「エージェントのブラウザ操作のオン/オフを切り替える」",
-		);
-	});
-
-	it("is off for Agents until the person switches it on", async () => {
-		const off = control(false);
+	it("refuses an Agent without a grant, by its own view, until it has one", async () => {
+		const { agent: off, state } = control(false);
 		expect(off.state().off).toBe(true);
 		await expect(off.act("click", async () => "done")).rejects.toThrow(
-			OFF_MESSAGE,
+			NOT_GRANTED,
 		);
 		await expect(
 			off.held("Runtime.evaluate", async () => "done"),
-		).rejects.toThrow(OFF_MESSAGE);
+		).rejects.toThrow(NOT_GRANTED);
 		expect(() => off.ask("2FA")).toThrow(NotTheAgentsTurn);
-		off.switchOn();
+		state.granted = true;
 		await expect(off.act("click", async () => "done")).resolves.toBe("done");
 	});
 
+	it("is each Agent's own: one without a grant is refused while another acts", async () => {
+		const shared = new BrowserControl(() => undefined);
+		const one = shared.forAgent("a1", () => undefined);
+		const two = shared.forAgent("a2", () => NOT_GRANTED);
+		await expect(one.act("click", async () => "ok")).resolves.toBe("ok");
+		await expect(two.act("click", async () => "ok")).rejects.toThrow(
+			NOT_GRANTED,
+		);
+	});
+
 	it("is the person's only at the take-over, never by an act under way, and refuses the CLI until handed back", async () => {
-		const browser = control();
+		const { shared, agent: browser } = control();
 		let release!: () => void;
 		const running = browser.act(
 			"click",
@@ -579,56 +600,71 @@ describe("who has the browser", () => {
 		);
 		expect(browser.state().holder).toBe("agent");
 		expect(browser.state().lastAction).toBe("click");
-		browser.takeOver();
+		shared.takeOver();
 		release();
 		await running;
 		expect(browser.state().holder).toBe("person");
 		await expect(browser.act("type", async () => undefined)).rejects.toThrow(
 			/took over/,
 		);
-		browser.handBack();
+		shared.handBack();
 		await expect(browser.act("type", async () => "ok")).resolves.toBe("ok");
 	});
 
 	it("holds a CDP command while the person has it, and runs it when they hand back", async () => {
-		const browser = control();
-		browser.takeOver();
+		const { shared, agent: browser } = control();
+		shared.takeOver();
 		let ran = false;
 		const held = browser.held("Input.dispatchMouseEvent", async () => {
 			ran = true;
 		});
 		await Promise.resolve();
 		expect(ran).toBe(false);
-		browser.handBack();
+		shared.handBack();
 		await held;
 		expect(ran).toBe(true);
 	});
 
-	it("answers an ask with the hand-back, the person's words, or the switch going off", async () => {
-		const browser = control();
+	it("answers an ask with the hand-back, the person's words, or the Agent's grant going", async () => {
+		const { shared, agent: browser, state } = control();
 		const handed = browser.ask("Enter the code");
 		expect(browser.state()).toMatchObject({
 			holder: "person",
-			ask: { text: "Enter the code" },
+			ask: { text: "Enter the code", agentId: "a1" },
 		});
-		browser.handBack();
+		shared.handBack();
 		await expect(handed).resolves.toEqual({ kind: "handed-back" });
 		const declined = browser.ask("Solve the captcha");
-		browser.decline("it keeps failing");
+		shared.decline("it keeps failing");
 		await expect(declined).resolves.toEqual({
 			kind: "declined",
 			words: "it keeps failing",
 		});
 		const cut = browser.ask("Enter the code");
-		browser.switchOff();
+		state.granted = false;
+		shared.switchOff("a1");
 		await expect(cut).resolves.toEqual({ kind: "switched-off" });
 		expect(browser.state()).toMatchObject({ off: true, holder: "agent" });
+	});
+
+	it("switching one Agent off leaves another's ask and the person's take-over alone", async () => {
+		const shared = new BrowserControl(() => undefined);
+		const other = shared.forAgent("a2", () => undefined);
+		const asked = other.ask("Enter the code");
+		let settled = false;
+		void asked.then(() => (settled = true));
+		shared.switchOff("a1");
+		await Promise.resolve();
+		expect(settled).toBe(false);
+		expect(shared.state().holder).toBe("person");
+		shared.handBack();
+		await expect(asked).resolves.toEqual({ kind: "handed-back" });
 	});
 
 	it("knows which Agent asks, and declines only that ask by name and time (a browser_handover's answer)", async () => {
 		const userData = makeTempDir("devhub-browser-host-");
 		const host = hostFor(userData, { agents: { a1: "w1", a2: "w1" } });
-		host.setMode("w1", "secret");
+		host.setGrant("a1", "private", true);
 		const browser = fakeBrowser(host, "w1");
 		expect(host.askOf("a1")).toBeUndefined();
 		const asked = browser.ask("Sign in to the console", "a1");
@@ -655,7 +691,7 @@ describe("who has the browser", () => {
 	it("withdraws an ask whose asking command went away (interrupted, killed): the question goes, the browser stays the person's", async () => {
 		const userData = makeTempDir("devhub-browser-host-");
 		const host = hostFor(userData);
-		host.setMode("w1", "secret");
+		host.setGrant("a1", "private", true);
 		const browser = fakeBrowser(host, "w1");
 		const gone = new AbortController();
 		const asked = host.run(
@@ -677,7 +713,7 @@ describe("who has the browser", () => {
 	it("withdraws an ask whose Agent went (closed, stopped)", async () => {
 		const userData = makeTempDir("devhub-browser-host-");
 		const host = hostFor(userData);
-		host.setMode("w1", "secret");
+		host.setGrant("a1", "private", true);
 		const browser = fakeBrowser(host, "w1");
 		const asked = host.run(
 			"a1",
@@ -692,12 +728,13 @@ describe("who has the browser", () => {
 		expect(browser.state().ask).toBeUndefined();
 	});
 
-	it("refuses a held command when switched off, rather than running it later", async () => {
-		const browser = control();
-		browser.takeOver();
+	it("refuses a held command when its Agent is switched off, rather than running it later", async () => {
+		const { shared, agent: browser, state } = control();
+		shared.takeOver();
 		const held = browser.held("Page.navigate", async () => "ran");
-		browser.switchOff();
-		await expect(held).rejects.toThrow(OFF_MESSAGE);
+		state.granted = false;
+		shared.switchOff("a1");
+		await expect(held).rejects.toThrow(NOT_GRANTED);
 	});
 });
 
@@ -862,6 +899,58 @@ describe("the CLI: Playwright MCP's tools, as verbs", () => {
 		]) {
 			expect(() => parseBrowserWords(words), JSON.stringify(words)).toThrow();
 		}
+	});
+
+	it("reads the login verbs: the Agent names a user id, never a value", () => {
+		expect(parseBrowserWords(["logins"])).toEqual({ verb: "logins" });
+		expect(parseBrowserWords(["fill-login"])).toEqual({
+			verb: "fill-login",
+			otp: false,
+		});
+		expect(
+			parseBrowserWords([
+				"fill-login",
+				"--user",
+				"alice@example.test",
+				"--username-ref",
+				"e3",
+				"--password-ref",
+				"e5",
+			]),
+		).toEqual({
+			verb: "fill-login",
+			user: "alice@example.test",
+			usernameRef: "e3",
+			passwordRef: "e5",
+			otp: false,
+		});
+		expect(parseBrowserWords(["fill-login", "--otp"])).toEqual({
+			verb: "fill-login",
+			otp: true,
+		});
+		expect(
+			parseBrowserWords([
+				"fill-secret",
+				"--ref",
+				"e7",
+				"devhub://local/staging-pin",
+			]),
+		).toEqual({
+			verb: "fill-secret",
+			ref: "e7",
+			reference: "devhub://local/staging-pin",
+		});
+		for (const words of [
+			["logins", "extra"],
+			["fill-login", "--otp", "--user", "alice"],
+			["fill-login", "--user", " "],
+			["fill-login", "--password-ref", "password"],
+			["fill-login", "hunter"],
+			["fill-secret", "--ref", "e7"],
+			["fill-secret", "devhub://local/staging-pin"],
+		])
+			expect(() => parseBrowserWords(words), JSON.stringify(words)).toThrow();
+		expect(browserReadsStdin(["fill-login", "--user", "-"])).toBe(false);
 	});
 
 	it("reads stdin only where a - stands for text", () => {
@@ -1049,6 +1138,135 @@ describe("the profile and the address", () => {
 			join(directory, "escape.txt"),
 		);
 	});
+
+	it("asks about a download by the page's site, the file's own only when the page is on none", () => {
+		expect(
+			downloadSite(
+				"https://example.com/releases",
+				"https://cdn.example.net/app.zip",
+			),
+		).toBe("https://example.com");
+		expect(downloadSite("about:blank", "https://cdn.example.net/app.zip")).toBe(
+			"https://cdn.example.net",
+		);
+		expect(
+			downloadSite("about:blank", "blob:https://example.com/0f1e"),
+		).toBeUndefined();
+		expect(downloadRefusal("https://example.com:8443")).toBe(
+			"マスターが example.com:8443 からのダウンロードを許可しなかった",
+		);
+		expect(downloadRefusal(undefined)).toBe(
+			"マスターがこのダウンロードを許可しなかった",
+		);
+	});
+});
+
+describe("a download, allowed by the person first", () => {
+	function downloadOf(allow: DownloadHooks["allow"]) {
+		const folder = makeTempDir("dl-");
+		let handler!: (event: unknown, item: unknown, contents: unknown) => void;
+		const session = {
+			on: (_name: string, listener: typeof handler) => {
+				handler = listener;
+			},
+		} as unknown as Electron.Session;
+		const item = {
+			getFilename: () => "report.pdf",
+			getURL: () => "https://cdn.example.net/report.pdf",
+			setSavePath: vi.fn(),
+			pause: vi.fn(),
+			resume: vi.fn(),
+			cancel: vi.fn(),
+			once: (_name: string, listener: typeof ended) => {
+				ended = listener;
+			},
+		};
+		let ended: (event: unknown, state: string) => void = () => undefined;
+		const answered = vi.fn();
+		const started = vi.fn((..._args: unknown[]) => answered);
+		saveDownloads(session, {
+			folder: () => folder,
+			allow,
+			started,
+		});
+		handler(undefined, item, { getURL: () => "https://example.com/docs" });
+		return {
+			folder,
+			item,
+			started,
+			answered,
+			end: (state: string) => {
+				ended(undefined, state);
+			},
+		};
+	}
+
+	it("goes on at once for a site allowed for good, its path set before anything else", () => {
+		const { folder, item, started } = downloadOf(() => true);
+		expect(item.setSavePath).toHaveBeenCalledWith(join(folder, "report.pdf"));
+		expect(item.pause).not.toHaveBeenCalled();
+		expect(started).toHaveBeenCalledWith(
+			expect.anything(),
+			item,
+			join(folder, "report.pdf"),
+		);
+	});
+
+	it("is cancelled, said why, for a site refused for good", () => {
+		const { item, started } = downloadOf(() => false);
+		expect(item.cancel).toHaveBeenCalled();
+		expect(started.mock.calls[0]).toContain(
+			"マスターが example.com からのダウンロードを許可しなかった",
+		);
+	});
+
+	it("waits paused for the person's answer: resumed on a yes, cancelled on a no", async () => {
+		let answer!: (yes: boolean) => void;
+		const asked = () =>
+			new Promise<boolean>((resolve) => {
+				answer = resolve;
+			});
+		const yes = downloadOf(asked);
+		// The path is set even while asking: Chromium shows its own dialog
+		// for a download left without one.
+		expect(yes.item.setSavePath).toHaveBeenCalled();
+		expect(yes.item.pause).toHaveBeenCalled();
+		expect(yes.started.mock.calls[0]?.[4]).toBe(true);
+		answer(true);
+		await Promise.resolve();
+		expect(yes.item.resume).toHaveBeenCalled();
+		expect(yes.answered).toHaveBeenCalledWith();
+		const no = downloadOf(asked);
+		answer(false);
+		await Promise.resolve();
+		expect(no.item.resume).not.toHaveBeenCalled();
+		expect(no.item.cancel).toHaveBeenCalled();
+		expect(no.answered).toHaveBeenCalledWith(
+			"マスターが example.com からのダウンロードを許可しなかった",
+		);
+	});
+
+	it("leaves nothing behind on a no that comes after it was saved, and resumes nothing ended", async () => {
+		let answer!: (yes: boolean) => void;
+		const asked = () =>
+			new Promise<boolean>((resolve) => {
+				answer = resolve;
+			});
+		const no = downloadOf(asked);
+		const saved = join(no.folder, "report.pdf");
+		writeFileSync(saved, "bytes");
+		no.end("completed");
+		answer(false);
+		await Promise.resolve();
+		expect(existsSync(saved)).toBe(false);
+		expect(no.item.cancel).not.toHaveBeenCalled();
+		const yes = downloadOf(asked);
+		yes.end("interrupted");
+		answer(true);
+		await Promise.resolve();
+		expect(yes.item.resume).not.toHaveBeenCalled();
+		expect(yes.answered).toHaveBeenCalledWith();
+	});
 });
 
 function hostFor(
@@ -1056,6 +1274,12 @@ function hostFor(
 	options: {
 		readonly told?: unknown[];
 		readonly agents?: Readonly<Record<string, string>>;
+		/** `[browser] agent_access` and `[secrets] agent_access` as they are now. */
+		readonly settings?: {
+			browser: readonly BrowserGrant[];
+			programs: readonly ProgramGrant[];
+		};
+		readonly changed?: string[];
 	} = {},
 ): BrowserHost {
 	const told = options.told ?? [];
@@ -1098,6 +1322,12 @@ function hostFor(
 		workspaceExists: (id) => pages.has(id),
 		agentName: () => "claude 1",
 		workspaceOfAgent: (agentId) => agents[agentId],
+		defaultGrants: () =>
+			defaultGrants(
+				options.settings?.browser ?? [],
+				options.settings?.programs ?? [],
+			),
+		grantsChanged: (agentId) => options.changed?.push(agentId),
 		workspaceFolder: () => undefined,
 		askPerson: () => Promise.resolve(undefined),
 		touched: () => undefined,
@@ -1109,11 +1339,9 @@ function hostFor(
 	});
 }
 
-/** A Workspace's browser as far as the switch reaches: its control. */
+/** A Workspace's browser as far as the grants reach: its control. */
 function fakeBrowser(host: BrowserHost, workspaceId: string): BrowserControl {
-	const control = new BrowserControl(() => undefined, {
-		on: host.agentsOn(workspaceId),
-	});
+	const control = new BrowserControl(() => undefined);
 	(host as unknown as { browsers: Map<string, unknown> }).browsers.set(
 		workspaceId,
 		{
@@ -1125,45 +1353,67 @@ function fakeBrowser(host: BrowserHost, workspaceId: string): BrowserControl {
 			onTabClosed: () => () => undefined,
 			operated: () => new Map(),
 			operatorOf: () => undefined,
+			dialog: () => undefined,
+			onDialog: () => () => undefined,
 			audit: { record: () => undefined },
 		},
 	);
 	return control;
 }
 
-describe("the mode for Agents", () => {
-	it("says on to the page host at once, though the Workspace has no browser yet", async () => {
+describe("each Agent's grants", () => {
+	it("are none until the person checks one, follow `[browser] agent_access` until then, and are kept nowhere", () => {
 		const userData = makeTempDir("devhub-browser-host-");
-		const told: unknown[] = [];
-		const host = hostFor(userData, { told });
-		expect(host.pageHost("w1").browser).toMatchObject({
-			mode: "off",
-			tabs: [],
-		});
-		host.setMode("w1", "secret");
-		expect(host.agentsOn("w1")).toBe(true);
-		expect(told).toEqual([
-			[
-				"devhub:page-host:changed",
-				expect.objectContaining({
-					workspaceId: "w1",
-					browser: expect.objectContaining({ mode: "secret", tabs: [] }),
-				}),
-			],
-		]);
-		// The other Workspace's switch is its own, and nothing is kept.
-		expect(host.pageHost("w2").browser.mode).toBe("off");
-		expect(host.agentsOn("w2")).toBe(false);
+		const host = hostFor(userData, { agents: { a1: "w1", a2: "w1" } });
+		expect(host.grants("a1")).toEqual([]);
+		host.setGrant("a1", "private", true);
+		expect(host.grants("a1")).toEqual(["private"]);
+		// Another Agent of the same Workspace has its own.
+		expect(host.grants("a2")).toEqual([]);
 		expect(() =>
 			readFileSync(join(userData, "browser.json"), "utf8"),
 		).toThrow();
-		host.setMode("w1", "off");
-		expect(told.at(-1)).toEqual([
-			"devhub:page-host:changed",
-			expect.objectContaining({
-				browser: expect.objectContaining({ mode: "off" }),
-			}),
-		]);
+		const configured = hostFor(makeTempDir("devhub-browser-host-"), {
+			settings: { browser: ["private"], programs: [] },
+		});
+		expect(configured.grants("a1")).toEqual(["private"]);
+		configured.setGrant("a1", "private", false);
+		expect(configured.grants("a1")).toEqual([]);
+	});
+
+	it("start at `[browser] agent_access` with `[secrets] agent_access`, follow a change of them until the person sets one, then keep the person's", () => {
+		const settings = {
+			browser: [] as readonly BrowserGrant[],
+			programs: [] as readonly ProgramGrant[],
+		};
+		const host = hostFor(makeTempDir("devhub-browser-host-"), {
+			agents: { a1: "w1", a2: "w1" },
+			settings,
+		});
+		// Off by default.
+		expect(host.grants("a1")).not.toContain("secrets_for_programs");
+		settings.programs = ["secrets_for_programs"];
+		settings.browser = ["private"];
+		expect(host.grants("a1")).toEqual(["private", "secrets_for_programs"]);
+		// The person unchecks it for one Agent: that Agent's list is its own now.
+		host.setGrant("a1", "secrets_for_programs", false);
+		expect(host.grants("a1")).toEqual(["private"]);
+		expect(host.grants("a1")).toEqual(["private"]);
+		// One the person has not set follows the settings as they are.
+		expect(host.grants("a2")).toEqual(["private", "secrets_for_programs"]);
+		settings.programs = [];
+		expect(host.grants("a2")).toEqual(["private"]);
+	});
+
+	it("tell the snapshot each change, and go with the Agent", () => {
+		const changed: string[] = [];
+		const host = hostFor(makeTempDir("devhub-browser-host-"), { changed });
+		host.setGrant("a1", "full_session", true);
+		host.toggleGrant("a1", "full_session");
+		expect(changed).toEqual(["a1", "a1"]);
+		host.setGrant("a1", "private", true);
+		host.agentGone("a1");
+		expect(host.grants("a1")).toEqual([]);
 	});
 
 	it("sets an unreadable browser.json aside and says so, and writes the next one whole", () => {
@@ -1181,7 +1431,7 @@ describe("the mode for Agents", () => {
 		).toBeUndefined();
 	});
 
-	it("is off at launch, whatever an old browser.json says, and drops it", async () => {
+	it("gives nothing at launch, whatever an old browser.json says, and drops it", async () => {
 		const userData = makeTempDir("devhub-browser-host-");
 		writeFileSync(
 			join(userData, "browser.json"),
@@ -1192,14 +1442,13 @@ describe("the mode for Agents", () => {
 		);
 		const host = hostFor(userData);
 		fakeBrowser(host, "w1");
-		expect(host.agentsOn("w1")).toBe(false);
-		expect(host.pageHost("w1").browser.mode).toBe("off");
+		expect(host.grants("a1")).toEqual([]);
 		await expect(
 			host.run("a1", { verb: "cdp-endpoint" } as never, {
 				local: true,
 				cwd: "/",
 			}),
-		).rejects.toThrow(OFF_MESSAGE);
+		).rejects.toThrow(/許可されていません/u);
 		// The rest of the file is kept; `agentsOn` is not read back.
 		const stored = (host as unknown as { stored: Record<string, unknown> })
 			.stored;
@@ -1208,31 +1457,27 @@ describe("the mode for Agents", () => {
 		});
 	});
 
-	it("starts off for a new Workspace, even with another switched on", () => {
-		const host = hostFor(makeTempDir("devhub-browser-host-"));
-		host.setAgentsOn("w1", true);
-		expect(fakeBrowser(host, "w1").isOff()).toBe(false);
-		expect(fakeBrowser(host, "w3").isOff()).toBe(true);
-		expect(host.agentsOn("w3")).toBe(false);
-	});
-
-	it("gives on in one Workspace nothing to another's Agents", async () => {
+	it("give one Agent nothing of another's, in the same Workspace or another", async () => {
 		const host = hostFor(makeTempDir("devhub-browser-host-"), {
-			agents: { a1: "w1", a2: "w2" },
+			agents: { a1: "w1", a2: "w1", a3: "w2" },
 		});
 		fakeBrowser(host, "w1");
-		const w2 = fakeBrowser(host, "w2");
-		host.setAgentsOn("w1", true);
-		expect(w2.isOff()).toBe(true);
-		await expect(
-			host.run("a2", { verb: "cdp-endpoint" } as never, {
-				local: true,
-				cwd: "/",
-			}),
-		).rejects.toThrow(OFF_MESSAGE);
-		await expect(
-			host.run("a2", { verb: "click" } as never, { local: true, cwd: "/" }),
-		).rejects.toThrow(OFF_MESSAGE);
+		fakeBrowser(host, "w2");
+		host.setGrant("a1", "private", true);
+		for (const other of ["a2", "a3"]) {
+			await expect(
+				host.run(other, { verb: "cdp-endpoint" } as never, {
+					local: true,
+					cwd: "/",
+				}),
+			).rejects.toThrow(/許可されていません/u);
+			await expect(
+				host.run(other, { verb: "click" } as never, {
+					local: true,
+					cwd: "/",
+				}),
+			).rejects.toThrow(/許可されていません/u);
+		}
 		const url = await host.run("a1", { verb: "cdp-endpoint" } as never, {
 			local: true,
 			cwd: "/",
@@ -1256,25 +1501,31 @@ describe("the mode for Agents", () => {
 		).rejects.toThrow(/has no browser/u);
 	});
 
-	it("switched off, stops only that Workspace's scripts and CDP connections", () => {
+	it("taken away, stop only that Agent's scripts and CDP connections; a container narrowed closes its connections too", () => {
 		const host = hostFor(makeTempDir("devhub-browser-host-"), {
-			agents: { a1: "w1", a2: "w2" },
+			agents: { a1: "w1", a2: "w1" },
 		});
 		const w1 = fakeBrowser(host, "w1");
-		const w2 = fakeBrowser(host, "w2");
-		host.setAgentsOn("w1", true);
-		host.setAgentsOn("w2", true);
+		host.setGrant("a1", "full_session", true);
+		host.setGrant("a1", "private", true);
+		host.setGrant("a2", "private", true);
 		const stopped: string[] = [];
-		w1.onSwitchedOff(() => stopped.push("w1"));
-		w2.onSwitchedOff(() => stopped.push("w2"));
-		vi.spyOn(host.endpoint, "agents").mockReturnValue(["a1", "a2"]);
+		w1.onSwitchedOff("a1", () => stopped.push("a1"));
+		w1.onSwitchedOff("a2", () => stopped.push("a2"));
 		const revoke = vi.spyOn(host.endpoint, "revoke");
-		host.setAgentsOn("w1", false);
-		expect(stopped).toEqual(["w1"]);
+		// Narrowed: still in the browser, its connections close.
+		host.setGrant("a1", "full_session", false);
+		expect(stopped).toEqual([]);
 		expect(revoke.mock.calls).toEqual([["a1"]]);
-		expect(w1.isOff()).toBe(true);
-		expect(w2.isOff()).toBe(false);
-		expect(host.agentsOn("w2")).toBe(true);
+		// No container left: it stops.
+		host.setGrant("a1", "private", false);
+		expect(stopped).toEqual(["a1"]);
+		expect(revoke.mock.calls).toEqual([["a1"], ["a1"]]);
+		// Sending files is no container: nothing closes for it.
+		host.setGrant("a2", "send_files", true);
+		host.setGrant("a2", "send_files", false);
+		expect(stopped).toEqual(["a1"]);
+		expect(revoke.mock.calls).toHaveLength(2);
 	});
 });
 
@@ -1726,17 +1977,30 @@ describe("a URL handed outside DevHub", () => {
 });
 
 describe("the tabs kept across a restart", () => {
-	it("are the full-session pages in the strip's order with their ids, the one in front by its place", () => {
+	it("are the full-session pages in the strip's order with their ids and titles, the one in front by its place", () => {
 		expect(
 			keptTabs([
-				{ id: 1, container: 0, url: "https://a.test/", front: false },
-				{ id: 2, container: 1, url: "https://secret.test/", front: false },
-				{ id: 3, container: 0, url: "about:blank", front: false },
-				{ id: 7, container: 0, url: "https://b.test/", front: true },
+				{
+					id: 1,
+					container: 0,
+					url: "https://a.test/",
+					title: "A",
+					front: false,
+				},
+				{
+					id: 2,
+					container: 1,
+					url: "https://secret.test/",
+					title: "Secret",
+					front: false,
+				},
+				{ id: 3, container: 0, url: "about:blank", title: "", front: false },
+				{ id: 7, container: 0, url: "https://b.test/", title: "", front: true },
 			]),
 		).toEqual({
 			urls: ["https://a.test/", "https://b.test/"],
 			ids: [1, 7],
+			titles: ["A", ""],
 			front: 1,
 		});
 	});
@@ -1744,10 +2008,27 @@ describe("the tabs kept across a restart", () => {
 	it("keep no secret container's page, and no front when a secret tab was in front", () => {
 		expect(
 			keptTabs([
-				{ id: 1, container: 0, url: "https://a.test/", front: false },
-				{ id: 2, container: 2, url: "https://secret.test/", front: true },
+				{
+					id: 1,
+					container: 0,
+					url: "https://a.test/",
+					title: "A",
+					front: false,
+				},
+				{
+					id: 2,
+					container: 2,
+					url: "https://secret.test/",
+					title: "Secret",
+					front: true,
+				},
 			]),
-		).toEqual({ urls: ["https://a.test/"], ids: [1], front: -1 });
+		).toEqual({
+			urls: ["https://a.test/"],
+			ids: [1],
+			titles: ["A"],
+			front: -1,
+		});
 	});
 
 	it("are read back per Workspace, and anything else in the file is dropped", () => {
@@ -1765,8 +2046,35 @@ describe("the tabs kept across a restart", () => {
 		const host = hostFor(userData);
 		const stored = (host as unknown as { stored: { tabs: unknown } }).stored;
 		expect(stored.tabs).toEqual({
-			w1: { urls: ["https://a.test/"], ids: [1], front: 0 },
-			w3: { urls: ["https://c.test/"], ids: [1], front: -1 },
+			w1: { urls: ["https://a.test/"], ids: [1], titles: [""], front: 0 },
+			w3: { urls: ["https://c.test/"], ids: [1], titles: [""], front: -1 },
+		});
+	});
+
+	it("keep each page's title by its page, and none for a file that kept none or not as text", () => {
+		const userData = makeTempDir("devhub-kept-");
+		writeFileSync(
+			join(userData, "browser.json"),
+			JSON.stringify({
+				tabs: {
+					w1: {
+						urls: ["https://a.test/", "file:///etc/passwd", "https://b.test/"],
+						ids: [1, 2, 3],
+						titles: ["A", "Files", 7],
+						front: 0,
+					},
+				},
+			}),
+		);
+		const host = hostFor(userData);
+		const stored = (host as unknown as { stored: { tabs: unknown } }).stored;
+		expect(stored.tabs).toEqual({
+			w1: {
+				urls: ["https://a.test/", "https://b.test/"],
+				ids: [1, 3],
+				titles: ["A", ""],
+				front: 0,
+			},
 		});
 	});
 
@@ -1790,6 +2098,7 @@ describe("the tabs kept across a restart", () => {
 			w1: {
 				urls: ["https://a.test/", "https://b.test/", "https://c.test/"],
 				ids: [4, 5, 6],
+				titles: ["", "", ""],
 				front: 1,
 			},
 		});
@@ -1812,6 +2121,6 @@ describe("the tabs kept across a restart", () => {
 		expect(Object.keys(stored())).toEqual(["w3"]);
 		expect(
 			JSON.parse(readFileSync(join(userData, "browser.json"), "utf8")).tabs,
-		).toEqual({ w3: { ...kept, ids: [1] } });
+		).toEqual({ w3: { ...kept, ids: [1], titles: [""] } });
 	});
 });

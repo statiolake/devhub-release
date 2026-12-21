@@ -1,4 +1,5 @@
 import { ResumeRefused, obstacleSaid } from "../../../model/resumeObstacle.js";
+import { maskedData, Redactions } from "../../../model/redactions.js";
 import { type TerminalAccess } from "../../../model/terminalModes.js";
 import type { CheckoutAnswer } from "../../shell/git.js";
 import { injected } from "../../../model/injectedTexts.js";
@@ -16,6 +17,7 @@ import { answerAbout, answeredNext } from "../../orchestrator/events.js";
 import type { StartCommand } from "../../../model/tasks.js";
 import type { SessionContext } from "../../orchestrator/sessionContext.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { secretRef, type DevhubRef } from "../../../model/secretRef.js";
 import { resetLifecycleForTests, shutdown } from "../../shell/lifecycle.js";
 import { VERB_CARDS, type CardedVerb } from "../../../model/ruleCards.js";
 import { COMMANDS } from "../../../model/commands.js";
@@ -26,6 +28,7 @@ import { groupsInMemory } from "../../group/groupStore.js";
 import { EMPTY_TRANSCRIPT } from "../../../model/conversation.js";
 import type { DeliveryResult } from "../../agent/injection.js";
 import { tellFromWords } from "./request.js";
+import { LoginBook } from "../../secrets/logins.js";
 import type {
 	EscalationWire,
 	OrchestratorBoardWire,
@@ -95,6 +98,11 @@ import { join } from "node:path";
 import type { AttachmentFile } from "../../orchestrator/attachments.js";
 
 import type { LiveTaskAgent } from "../../../model/tasks.js";
+import type {
+	AgentGoal,
+	GoalControls,
+	GoalRequest,
+} from "../../../model/goal.js";
 /** `observeWork`, with every Agent open the ones it is given. */
 function observeAll(
 	service: {
@@ -110,7 +118,7 @@ function observeAll(
 
 /** A body that stands on its own as far as the command line checks. */
 const BRIEF =
-	"## 決めてほしいこと\n?\n\n## マスターに聞く理由\n本番のデータが変わり、取り消せない\n\n## 実行結果\nテストがすべて通った";
+	"## 決めてほしいこと\n?\n\n## マスターに聞く理由\n本番のデータが変わり、取り消せない\n\n## 実行結果\nテストがすべて通った\n\n```mermaid\nflowchart LR\n  修正 --> テスト --> 通過\n```";
 
 function agent(overrides: Partial<TellAgent> = {}): TellAgent {
 	return {
@@ -246,6 +254,18 @@ class FakeConversation implements TellConversation {
 	}
 	answer(request: string, answer: RequestAnswer) {
 		this.answered.push({ request, answer });
+		return Promise.resolve();
+	}
+	controls: GoalControls | undefined = { pause: true, budget: true };
+	goals() {
+		return this.controls;
+	}
+	goalNow(): AgentGoal | undefined {
+		return undefined;
+	}
+	asked: GoalRequest[] = [];
+	goal(request: GoalRequest) {
+		this.asked.push(request);
 		return Promise.resolve();
 	}
 }
@@ -4061,7 +4081,9 @@ describe("no --tell call opens a picker", () => {
 					"open_issue_picker",
 					"rename_selection",
 					"close_workspace",
-					"import_browser_cookies",
+					"import_from_browser",
+					"save_clipboard_as_secret",
+					"migrate_secrets",
 				].includes(command.id),
 			).map((command) => ({
 				id: command.id,
@@ -4086,10 +4108,21 @@ describe("no --tell call opens a picker", () => {
 		await expect(
 			viaSocket(service, ["run", "close_workspace"], coordinator),
 		).rejects.toThrow(/DevHub のウィンドウで選択や質問を出すもので/u);
-		// The person's own browser's cookies: never an Agent's to bring in.
+		// The person's own browser's cookies and passwords: never an Agent's to bring in.
 		await expect(
-			viaSocket(service, ["run", "import_browser_cookies"], coordinator),
-		).rejects.toThrow(/Cookie の取り込みは本人が DevHub で行うもので/u);
+			viaSocket(service, ["run", "import_from_browser"], coordinator),
+		).rejects.toThrow(
+			/Cookie とパスワードの取り込みは、マスター本人が DevHub でプロファイルとサイトを選び/u,
+		);
+		// DevHub's secret store: the person's, from the window or a terminal.
+		await expect(
+			viaSocket(service, ["run", "save_clipboard_as_secret"], coordinator),
+		).rejects.toThrow(
+			/シークレットの保存先を変えるもので、マスター本人が DevHub のウィンドウで実行します。.*secrets set <参照>/u,
+		);
+		await expect(
+			viaSocket(service, ["run", "migrate_secrets"], coordinator),
+		).rejects.toThrow(/マスター本人が.*secrets migrate を実行/u);
 		expect(ports.calls.filter((call) => call.startsWith("run "))).toEqual([]);
 		// One that neither asks nor moves anything still runs.
 		await viaSocket(service, ["run", "refresh_repositories"], coordinator);
@@ -4117,7 +4150,7 @@ describe("no --tell call opens a picker", () => {
 			"preview_color_theme",
 			"show_chord_help",
 			"open_command_line",
-			"import_browser_cookies",
+			"import_from_browser",
 		];
 		const ids = COMMANDS.map((command) => command.id as string);
 		for (const id of asking) expect(ids).toContain(id);
@@ -5145,8 +5178,18 @@ describe("callers DevHub did not start", () => {
 					outside,
 				),
 			).rejects.toThrow(
-				/読み込めません: invalid_type \(general\.notify_on_idle\)/u,
+				/次の項目は読み込めないため使いません。ほかの設定はそのまま読み込みます:\n- invalid_type \(general\.notify_on_idle\)/u,
 			);
+
+			const unparsed = join(dir, "unparsed.toml");
+			writeFileSync(unparsed, "version = 4\n[general\n");
+			await expect(
+				viaSocket(
+					service,
+					["settings", "check", "--file", unparsed, "--as", "settings.toml"],
+					outside,
+				),
+			).rejects.toThrow(/読み込めません: parse \(\d+ 行目、\d+ 列目\)/u);
 
 			const unknown = join(dir, "unknown.toml");
 			writeFileSync(unknown, "version = 4\n[general]\nnotify_on_idel = true\n");
@@ -5938,7 +5981,14 @@ describe("the Orchestrator row from the command line", () => {
 			run(["trouble", "new", "--title", "止まる", "--body", "b", "--blocking"]),
 		).toThrow(/--task <t>.*--no-task/u);
 		await run(["task", "new", "--title", "済んだ"]);
-		await run(["task", "done", "2", "--body", "終わりました"]);
+		await run([
+			"task",
+			"done",
+			"2",
+			"--body",
+			"終わりました",
+			"--no-visual-appropriate",
+		]);
 		const late = await run([
 			"trouble",
 			"new",
@@ -6089,7 +6139,14 @@ describe("the Orchestrator row from the command line", () => {
 		const run = (args: string[]) => viaSocket(service, args, coordinator);
 		await run(["task", "new", "--title", "完了の例"]);
 		await run(["task", "new", "--title", "不具合の例"]);
-		await run(["task", "done", "1", "--body", "終わりました"]);
+		await run([
+			"task",
+			"done",
+			"1",
+			"--body",
+			"終わりました",
+			"--no-visual-appropriate",
+		]);
 		const raised = await run([
 			"trouble",
 			"new",
@@ -6519,6 +6576,7 @@ describe("the Orchestrator row from the command line", () => {
 			links: ["https://example.com"],
 			linkLabels: { "https://example.com": "l" },
 			attachments: [{ name: "a.png", bytes: new Uint8Array() }],
+			visual: "not-appropriate",
 			agentId: "aaaa1111-0000",
 			checks: [
 				"--link devhub:task/9 は行き先がない (…) ので、リンクから外しました。",
@@ -6866,7 +6924,7 @@ describe("the Orchestrator row from the command line", () => {
 			"--title",
 			"ログイン画面の新デザインを出してよいか",
 			"--body",
-			BRIEF,
+			`${BRIEF}\n\n![修正後](shot.png)\n\n![修正前](before.png)`,
 			...attach.flatMap((one) => ["--attach", one]),
 		];
 		const made = await send(
@@ -6876,7 +6934,9 @@ describe("the Orchestrator row from the command line", () => {
 				"/srv/app/before.png": png.toString("base64"),
 			},
 		);
-		expect(made.message).toContain("画像を 2 枚添付しました");
+		expect(made.message).toContain(
+			"画像を 2 枚、本文の置いた箇所に添付しました",
+		);
 		expect(
 			ports.attached
 				.at(-1)!
@@ -10536,6 +10596,7 @@ describe("the session context: live first, its rules and its records", () => {
 				"CI が赤い",
 				"--body",
 				"見てほしい",
+				"--no-visual-appropriate",
 			],
 			forgotten,
 		);
@@ -10572,6 +10633,7 @@ describe("the session context: live first, its rules and its records", () => {
 				"CI が赤い",
 				"--body",
 				"見てほしい",
+				"--no-visual-appropriate",
 			],
 			WORKER,
 		);
@@ -10613,6 +10675,7 @@ describe("the session context: live first, its rules and its records", () => {
 				"b",
 				"--replaces",
 				"1",
+				"--no-visual-appropriate",
 			]),
 		).toMatchObject({
 			kind: "invalid",
@@ -10634,6 +10697,7 @@ describe("the session context: live first, its rules and its records", () => {
 					"--body",
 					"b",
 					"--to-master",
+					"--no-visual-appropriate",
 				],
 				WORKER,
 			),
@@ -10663,6 +10727,7 @@ describe("the session context: live first, its rules and its records", () => {
 				"メンバーの報告: …。審査で差し戻したが、マスターにしか用意できない。",
 				"--agent",
 				"aaaa1111-0000",
+				"--no-visual-appropriate",
 			],
 			HANDLER,
 		);
@@ -10682,7 +10747,15 @@ describe("the session context: live first, its rules and its records", () => {
 		expect(() =>
 			viaSocket(
 				service,
-				["escalation", "new", "--title", "x", "--body", "b"],
+				[
+					"escalation",
+					"new",
+					"--title",
+					"x",
+					"--body",
+					"b",
+					"--no-visual-appropriate",
+				],
 				callerFromOrigin("local\tscratch\tbbbb2222-0000"),
 			),
 		).toThrow(
@@ -10704,6 +10777,7 @@ describe("the session context: live first, its rules and its records", () => {
 				"トークンが要る",
 				"--body",
 				"見てほしい",
+				"--no-visual-appropriate",
 			],
 			{ ...WORKER, paneless: true },
 		);
@@ -10726,6 +10800,7 @@ describe("the session context: live first, its rules and its records", () => {
 				"どうする",
 				"--body",
 				"決めてほしい",
+				"--no-visual-appropriate",
 			],
 			WORKER,
 		);
@@ -10788,6 +10863,7 @@ describe("the session context: live first, its rules and its records", () => {
 				"どうする",
 				"--body",
 				"決めてほしい",
+				"--no-visual-appropriate",
 			],
 			WORKER,
 		);
@@ -11125,27 +11201,36 @@ describe("the session context: live first, its rules and its records", () => {
 
 describe("devhub --tell secrets", () => {
 	const SECRET = "sk-ant-api03-not-a-real-key";
+	const KEY = "devhub://local/anthropic-api-key";
 	function withStore() {
 		const kept = new Map<string, string>();
 		const h = setup();
 		Object.assign(h.ports, {
 			secrets: {
 				label: "file",
-				set: (name: string, value: string) => {
-					kept.set(name, value);
+				set: (ref: DevhubRef, value: string) => {
+					kept.set(ref.uri, value);
 					return Promise.resolve();
 				},
-				list: () => Promise.resolve([...kept.keys()].sort()),
-				delete: (name: string) => Promise.resolve(kept.delete(name)),
+				list: (namespace?: string) =>
+					Promise.resolve(
+						[...kept.keys()]
+							.sort()
+							.map((uri) => secretRef(uri) as DevhubRef)
+							.filter(
+								(ref) => namespace === undefined || ref.namespace === namespace,
+							),
+					),
+				delete: (ref: DevhubRef) => Promise.resolve(kept.delete(ref.uri)),
 			},
 		});
 		return { ...h, kept };
 	}
 
-	it("sets from what is piped in, lists names and deletes, never saying a value", async () => {
+	it("sets from what is piped in, lists references and deletes, never saying a value", async () => {
 		const { service, kept } = withStore();
 		const words = tellFromWords(
-			["secrets", "set", "anthropic-api-key"],
+			["secrets", "set", KEY],
 			"/",
 			"/h",
 			`${SECRET}\n`,
@@ -11153,14 +11238,21 @@ describe("devhub --tell secrets", () => {
 		expect(words.kind).toBe("tell");
 		if (words.kind !== "tell") return;
 		const set = await service.run(words.command, undefined);
-		expect(kept.get("anthropic-api-key")).toBe(SECRET);
+		expect(kept.get(KEY)).toBe(SECRET);
 		const listed = await service.run({ verb: "secrets-list" }, undefined);
-		expect(listed.message).toBe("anthropic-api-key");
-		const deleted = await service.run(
-			{ verb: "secrets-delete", name: "anthropic-api-key" },
+		expect(listed.message).toBe(KEY);
+		const other = await service.run(
+			{ verb: "secrets-list", namespace: "work" },
 			undefined,
 		);
-		expect(deleted.message).toMatch(/^anthropic-api-key を .* から消しました/u);
+		expect(other.message).toMatch(/名前空間 work のシークレットはありません/u);
+		const deleted = await service.run(
+			{ verb: "secrets-delete", ref: KEY },
+			undefined,
+		);
+		expect(deleted.message).toMatch(
+			/^devhub:\/\/local\/anthropic-api-key を .* から消しました/u,
+		);
 		for (const answer of [set, listed, deleted])
 			expect(JSON.stringify(answer)).not.toContain(SECRET);
 		expect(kept.size).toBe(0);
@@ -11169,27 +11261,134 @@ describe("devhub --tell secrets", () => {
 	it("tells the app after a set or a delete, so the key readers look again", async () => {
 		const { service, ports } = withStore();
 		const told: string[] = [];
-		Object.assign(ports, { secretsChanged: (name: string) => told.push(name) });
-		await service.run(
-			{ verb: "secrets-set", name: "anthropic-api-key", value: "v" },
+		Object.assign(ports, { secretsChanged: (ref: string) => told.push(ref) });
+		const short = await service.run(
+			{ verb: "secrets-set", ref: KEY, value: "v" },
 			undefined,
 		);
+		// Too short to mask: said when it is stored.
+		expect(short.message).toContain("伏せ字にできません");
 		await service.run({ verb: "secrets-list" }, undefined);
 		await service.run(
-			{ verb: "secrets-delete", name: "nothing-here" },
+			{ verb: "secrets-delete", ref: "devhub://local/nothing-here" },
 			undefined,
 		);
-		await service.run(
-			{ verb: "secrets-delete", name: "anthropic-api-key" },
-			undefined,
-		);
-		expect(told).toEqual(["anthropic-api-key", "anthropic-api-key"]);
+		await service.run({ verb: "secrets-delete", ref: KEY }, undefined);
+		expect(told).toEqual([KEY, KEY]);
 	});
 
-	it("asks for stdin, and never takes the value from the command line", () => {
+	it("adds, edits, lists and removes a login: the password goes to the store, and is never said", async () => {
+		const { service, ports, kept } = withStore();
+		const dir = mkdtempSync(join(tmpdir(), "dh-logins-"));
+		const book = new LoginBook(join(dir, "logins.json"));
+		Object.assign(ports, {
+			credentials: {
+				book,
+				sources: () => ["devhub://web"],
+				forget: () => undefined,
+			},
+		});
+		const PASSWORD = "hunter2hunter2";
+		const ADMIN = "devhub://web/example-admin";
+		const words = tellFromWords(
+			[
+				"secrets",
+				"logins",
+				"add",
+				ADMIN,
+				"--origin",
+				"https://console.example.com/login",
+				"--user",
+				"alice@example.com",
+				"--hint",
+				"管理者",
+			],
+			"/",
+			"/h",
+			`${PASSWORD}\n`,
+		);
+		expect(words.kind).toBe("tell");
+		if (words.kind !== "tell") return;
+		const added = await service.run(words.command, undefined);
+		expect(kept.get(ADMIN)).toBe(PASSWORD);
+		expect(added.message).toContain("alice@example.com");
+		expect(added.message).toContain("https://console.example.com");
+		// Not in [credentials] sources: said, and how to add it.
+		const elsewhere = await service.run(
+			{
+				verb: "secrets-logins-add",
+				ref: "devhub://staging/admin",
+				origins: ["https://staging.example.com"],
+				user: "alice",
+				hints: [],
+				value: PASSWORD,
+			},
+			undefined,
+		);
+		expect(elsewhere.message).toContain("[credentials] sources");
+		const edited = await service.run(
+			{
+				verb: "secrets-logins-edit",
+				ref: ADMIN,
+				user: "bob@example.com",
+				password: true,
+				value: "another-test-pw",
+			},
+			undefined,
+		);
+		expect(edited.message).toContain("bob@example.com");
+		expect(kept.get(ADMIN)).toBe("another-test-pw");
+		const listed = await service.run(
+			{ verb: "secrets-logins-list", origin: "https://www.example.com" },
+			undefined,
+		);
+		expect(listed.message).toContain(ADMIN);
+		expect(
+			(
+				await service.run(
+					{ verb: "secrets-logins-list", origin: "https://example.org" },
+					undefined,
+				)
+			).message,
+		).toContain("合うログイン情報は DevHub にありません");
+		const removed = await service.run(
+			{ verb: "secrets-logins-remove", ref: ADMIN },
+			undefined,
+		);
+		expect(removed.message).toContain("消しました");
+		expect(kept.has(ADMIN)).toBe(false);
+		expect(book.find(ADMIN)).toBeUndefined();
+		for (const answer of [added, edited, listed, removed])
+			expect(JSON.stringify(answer)).not.toMatch(/hunter2|another-test-pw/u);
+		// No password piped: nothing is added.
+		await expect(
+			service.run(
+				{
+					verb: "secrets-logins-add",
+					ref: ADMIN,
+					origins: ["https://console.example.com"],
+					user: "alice",
+					hints: [],
+				},
+				undefined,
+			),
+		).rejects.toThrow(/パイプで渡されていません/u);
+		expect(book.find(ADMIN)).toBeUndefined();
+	});
+
+	it("reads logins add's password from stdin only, and refuses an edit with nothing to change", () => {
 		expect(
 			tellFromWords(
-				["secrets", "set", "anthropic-api-key"],
+				[
+					"secrets",
+					"logins",
+					"add",
+					"devhub://web/a",
+					"--origin",
+					"https://example.com",
+					"--user",
+					"alice",
+				],
 				"/",
 				"/h",
 				undefined,
@@ -11197,21 +11396,171 @@ describe("devhub --tell secrets", () => {
 		).toEqual({ kind: "needs-stdin" });
 		expect(
 			tellFromWords(
-				["secrets", "set", "anthropic-api-key", SECRET],
+				["secrets", "logins", "edit", "devhub://web/a"],
 				"/",
 				"/h",
 				undefined,
 			).kind,
 		).toBe("invalid");
 		expect(
-			tellFromWords(["secrets", "set", "../etc"], "/", "/h", "x").kind,
+			tellFromWords(
+				["secrets", "logins", "edit", "devhub://web/a", "--user", "bob"],
+				"/",
+				"/h",
+				undefined,
+			),
+		).toMatchObject({
+			kind: "tell",
+			command: { password: false, user: "bob" },
+		});
+		expect(
+			tellFromWords(
+				["secrets", "logins", "add", "devhub://web/a", "--user", "alice"],
+				"/",
+				"/h",
+				"pw",
+			).kind,
 		).toBe("invalid");
+	});
+
+	it("approves a fill from a terminal through the credentials, and lists those waiting", async () => {
+		const { service, ports } = withStore();
+		const approved: string[] = [];
+		Object.assign(ports, {
+			credentials: {
+				pending: () => [
+					{
+						id: "l1",
+						agent: "fix-login",
+						where: "https://example.com",
+						what: "fill the login into https://example.com",
+						choices: ["alice", "bob"],
+					},
+				],
+				approveFromCli: (id: string, user: string | undefined) => {
+					approved.push(`${id} ${String(user)}`);
+					return `${id} を承認に回しました`;
+				},
+				log: () => [],
+			},
+		});
+		expect(
+			(await service.run({ verb: "secrets-approve" }, undefined)).message,
+		).toContain(
+			"l1  fix-login  https://example.com  fill the login into https://example.com  alice、bob",
+		);
+		expect(
+			(
+				await service.run(
+					{ verb: "secrets-approve", request: "l1", user: "alice" },
+					undefined,
+				)
+			).message,
+		).toContain("承認に回しました");
+		expect(approved).toEqual(["l1 alice"]);
+		expect(
+			(await service.run({ verb: "secrets-log" }, undefined)).message,
+		).toContain("まだ 1 度もありません");
+	});
+
+	it("asks for stdin, never takes the value from the command line, and takes only DevHub's references", () => {
+		expect(
+			tellFromWords(["secrets", "set", KEY], "/", "/h", undefined),
+		).toEqual({ kind: "needs-stdin" });
+		expect(
+			tellFromWords(["secrets", "set", KEY, SECRET], "/", "/h", undefined).kind,
+		).toBe("invalid");
+		for (const bad of [
+			"anthropic-api-key",
+			"devhub://../etc",
+			"devhub://local/a/b",
+			"op://Private/Anthropic/credential",
+		])
+			expect(tellFromWords(["secrets", "set", bad], "/", "/h", "x").kind).toBe(
+				"invalid",
+			);
+	});
+
+	it("names each reference the settings make, with where", async () => {
+		const { service, ports } = withStore();
+		Object.assign(ports, {
+			secretRefs: () => [{ ref: KEY, paths: ["claude.api_keys[0]"] }],
+		});
+		const refs = await service.run({ verb: "secrets-refs" }, undefined);
+		expect(refs.message).toBe(`${KEY}  claude.api_keys[0]`);
+	});
+
+	it("masks every value DevHub resolved in each answer and error", async () => {
+		const { service, ports } = withStore();
+		const value = "sk-test-DEVHUB-placed-secret";
+		const redactions = new Redactions();
+		redactions.add(value);
+		Object.assign(ports, {
+			redactions,
+			secretRefs: () => [{ ref: KEY, paths: [value] }],
+			migrateSecrets: () => Promise.reject(new Error(`failed on ${value}`)),
+		});
+		const refs = await service.run({ verb: "secrets-refs" }, undefined);
+		expect(refs.message).toBe(`${KEY}  ●●●● (${String(value.length)} 文字)`);
+		expect(JSON.stringify(refs.data)).not.toContain(value);
+		const failure = await service
+			.run({ verb: "secrets-migrate" }, undefined)
+			.then(
+				() => undefined,
+				(error: unknown) => error as Error,
+			);
+		expect(failure?.message).toBe(
+			`failed on ●●●● (${String(value.length)} 文字)`,
+		);
+	});
+
+	it("masks a value in the data's strings only, never across its numbers or syntax", () => {
+		const redactions = new Redactions();
+		redactions.add("123456");
+		redactions.add("true");
+		const data = {
+			count: 1234567,
+			on: true,
+			said: "a123456b",
+			list: ["123456", 9123456],
+			"123456": null,
+		};
+		const masked = maskedData(data, redactions);
+		expect(masked).toEqual({
+			count: 1234567,
+			on: true,
+			said: "a●●●● (6 文字)b",
+			list: ["●●●● (6 文字)", 9123456],
+			"●●●● (6 文字)": null,
+		});
+		expect(maskedData(undefined, redactions)).toBeUndefined();
+	});
+
+	it("says what migrate moved, and that nothing is left on a second run", async () => {
+		const { service, ports } = withStore();
+		const reports = [
+			{
+				moved: ["devhub.anthropic-api-key → devhub://local/anthropic-api-key"],
+				rewritten: [],
+				left: [],
+			},
+			{ moved: [], rewritten: [], left: [] },
+		];
+		Object.assign(ports, {
+			migrateSecrets: () => Promise.resolve(reports.shift()),
+		});
+		const first = await service.run({ verb: "secrets-migrate" }, undefined);
+		expect(first.message).toContain(
+			"devhub.anthropic-api-key → devhub://local/anthropic-api-key",
+		);
+		const second = await service.run({ verb: "secrets-migrate" }, undefined);
+		expect(second.message).toMatch(/^移すものはありませんでした/u);
 	});
 
 	it("refuses an empty pipe, and an Agent", async () => {
 		const { service } = withStore();
 		await expect(
-			service.run({ verb: "secrets-set", name: "k", value: "" }, undefined),
+			service.run({ verb: "secrets-set", ref: KEY, value: "" }, undefined),
 		).rejects.toThrow(/何もパイプで渡されていません/u);
 		await expect(
 			service.run(
@@ -11246,12 +11595,20 @@ describe("the verbs that are the person's alone (card for the person, class act)
 				"extensions-forget",
 				"extensions-list",
 				"extensions-update",
-				"file-sending",
+				"agent-access",
 				"terminal-access",
 				"perf",
 				"secrets-delete",
 				"secrets-list",
 				"secrets-set",
+				"secrets-migrate",
+				"secrets-refs",
+				"secrets-logins-add",
+				"secrets-logins-edit",
+				"secrets-logins-remove",
+				"secrets-logins-list",
+				"secrets-approve",
+				"secrets-log",
 			].sort(),
 		);
 	});
@@ -11264,7 +11621,12 @@ describe("the verbs that are the person's alone (card for the person, class act)
 		});
 		await expect(
 			service.run(
-				{ verb, seconds: 1, name: "k", repository: "o/app" } as never,
+				{
+					verb,
+					seconds: 1,
+					ref: "devhub://local/k",
+					repository: "o/app",
+				} as never,
 				AGENT,
 			),
 		).rejects.toThrow(

@@ -26,6 +26,7 @@ import {
 	rm,
 	stat,
 	symlink,
+	utimes,
 	writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -48,8 +49,10 @@ import { launchScriptText } from "../terminal/tmux.js";
 import {
 	placeSecret,
 	profileProcess,
+	SWEEP_MINUTES,
 	withSecretReader,
 } from "../secrets/secretLaunch.js";
+import { SecretValue } from "../secrets/secretValue.js";
 import type { Pty, PtyLaunch } from "../terminal/pty.js";
 import { describeRuntimeContract } from "./runtime.contract.suite.js";
 import {
@@ -66,6 +69,8 @@ import {
 	errnoFromMessage,
 	configRejectedFailure,
 	hostKeyFailure,
+	hopArgv,
+	hostKeysOf,
 	MuxSessions,
 	parseLoginEnvironment,
 	remoteScript,
@@ -242,6 +247,16 @@ describe("the ssh DevHub runs", () => {
 		expect(options).not.toContain("-F");
 	});
 
+	it("turns BatchMode off only for a host DevHub's askpass answers, asking once", () => {
+		const options = sshOptionArgv("/tmp/devhub/ssh", "open", true).join(" ");
+		expect(options).toContain("-o BatchMode=no");
+		expect(options).not.toContain("BatchMode=yes");
+		expect(options).toContain("-o NumberOfPasswordPrompts=1");
+		expect(sshOptionArgv("/tmp/devhub/ssh", "open").join(" ")).not.toContain(
+			"NumberOfPasswordPrompts",
+		);
+	});
+
 	it.runIf(spawnSync("ssh", ["-V"]).status === 0)(
 		"hands ssh a control path with a space in it whole",
 		() => {
@@ -330,6 +345,61 @@ describe("the ssh DevHub runs", () => {
 					sshVersion: FAKE_SSH_VERSION,
 				}),
 		).toThrow(/unix socket/u);
+	});
+});
+
+describe("where DevHub's agent meets a host's keys", () => {
+	it("is the alias and HostName, with the port off 22, the known_hosts files, and each ProxyJump hop", () => {
+		expect(
+			hostKeysOf(
+				[
+					"user alice",
+					"hostname build.example.com",
+					"port 2222",
+					"userknownhostsfile /home/user/.ssh/known_hosts /home/user/.ssh/known_hosts2",
+					"globalknownhostsfile /etc/ssh/ssh_known_hosts",
+					"proxyjump alice@bastion:2200,[10.0.0.1],gate",
+					"",
+				].join("\n"),
+				"build",
+			),
+		).toEqual({
+			names: [
+				"build",
+				"build.example.com",
+				"[build]:2222",
+				"[build.example.com]:2222",
+			],
+			files: [
+				"/home/user/.ssh/known_hosts",
+				"/home/user/.ssh/known_hosts2",
+				"/etc/ssh/ssh_known_hosts",
+			],
+			hops: [
+				{ host: "bastion", port: "2200" },
+				{ host: "10.0.0.1", port: undefined },
+				{ host: "gate", port: undefined },
+			],
+		});
+	});
+
+	it("is the HostKeyAlias alone when there is one", () => {
+		expect(
+			hostKeysOf(
+				"hostname build.example.com\nport 22\nhostkeyalias build-key\nproxyjump none\n",
+				"build",
+			).names,
+		).toEqual(["build-key"]);
+	});
+
+	it("asks -G of a hop at the port the hop names, else its own", () => {
+		expect(hopArgv({ host: "bastion", port: "2200" })).toEqual([
+			"-p",
+			"2200",
+			"-G",
+			"bastion",
+		]);
+		expect(hopArgv({ host: "gate", port: undefined })).toEqual(["-G", "gate"]);
 	});
 });
 
@@ -2343,19 +2413,20 @@ describe("the scratch directory on a host", () => {
 
 	describe("a secret put there for a launch", () => {
 		const VALUE = "sk-test-DEVHUB-placed-secret";
+		const FILE = "slot-1.OPENAI_API_KEY";
 
-		it("is written from stdin into ~/.devhub/secrets, 0600 in a 0700 directory, and read back by the reader", async () => {
+		it("is written from stdin into ~/.devhub/secrets, 0600 in a 0700 directory, and read and deleted by the reader", async () => {
 			const log = join(remoteHome, "ssh-argv.log");
 			const runtime = runtimeHere({ DEVHUB_FAKE_SSH_LOG: log });
-			const placed = await placeSecret(runtime, "openai-key", VALUE);
-			const path = join(remoteHome, ".devhub", "secrets", "openai-key");
-			expect(placed).toEqual({ kind: "file", path });
+			const placed = await placeSecret(runtime, FILE, new SecretValue(VALUE));
+			const path = join(remoteHome, ".devhub", "secrets", FILE);
+			expect(placed).toBe(path);
 			expect(await readFile(path, "utf8")).toBe(VALUE);
 			expect((await stat(path)).mode & 0o777).toBe(0o600);
 			expect((await stat(join(path, ".."))).mode & 0o777).toBe(0o700);
 			expect(await readFile(log, "utf8")).not.toContain(VALUE);
-			// Written again over the last copy: a key put in the store since.
-			await placeSecret(runtime, "openai-key", `${VALUE}-2`);
+			// Written again over the last copy: the next start's.
+			await placeSecret(runtime, FILE, new SecretValue(`${VALUE}-2`));
 			expect(await readFile(path, "utf8")).toBe(`${VALUE}-2`);
 			const [file, ...args] = withSecretReader(
 				["/bin/sh", "-c", 'printf %s "$OPENAI_API_KEY"'],
@@ -2363,6 +2434,20 @@ describe("the scratch directory on a host", () => {
 			);
 			const read = spawnSync(file!, args, { encoding: "utf8" });
 			expect(read.stdout).toBe(`${VALUE}-2`);
+			expect(existsSync(path)).toBe(false);
+		});
+
+		it("sweeps a delivery file no start read once it is old", async () => {
+			const directory = join(remoteHome, ".devhub", "secrets");
+			await mkdir(directory, { recursive: true, mode: 0o700 });
+			await chmod(directory, 0o700);
+			const stale = join(directory, "openai-key");
+			await writeFile(stale, VALUE, { mode: 0o600 });
+			const old = new Date(Date.now() - (SWEEP_MINUTES + 5) * 60_000);
+			await utimes(stale, old, old);
+			await placeSecret(runtimeHere(), FILE, new SecretValue(VALUE));
+			expect(existsSync(stale)).toBe(false);
+			expect(existsSync(join(directory, FILE))).toBe(true);
 		});
 
 		it("is not written through a symlink in its place, and the launch is refused by where and why", async () => {
@@ -2371,14 +2456,11 @@ describe("the scratch directory on a host", () => {
 				recursive: true,
 				mode: 0o700,
 			});
-			await symlink(
-				elsewhere,
-				join(remoteHome, ".devhub", "secrets", "openai-key"),
-			);
+			await symlink(elsewhere, join(remoteHome, ".devhub", "secrets", FILE));
 			await expect(
-				placeSecret(runtimeHere(), "openai-key", VALUE),
+				placeSecret(runtimeHere(), FILE, new SecretValue(VALUE)),
 			).rejects.toThrow(
-				/^DevHub はシークレット openai-key を build-box\.example\.com の ~\/\.devhub\/secrets に置けませんでした: .*はシンボリックリンクです/u,
+				/^DevHub はシークレットを渡すファイル slot-1\.OPENAI_API_KEY を build-box\.example\.com の ~\/\.devhub\/secrets に置けませんでした: .*はシンボリックリンクです/u,
 			);
 			expect(existsSync(elsewhere)).toBe(false);
 		});
@@ -2388,36 +2470,36 @@ describe("the scratch directory on a host", () => {
 			await mkdir(directory, { recursive: true });
 			await chmod(directory, 0o755);
 			await expect(
-				placeSecret(runtimeHere(), "openai-key", VALUE),
+				placeSecret(runtimeHere(), FILE, new SecretValue(VALUE)),
 			).rejects.toThrow(/chmod 700 .* で権限を直してください/u);
 			expect((await stat(directory)).mode & 0o777).toBe(0o755);
-			expect(existsSync(join(directory, "openai-key"))).toBe(false);
+			expect(existsSync(join(directory, FILE))).toBe(false);
 		});
 
-		it("is what a profile's program on that machine is told, from this Mac's store", async () => {
+		it("is what a profile's program on that machine is told, resolved from its reference", async () => {
+			const asked: string[] = [];
 			const started = await profileProcess(
 				{
 					id: "codex",
 					displayName: "Codex",
 					env: new Map([["OPENAI_BASE_URL", "https://example.test"]]),
 					args: [],
-					secrets: new Map([["OPENAI_API_KEY", "openai-key"]]),
+					secretEnv: new Map([["OPENAI_API_KEY", "devhub://local/openai-key"]]),
 				},
 				() => runtimeHere(),
+				"slot-1",
 				{
-					label: "file",
-					locate: () => ({ kind: "keychain", service: "devhub.openai-key" }),
-					get: () => Promise.resolve(VALUE),
+					resolve: (ref) => {
+						asked.push(ref.uri);
+						return Promise.resolve(new SecretValue(VALUE));
+					},
 				},
-				() => Promise.resolve(undefined),
 			);
+			expect(asked).toEqual(["devhub://local/openai-key"]);
 			expect(started).toEqual({
 				env: { OPENAI_BASE_URL: "https://example.test" },
 				secrets: {
-					OPENAI_API_KEY: {
-						kind: "file",
-						path: join(remoteHome, ".devhub", "secrets", "openai-key"),
-					},
+					OPENAI_API_KEY: join(remoteHome, ".devhub", "secrets", FILE),
 				},
 			});
 		});

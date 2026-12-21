@@ -97,6 +97,8 @@ export interface CliProfile {
 	readonly args: readonly string[];
 	/** A bare profile's (`AgentProfile.bare`, `bare.ts`). */
 	readonly bare?: boolean;
+	/** The `/devhub` launcher on the Agent's machine (`DevhubSkill.cli`), named in Claude's instructions. */
+	readonly devhubCli?: string;
 }
 
 /**

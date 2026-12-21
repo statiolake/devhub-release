@@ -223,10 +223,14 @@ describe("the phone's bridge", () => {
     };
     expect(await bridge.showContextMenu(request)).toBe("copy");
     expect(menus).toEqual([request]);
-    await bridge.setAgentAccess("W", { browser: "off" });
+    await bridge.setAgentAccess("W", {
+      agentId: "a1",
+      grant: "private",
+      on: true,
+    });
     await bridge.setAgentAccess("W", { terminal: "text" });
     expect(calls.map((each) => [each.name, ...each.args])).toEqual([
-      ["setAgentAccess", "W", { browser: "off" }],
+      ["setAgentAccess", "W", { agentId: "a1", grant: "private", on: true }],
       ["setAgentAccess", "W", { terminal: "text" }],
     ]);
   });

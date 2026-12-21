@@ -2128,6 +2128,15 @@ describe("a task", () => {
 		expect(told[0]).toContain(
 			`マスターが一括で確認し直したので !${String(one.id)}「Y を先にマージしてよいか」を取り下げました`,
 		);
+		// What raising it anew takes, from the rules `raise` refuses by
+		// (statiolake/project-items#387): the leader's contact on a task
+		// with agents.
+		expect(told[0]).toContain(
+			`!${String(one.id)} を escalation new で新しく上げるなら、`,
+		);
+		expect(told[0]).toContain(
+			`%${String(task.id)} にはエージェントがいるので、リーダーが上げるときも --agent が要ります`,
+		);
 		// Its member is told nothing: the escalation was the leader's.
 		expect(
 			run.to.filter(
@@ -3215,10 +3224,10 @@ describe("DevHub's version", () => {
 		expect(run.to[0]?.text).toContain("DevHub が 1.0 → 1.1 に更新されました。");
 		// The fact alone: what to do is the charter's, told once at every start.
 		expect(run.to[0]?.text).not.toContain("見直して");
-		expect(charterFor("fork")).toContain(
+		expect(charterFor("fork", "devhub")).toContain(
 			"開いているタスクの困りごと (trouble N) を読み",
 		);
-		expect(charterFor("fork")).toContain(
+		expect(charterFor("fork", "devhub")).toContain(
 			"スキル・起動プロンプト・関連設定を見直して",
 		);
 
@@ -4735,7 +4744,7 @@ describe("an agent the person hands over from the window", () => {
 		expect(run.sent[0]).toContain("最後の依頼:「ログインの 500 を直して」");
 		expect(run.sent[0]).not.toContain("紐づき済み");
 		// With no task to bind it to, the charter (6) has it make one.
-		expect(charterFor("fork")).toContain("なければ task new");
+		expect(charterFor("fork", "devhub")).toContain("なければ task new");
 		expect(run.of("person.manage_agent")[0]?.fate).toBe("delivered");
 	});
 
@@ -4867,6 +4876,45 @@ describe("a question's contact agent", () => {
 			...(agentId === undefined ? {} : { agentId }),
 		});
 
+	it("names every rule a raise breaks at once: an event's buttons by rule and the leader's contact (statiolake/project-items#387)", () => {
+		const run = world({ strictContact: true });
+		const task = run.service.newTask({ title: "通知" });
+		run.service.bindTask(task.id, [WORKER], "primary");
+		let refusal = "";
+		try {
+			run.service.raise({
+				origin: "leader",
+				kind: "suppress_event",
+				suppress: { event: "no_progress", subject: "" },
+				options: ["止める", "止めない"],
+				taskId: task.id,
+				title: "通知を止めてよいか",
+				markdown: BODY,
+				raisedBy: ORCH,
+			});
+		} catch (failure: unknown) {
+			refusal = (failure as Error).message;
+		}
+		expect(refusal).toMatch(/^直すことが 2 つあります/u);
+		expect(refusal).toContain(
+			"--option はただの問いのボタンです。--event の問いのボタンは規則で",
+		);
+		expect(refusal).toContain("--agent を付けてください");
+		// A kind's own buttons, passed as they are, are no problem.
+		expect(
+			run.service.raise({
+				origin: "leader",
+				kind: "suppress_event",
+				suppress: { event: "no_progress", subject: "" },
+				options: [SUPPRESS_YES, SUPPRESS_NO],
+				taskId: task.id,
+				title: "通知を止めてよいか",
+				markdown: BODY,
+				raisedBy: ORCH,
+				agentId: WORKER,
+			}).kind,
+		).toBe("suppress_event");
+	});
 	it("is required of an agent's raise on a task with agents, one of the task's, and named to the orchestrator with the answer", async () => {
 		const run = world({ strictContact: true });
 		const task = run.service.newTask({ title: "移行" });
@@ -8570,7 +8618,7 @@ describe("the person's answer: straight to the agent, or to a handler", () => {
 		);
 		// What to do with them is the charter's (6), not restated here.
 		expect(answer).not.toMatch(/同じ判断で片づくもの/u);
-		expect(charterFor("fork")).toContain(
+		expect(charterFor("fork", "devhub")).toContain(
 			"同じ判断で片づくものは、代理判断待ちならその番で代理回答し",
 		);
 	});
@@ -13046,7 +13094,7 @@ describe("a member's question (docs/orchestrator.md, 「Escalations」)", () => 
 		expect(lines()[0]).toContain(`devhub --tell agent answer ${WORKER} q1`);
 		// Forwarding it is the charter's (5), not restated in the line.
 		expect(lines()[0]).not.toContain("agent forward");
-		expect(charterFor("fork")).toContain(
+		expect(charterFor("fork", "devhub")).toContain(
 			"devhub --tell agent forward <agent> <request>",
 		);
 		expect(board()).toEqual([]);
@@ -15464,7 +15512,7 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			);
 		});
 
-		it("closed quietly (「閉じる」): no agent turn, nothing delivered, no profile run; the task no longer held; its event, still standing, told to nobody again, never raised again", async () => {
+		it("closed (「閉じる」): as if it had never been raised (statiolake/project-items#392): no agent turn, no profile run, nothing kept on the ledger; the task no longer held, and its event, still standing, nudged again from its first responder as the usual flow nudges", async () => {
 			const summarized: string[] = [];
 			const run = world({
 				summarize: (prompt: string) => {
@@ -15477,26 +15525,41 @@ describe("the loop (docs/orchestrator.md, 「The loop」)", () => {
 			await toTheMaster(run);
 			const [report] = raisedOn(run, "no_progress");
 			expect(report?.blocking).toBe(true);
+			expect(nags(run)).toHaveLength(1);
 			const sent = run.sent.length;
 			const to = run.to.length;
 			run.service.handleTrouble(report!.id, "close");
 			expect(run.service.trouble(report!.id)?.handled?.how).toBe("close");
-			// Handled in main: nothing for any agent, at once or after.
+			// Handled in main: nothing for any agent at once — the raiser is
+			// not told of a report that, closed, was never raised.
 			expect(run.sent.slice(sent)).toEqual([]);
 			expect(run.to.slice(to)).toEqual([]);
-			for (let i = 0; i < 6; i += 1) {
-				run.later(61_000);
-				run.service.observe();
-			}
-			await settle();
-			expect(run.sent.slice(sent)).toEqual([]);
-			expect(run.to.slice(to)).toEqual([]);
-			expect(raisedOn(run, "no_progress")).toEqual([]);
-			expect(run.service.troubles().filter(troubleOpen)).toEqual([]);
+			// The ladder that climbed to it is not kept: no rung of the
+			// master's, none of the rungs before it.
+			expect(
+				run.store
+					.standings()
+					.filter((one) => one.kind === "no_progress")
+					.map((one) => one.rungs ?? []),
+			).toEqual([[]]);
 			// No longer held: the task is not waiting on the master.
 			expect(
 				run.service.taskWire(run.service.task(task.id)!).troubles,
 			).toBeUndefined();
+			for (let i = 0; i < 4; i += 1) {
+				run.later(61_000);
+				run.service.observe();
+			}
+			await settle();
+			// The usual flow: the member's rung again, as a new event; no
+			// leader turn of the master's.
+			expect(
+				run.sent
+					.slice(sent)
+					.filter((one) => one.startsWith(`[task.notice] %${String(task.id)}`)),
+			).toEqual([]);
+			expect(nags(run)).toHaveLength(2);
+			expect(raisedOn(run, "no_progress")).toEqual([]);
 			expect(summarized).toEqual([]);
 		});
 
@@ -17167,7 +17230,9 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 		const task = run.service.newTask({ title: "画面" });
 		run.service.bindTask(task.id, [WORKER], "primary");
 		run.status(WORKER, "working");
-		run.service.instruct(task.id, "この崩れを直して", [shot]);
+		run.service.instruct(task.id, "この崩れを直して\n\n![崩れ](shot.png)", [
+			shot,
+		]);
 		const paths = kept(run, "tasks", task.id);
 		expect(paths).toHaveLength(1);
 		const told = run.to.filter(
@@ -17178,8 +17243,8 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 		expect(told[0]!.text).toContain("マスターの添付画像 1 枚");
 		await settle();
 		expect(run.service.task(task.id)?.instruction).toBeUndefined();
-		// Pictures alone are an instruction; nothing at all is not.
-		run.service.instruct(task.id, "", [shot]);
+		// A picture alone, placed by its name, is an instruction; nothing at all is not.
+		run.service.instruct(task.id, "![崩れ](shot.png)", [shot]);
 		expect(run.to.at(-1)?.pictures).toHaveLength(1);
 		expect(() => run.service.instruct(task.id, "  ")).toThrow(
 			/指示には言葉か画像を付けてください/u,
@@ -17191,7 +17256,9 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 		const task = run.service.newTask({ title: "画面" });
 		run.service.bindTask(task.id, [WORKER], "primary");
 		expect(() =>
-			run.service.instruct(task.id, "見て", [{ name: "logo.svg", bytes: SVG }]),
+			run.service.instruct(task.id, "見て ![](logo.svg)", [
+				{ name: "logo.svg", bytes: SVG },
+			]),
 		).toThrow(/logo\.svg は PNG、JPEG、GIF、WebP の画像ではありません/u);
 		expect(run.service.task(task.id)?.instruction).toBeUndefined();
 		expect(() => kept(run, "tasks", task.id)).toThrow();
@@ -17206,7 +17273,7 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 		first.status(WORKER, "working");
 		// The person talks with the member: DevHub's words wait.
 		first.service.setDirectTalk(WORKER, true);
-		first.service.instruct(task.id, "これを見て", [shot]);
+		first.service.instruct(task.id, "これを見て ![](shot.png)", [shot]);
 		const paths = kept(first, "tasks", task.id);
 		first.store.flush();
 		const loaded = TaskStore.load(dir).store;
@@ -17260,7 +17327,7 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 			1,
 		);
 		observeAll(run.service, []);
-		run.service.instruct(task.id, "続きをこの画面から", [shot]);
+		run.service.instruct(task.id, "続きをこの画面から ![](shot.png)", [shot]);
 		await settle();
 		expect(starts).toEqual([]);
 		const paths = kept(run, "tasks", task.id);
@@ -17297,7 +17364,12 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 	it("an answer's are kept in the escalation's folder and go to the leader, never the member", async () => {
 		const run = world({ strictContact: true });
 		const one = raiseOn(run, "移行");
-		await run.service.answer(one.id, "この画面のとおりに", undefined, [shot]);
+		await run.service.answer(
+			one.id,
+			"この画面のとおりに ![](shot.png)",
+			undefined,
+			[shot],
+		);
 		await tick();
 		const paths = kept(run, "escalations", one.id);
 		expect(paths).toEqual([expect.stringMatching(/answer-\d+-1\.png$/u)]);
@@ -17322,7 +17394,7 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 			markdown: BODY,
 			options: ["A 案", "B 案"],
 		});
-		await run.service.answer(one.id, "B 案", "B 案", [shot]);
+		await run.service.answer(one.id, "![](shot.png)", "B 案", [shot]);
 		await tick();
 		const told = run.to.filter((each) => each.agent === ORCH && each.pictures);
 		expect(told).toHaveLength(1);
@@ -17338,7 +17410,12 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 		const one = raiseOn(first, "移行");
 		// No orchestrator runs: the answer waits for one.
 		first.service.release();
-		await first.service.answer(one.id, "この画面のとおりに", undefined, [shot]);
+		await first.service.answer(
+			one.id,
+			"この画面のとおりに ![](shot.png)",
+			undefined,
+			[shot],
+		);
 		const paths = kept(first, "escalations", one.id);
 		first.store.flush();
 		const raw = readFileSync(join(dir, TASKS_FILE), "utf8");
@@ -17364,7 +17441,7 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 		});
 		const one = done.escalation!;
 		await expect(
-			run.service.answer(one.id, "完了", "完了", [shot]),
+			run.service.answer(one.id, "完了 ![](shot.png)", "完了", [shot]),
 		).rejects.toThrow(
 			/画像はリーダーにも渡らない: 誰にも読まれないので付けられない/u,
 		);
@@ -17373,7 +17450,12 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 		expect(run.service.task(task.id)).toBeDefined();
 		expect(() => kept(run, "escalations", one.id)).toThrow();
 		// 直してほしい goes to the leader: pictures go with it.
-		await run.service.answer(one.id, "ここが違う", "直してほしい", [shot]);
+		await run.service.answer(
+			one.id,
+			"ここが違う ![](shot.png)",
+			"直してほしい",
+			[shot],
+		);
 		expect(kept(run, "escalations", one.id)).toHaveLength(1);
 	});
 
@@ -17400,9 +17482,43 @@ describe("the person's pictures with their words (docs/orchestrator.md, 「Pictu
 		} satisfies QuestionAsk;
 		run.status(WORKER, "waiting");
 		const asked = run.service.forwardQuestion(WORKER, "q1", undefined);
-		await run.service.answer(asked.id, "一括", "一括", [shot]);
+		await run.service.answer(asked.id, "一括 ![](shot.png)", "一括", [shot]);
 		expect(kept(run, "escalations", asked.id)).toHaveLength(1);
 		expect(run.service.escalation(asked.id)?.answer?.option).toBe("一括");
+	});
+
+	it("refuses pictures their words do not place, or two of one name, keeping and sending nothing", async () => {
+		const run = world({ strictContact: true });
+		const task = run.service.newTask({ title: "画面" });
+		run.service.bindTask(task.id, [WORKER], "primary");
+		expect(() =>
+			run.service.instruct(task.id, "この崩れを直して", [shot]),
+		).toThrow(/shot\.png/u);
+		expect(() =>
+			run.service.instruct(task.id, "![](shot.png)", [shot, shot]),
+		).toThrow(/shot\.png/u);
+		expect(() => kept(run, "tasks", task.id)).toThrow();
+		expect(run.to.filter((one) => one.agent === WORKER)).toEqual([]);
+		const one = raiseOn(run, "移行");
+		await expect(
+			run.service.answer(one.id, "この画面のとおりに", undefined, [shot]),
+		).rejects.toThrow(/shot\.png/u);
+		expect(run.service.escalation(one.id)?.answer).toBeUndefined();
+	});
+
+	it("points each placed picture at its kept copy in the words that go", () => {
+		const run = world();
+		const task = run.service.newTask({ title: "画面" });
+		run.service.bindTask(task.id, [WORKER], "primary");
+		run.status(WORKER, "working");
+		run.service.instruct(task.id, "ここ ![崩れ](shot.png) を直して", [shot]);
+		const [path] = kept(run, "tasks", task.id);
+		const told = run.to.filter(
+			(one) => one.agent === WORKER && one.text.includes("を直して"),
+		);
+		expect(told).toHaveLength(1);
+		expect(told[0]!.text).toContain(`![崩れ](<${path!}>)`);
+		expect(told[0]!.text).not.toContain("](shot.png)");
 	});
 });
 
@@ -18661,7 +18777,7 @@ describe("a done task holds nothing (docs/orchestrator.md, 「Completion」)", (
 			const task = run.service.newTask({ title: `t${String(i)}` });
 			run.service.bindTask(task.id, [agent], "primary");
 			await run.inTurn(() => undefined, agent);
-			run.service.instruct(task.id, "これも見て", [shot]);
+			run.service.instruct(task.id, "これも見て ![](shot.png)", [shot]);
 			await run.inTurn(() => undefined, agent);
 			run.service.personSent(agent);
 			run.status(agent, "working");

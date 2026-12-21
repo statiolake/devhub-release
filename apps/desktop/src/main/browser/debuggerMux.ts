@@ -23,8 +23,9 @@
  * `Runtime.disable`, which would take Runtime from the others too.
  *
  * And it holds every client to the page's own JavaScript worlds
- * (`worlds.ts`): a command naming Electron's isolated world — where the
- * tab's preload has `ipcRenderer` — by context, object, call frame, script
+ * (`worlds.ts`): a command naming Electron's isolated world — where
+ * Electron's bundle and the tab's preload have `ipcRenderer` — or the world
+ * the preload borrows `prompt` from, by context, object, call frame, script
  * or name is refused, and that world's contexts, scripts and pauses are
  * never told. A command that names a context makes the mux enable Runtime
  * first, so it is judged against contexts it has heard of, never a guess.
@@ -41,6 +42,7 @@ import {
 	pageMethodAllowed,
 	PolicyRefusal,
 } from "./policy.js";
+import { DocumentGuard } from "./documentGuard.js";
 import { PagePress, touchRefusal } from "./pagePress.js";
 import { PageWorlds } from "./worlds.js";
 
@@ -106,7 +108,12 @@ export function refuseOnParameters(
 	return undefined;
 }
 
-/** What `DebuggerMux.devhub` sends: the comments' commands, and nothing else. */
+/**
+ * What `DebuggerMux.devhub` sends: the comments' commands, and the fill of a
+ * login (`loginFill.ts`): finding and focusing its fields in DevHub's world,
+ * inserting the value, and removing what an Agent left on the tab before a
+ * document may be filled. Nothing else.
+ */
 export type DevHubMethod =
 	| "DOM.enable"
 	| "Overlay.enable"
@@ -119,7 +126,12 @@ export type DevHubMethod =
 	| "Runtime.callFunctionOn"
 	| "Runtime.releaseObject"
 	| "Page.captureScreenshot"
-	| "DOM.setFileInputFiles";
+	| "DOM.setFileInputFiles"
+	| "DOM.describeNode"
+	| "DOM.focus"
+	| "Input.insertText"
+	| "Page.removeScriptToEvaluateOnNewDocument"
+	| "Fetch.disable";
 
 /** A page's file chooser, held instead of a dialog while an Agent has the page. */
 export interface FileChooserOpened {
@@ -173,6 +185,14 @@ export class DebuggerMux {
 	>();
 	/** The attachment is the mux's own (not one it found already made). */
 	private attachedHere = false;
+	/** Whether DevHub turned the Page domain on for this attachment (`watchDocuments`). */
+	private watching = false;
+	/**
+	 * What Agents have done to the tab's document, for a secret's fill
+	 * (`documentGuard.ts`): the CDP endpoint, `browser evaluate` and a
+	 * script's `page.evaluate` tell it, and a fill reads and locks it.
+	 */
+	readonly guard = new DocumentGuard();
 
 	/**
 	 * `page` is the page's own `webContents`: what its debugger does not
@@ -336,7 +356,29 @@ export class DebuggerMux {
 	): Promise<unknown> {
 		if (this.target.isDestroyed()) throw new Error("タブは閉じている。");
 		this.ensureAttached();
-		return this.command(method, params, sessionId);
+		// DevHub's typing for an Agent (a fill) is the Agent's input, not the
+		// person's (`agentInputActive`).
+		const input = method.startsWith("Input.");
+		if (input) this.inputInFlight += 1;
+		try {
+			return await this.command(method, params, sessionId);
+		} finally {
+			if (input) {
+				this.inputInFlight -= 1;
+				this.lastInputAt = Date.now();
+			}
+		}
+	}
+
+	/**
+	 * The main frame's documents counted from now (`DocumentGuard.hear`):
+	 * the Page domain on for this attachment, once.
+	 */
+	async watchDocuments(): Promise<void> {
+		if (this.watching || this.target.isDestroyed()) return;
+		this.ensureAttached();
+		await this.command("Page.enable", {});
+		this.watching = true;
 	}
 
 	/**
@@ -469,6 +511,7 @@ export class DebuggerMux {
 			}
 			if (verdict === "keep") return;
 			this.track(method, params, sessionId);
+			this.guard.hear(method, params, sessionId);
 			if (method === "Page.fileChooserOpened") {
 				const node = params["backendNodeId"];
 				if (typeof node === "number") {
@@ -492,6 +535,7 @@ export class DebuggerMux {
 			// Chromium let go (the page crashed, or DevTools took it): the
 			// next command attaches again, with Runtime to enable afresh.
 			this.runtimeEnabled.clear();
+			this.watching = false;
 			this.contexts.clear();
 			this.worlds.clear();
 			this.press.clear();

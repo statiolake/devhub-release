@@ -33,7 +33,7 @@ still tolerates per sheet (`shell/styles/designLanguage.test.ts`: `LINES`,
 - [ ] L 3 "three weights": numeric `font-weight` instead of a weight token in `orchestrator.css` (16), `conversation.css` (17), `pageHost.css` (7), `editor.css` (5), `tooltipPage.css` (4), `smartButtons.css` (2).
 - [ ] L 3 "one scale": `conversation.css` sets 95 font sizes in `em` or `px` instead of a text token (the guard does not see `em`); `orchestrator.css` 3, `editor/monaco/view.css` 1.
 - [x] L 5 Busy "the spinner", one: `.mac-spinner` (`shell/styles/macos.css`) is the only thing that turns; a status mark that works is the same class and a mark left going the same keyframes at a walk. No sheet has a spinner of its own (`.row-issue-spinner`, `.devhub-editor-spin`, `.conversation-dictation-spinner` are deleted).
-- [x] P 2.6 guard: every Japanese string and component text in the code that draws the UI or raises a notice is read for a `devhub <subcommand>` or a bracketed snake_case code; the six sentences that still hold one are counted by file (`shell/content.test.ts`).
+- [x] P 2.6 guard: every Japanese string and component text in the code that draws the UI or raises a notice is read for a `devhub <subcommand>` or a bracketed snake_case code; the four sentences that still hold one are counted by file (`shell/content.test.ts`).
 
 ## 1. Window and title bar
 

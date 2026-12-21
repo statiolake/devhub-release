@@ -171,6 +171,15 @@ export const NOTICE_WORDS = {
     quote(`${agent} はターンを中断しませんでした。`, said),
   subagentStopRefused: (agent: string, said: string) =>
     quote(`${agent} はサブエージェントを停止しませんでした。`, said),
+  /** The CLI would not set, pause, resume or clear the goal (`model/goal.ts`). */
+  goalRefused: (agent: string, said: string) =>
+    quote(
+      `${agent} は目標の変更を受け付けませんでした。理由は下のとおりです。目標はいまのまま変わっていません。`,
+      said,
+    ),
+  /** A clear asked of an Agent that had no goal. */
+  noGoalToClear: (agent: string) =>
+    say(`${agent} には外す目標がありませんでした。`),
 
   // --------------------------------------------------------- errors and models
   apiRetrying: () =>

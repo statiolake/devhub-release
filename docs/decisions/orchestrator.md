@@ -800,6 +800,9 @@ stayed open with the words on their way (`BugReport.answer`, the wire's
 
 ## Bug reports: the escalation's format, and closed quietly by a special action
 
+_What 「閉じる」 leaves of a rule-raised report's ladder is reversed by
+"「閉じる」 is as if the report had never been raised (#392)" below._
+
 statiolake/project-items#189, 2026-12-10. A bug report was drawn by a
 component of its own (`OrchestratorBugReports.tsx`: its body in a `<pre>`,
 its facts in red, its buttons in a row of their own), apart from the
@@ -1329,3 +1332,35 @@ is reversed for DevHub's own short steps on a bare profile.
 | `QuickSessionPorts.start` answering undefined for no profile                 | drop | the pick is made once in `quickText`, before either path |
 | `quickAsk` / `quickReplyOf` / own-session lifecycle                          | keep | for a profile that is not bare                           |
 | `QUICK_ASK_TIMEOUT_MS` (60 s)                                                | keep | a one-shot run whole; a GUI session's start and answer   |
+
+## 「閉じる」 is as if the report had never been raised (#392)
+
+statiolake/project-items#392, 2026-12-21. A trouble's 「閉じる」 on a
+rule-raised report left its event told on the master's rung
+(`RungTold.to: "master"`, #189 above): the ledger kept the ladder over, so
+the event was not told again while it stood.
+
+**Settled** (the owner: 「閉じるを押したあとはそのエスカレがなかったかのように
+通常のフローに従って急かしを入れる、でいいです。いまだとledgerをキープしている
+みたいだから。エスカレそのものが「出てなかった」ことにするのが「閉じる」です。」):
+「閉じる」 makes the report as if it had never been raised.
+
+**Settled by the coordinator:**
+
+- Nothing the report did stays in what drives the work. A blocking report
+  stops holding its task, as before; a rule-raised one's ladder is cleared,
+  as 「再試行」 clears it, so the event, still holding, is told again from
+  its first responder by the usual flow (one helper, `#ladderAgain`). On
+  such a report the two buttons now do the same to the event.
+- The handled report stays as history, inert; nobody is told of the close,
+  its raiser neither.
+- No rung of the master's is recorded any more: `RungTold.to` is the member
+  or the leader. A stored row with one is converted on read, its rungs
+  dropped and said (`readTasksFile`), within version 11.
+- Not telling an event any more is what `suppress_event` asks the master
+  for; 「閉じる」 no longer stands in for it.
+
+| Mechanism (where)                              | Fate   | In this spec                          |
+| ---------------------------------------------- | ------ | ------------------------------------- |
+| `RungTold.to: "master"`, written by 「閉じる」 | drop   | the ladder cleared (`#ladderAgain`)   |
+| a stored master rung                           | change | its row's rungs dropped on read, said |

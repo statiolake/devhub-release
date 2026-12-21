@@ -35,6 +35,7 @@
  */
 
 import type { TogglePlace } from "../../model/intents.js";
+import type { PrivacyPane } from "../../model/macPrivacy.js";
 import type { BrowserOpener } from "../../model/fileOpeners.js";
 import {
 	browserCommandAvailable,
@@ -42,8 +43,7 @@ import {
 	type BrowserCommandId,
 } from "../../model/browserCommands.js";
 import { type TerminalAccess } from "../../model/terminalModes.js";
-import { type BrowserMode } from "../../model/browserModes.js";
-import { type BrowserFileSending } from "../../model/browserFiles.js";
+import { type AgentGrant } from "../../model/browserAccess.js";
 import { moveAgent, moveWorkspace } from "../../model/workspaceOrder.js";
 import { formatDevhubLink } from "../../model/devhubLink.js";
 import { agentContinuation } from "../../model/domain.js";
@@ -133,20 +133,11 @@ export type ChordEffect =
 			readonly workspaceId: string;
 			readonly where: BrowserOpener;
 	  }
-	| { readonly kind: "toggle-browser-agents"; readonly workspaceId: string }
+	/** One grant of an Agent's, checked or unchecked (`model/browserAccess.ts`). */
 	| {
-			readonly kind: "set-browser-mode";
-			readonly workspaceId: string;
-			readonly mode: BrowserMode;
-	  }
-	| {
-			readonly kind: "set-browser-file-sending";
-			readonly workspaceId: string;
-			readonly sending: BrowserFileSending;
-	  }
-	| {
-			readonly kind: "toggle-browser-file-sending";
-			readonly workspaceId: string;
+			readonly kind: "toggle-agent-grant";
+			readonly agentId: string;
+			readonly grant: AgentGrant;
 	  }
 	/**
 	 * A browser pane's act (`BrowserCommandId`) on the page in front of the
@@ -239,12 +230,18 @@ export type ChordEffect =
 	| { readonly kind: "open-settings" }
 	/** Main's log file (`diagnostics/mainLog.ts`), in the Mac's viewer. */
 	| { readonly kind: "open-log" }
+	/** A pane of macOS's privacy settings (`model/macPrivacy.ts`). */
+	| { readonly kind: "open-privacy-settings"; readonly pane: PrivacyPane }
 	| { readonly kind: "preview-color-theme" }
 	| { readonly kind: "open-task-manager" }
 	| { readonly kind: "open-token-manager" }
 	/** Put the `devhub` launcher on the PATH (`cli/install.ts`). */
 	| { readonly kind: "install-cli" }
-	| { readonly kind: "import-browser-cookies" }
+	| { readonly kind: "import-from-browser" }
+	/** The clipboard into DevHub's store, at a reference asked for. */
+	| { readonly kind: "save-clipboard-as-secret" }
+	/** The old secrets moved to references (`secrets/migrate.ts`). */
+	| { readonly kind: "migrate-secrets" }
 	| { readonly kind: "restart-terminals" }
 	| { readonly kind: "continue-agent"; readonly agentId: string }
 	| { readonly kind: "toggle-direct-talk"; readonly agentId: string }
@@ -737,6 +734,12 @@ export function resolveChord(
 		case "open_log":
 			return { kind: "open-log" };
 
+		case "open_files_privacy_settings":
+			return { kind: "open-privacy-settings", pane: "files_and_folders" };
+
+		case "open_full_disk_access_settings":
+			return { kind: "open-privacy-settings", pane: "full_disk_access" };
+
 		case "preview_color_theme":
 			return { kind: "preview-color-theme" };
 
@@ -749,8 +752,14 @@ export function resolveChord(
 		case "install_cli":
 			return { kind: "install-cli" };
 
-		case "import_browser_cookies":
-			return { kind: "import-browser-cookies" };
+		case "import_from_browser":
+			return { kind: "import-from-browser" };
+
+		case "save_clipboard_as_secret":
+			return { kind: "save-clipboard-as-secret" };
+
+		case "migrate_secrets":
+			return { kind: "migrate-secrets" };
 
 		case "restart_terminals":
 			return { kind: "restart-terminals" };
@@ -856,18 +865,6 @@ export function resolveChord(
 				page: "editor",
 			};
 
-		case "toggle_browser_agents":
-			// The current Workspace's switch: each Workspace has its own.
-			if (!workspace) return undefined;
-			return { kind: "toggle-browser-agents", workspaceId: workspace.id };
-
-		case "toggle_browser_file_sending":
-			if (!workspace) return undefined;
-			return {
-				kind: "toggle-browser-file-sending",
-				workspaceId: workspace.id,
-			};
-
 		case "browser_take_over":
 			if (!workspace) return undefined;
 			return { kind: "browser-take-over", workspaceId: workspace.id };
@@ -877,26 +874,23 @@ export function resolveChord(
 			if (!workspace) return undefined;
 			return { kind: "toggle-terminal-agents", workspaceId: workspace.id };
 
-		case "browser_access_full":
-		case "browser_access_secret":
-		case "browser_access_off":
-			if (!workspace) return undefined;
-			return {
-				kind: "set-browser-mode",
-				workspaceId: workspace.id,
-				mode: commandId.slice("browser_access_".length) as BrowserMode,
-			};
-
-		case "browser_file_sending_ask":
-		case "browser_file_sending_agent":
-			if (!workspace) return undefined;
-			return {
-				kind: "set-browser-file-sending",
-				workspaceId: workspace.id,
-				sending: commandId.slice(
-					"browser_file_sending_".length,
-				) as BrowserFileSending,
-			};
+		case "browser_access_full_session":
+		case "browser_access_private":
+		case "browser_access_send_files":
+		case "browser_access_receive_files":
+		case "browser_access_fill_logins":
+		case "agent_access_secrets_for_programs":
+			// The selected Agent's own grant: each Agent has its own.
+			// `needs: "agent"` has already answered "is there one".
+			return agent
+				? {
+						kind: "toggle-agent-grant",
+						agentId: agent.id,
+						grant: commandId.slice(
+							commandId.indexOf("_access_") + "_access_".length,
+						) as AgentGrant,
+					}
+				: undefined;
 
 		case "terminal_access_off":
 		case "terminal_access_text":

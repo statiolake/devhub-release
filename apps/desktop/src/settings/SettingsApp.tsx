@@ -66,7 +66,11 @@ import {
   parseSettingsTransportError,
   type SettingsClient,
 } from "./client";
-import { errorMessage, fileDiagnosticMessage } from "./errorMessage";
+import {
+  errorMessage,
+  fileDiagnosticMessage,
+  leftOutMessage,
+} from "./errorMessage";
 import { TrustSection } from "./TrustSection";
 import { StatusPage } from "../shell/statusBar/registry";
 import { PageNoticesHere } from "../shell/pageNotices/PageNoticesHere";
@@ -716,6 +720,7 @@ function SettingsWindow({
   // window's that did not happen — which carries no Reload, there being
   // nothing about the file to read again.
   const diagnostic = snapshot?.diagnostic;
+  const leftOut = snapshot?.leftOut ?? [];
   usePageNotices(
     "settings",
     snapshot === undefined || draft === undefined
@@ -738,6 +743,16 @@ function SettingsWindow({
                   key: "file",
                   level: "error" as const,
                   summary: fileDiagnosticMessage(diagnostic),
+                  actions: [{ label: "再読み込み", run: reload }],
+                },
+              ]
+            : []),
+          ...(leftOut.length > 0
+            ? [
+                {
+                  key: "left-out",
+                  level: "error" as const,
+                  summary: leftOutMessage(leftOut),
                   actions: [{ label: "再読み込み", run: reload }],
                 },
               ]

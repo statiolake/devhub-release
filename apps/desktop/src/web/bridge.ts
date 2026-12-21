@@ -423,6 +423,7 @@ export function createWebBridge(options: {
     setCliDefault: (agentId, which, value) =>
       call("conversation.setCliDefault", agentId, which, value),
     mcp: (agentId, request) => command(agentId, { kind: "mcp", request }),
+    goal: (agentId, request) => command(agentId, { kind: "goal", request }),
     answerApiAsk: (agentId, choice) =>
       call("conversation.answerApiAsk", agentId, choice),
     // The Agent goes on in a terminal, which is the desktop's.

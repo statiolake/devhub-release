@@ -3,7 +3,11 @@
 import { describe, expect, it } from "vitest";
 import type { QuickPickRequestWire } from "../../ipc/contract.js";
 import type { WorkspaceLocationWire } from "../../ipc/appShell.js";
-import { placeDroppedFiles, type DroppedFilesPorts } from "./droppedFiles.js";
+import {
+	NO_WORKSPACE,
+	placeDroppedFiles,
+	type DroppedFilesPorts,
+} from "./droppedFiles.js";
 
 function ports(
 	answer: number,
@@ -80,6 +84,19 @@ describe("files dropped on an Agent's page", () => {
 		expect(p.asked[0]?.rows[1]?.unavailable).toBe(
 			"このワークスペースは nas にあるため、この Mac のファイルはコピーできません",
 		);
+	});
+
+	it("words about no open Workspace (a task's composer): the copy is there, unavailable, saying why", async () => {
+		const p = ports(-1);
+		expect(await placeDroppedFiles(p, undefined, ["/a.png"], true)).toEqual({
+			kind: "cancelled",
+		});
+		expect(p.asked[0]?.rows.map((row) => row.unavailable)).toEqual([
+			undefined,
+			NO_WORKSPACE,
+			undefined,
+		]);
+		expect(p.copied).toEqual([]);
 	});
 
 	it("a Workspace no longer open is a failure", async () => {

@@ -18,25 +18,25 @@ mouse-only; no compatibility shims; every decision has a stated meaning.
 
 ## The decisions, in one table
 
-| Question            | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                  | Why                                                                                                                                               |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Where it lives      | Each tab is a **pane** of its Workspace's tree, beside its terminals and Agents                                                                                                                                                                                                                                                                                                                                                                                           | One place for what is beside an Agent: its Workspace's terminal and its Workspace's browser, as the Orchestrator screen has グラフ and ターミナル |
-| Whose               | **One browser per Workspace**, shared by its Agents, as its terminal is                                                                                                                                                                                                                                                                                                                                                                                                   | The Agents of a Workspace work on one thing; the person looks at one browser beside any of them                                                   |
-| Profile             | **One** persistent partition, `persist:devhub-browser`, per DevHub profile                                                                                                                                                                                                                                                                                                                                                                                                | "Sign in once" is the requirement; a Workspace is a transient worktree                                                                            |
-| Containers          | A tab lives in a **container**. **Secret containers** 1, 2, 3 … (`Cmd+Shift+N` opens the next free one) are each an in-memory profile of their own, shared by every tab in them and by popups, gone with the container's last tab: sign in as different accounts side by side. The **full-session container** (0) is the kept profile above. New tabs (`Cmd+T`) open in the front tab's container (the full session beside a folder's local files: **A local HTML file**) | Several accounts at once; testing a sign-in flow from scratch                                                                                     |
-| Which are on        | One **mode** per Workspace, for Agents only: **Full**, **Secret Only** or **Off** (three choices in the status bar, below). `[browser] mode = "full" \| "secret" \| "off"` (default **off**) is what a new Workspace starts in. The person may always open any container                                                                                                                                                                                                  | The kept profile holds the person's real sign-ins: an Agent gets it only when the person says                                                     |
-| Agents' access      | **Each Workspace starts at `[browser] mode`** (default Off) whenever DevHub starts, one mode per Workspace, kept nowhere (the status bar's three choices while a browser pane has the keys; and the command line's)                                                                                                                                                                                                                                                       | Nothing drives the person's signed-in browser until they say so                                                                                   |
-| Off                 | Stops Agents at once and **touches no tab**: pages, sessions, incognito tabs stay as they are; the person goes on using them                                                                                                                                                                                                                                                                                                                                              | Off is an emergency brake for Agents, not a shutdown                                                                                              |
-| How Agents drive it | **`devhub --tell browser <verb>`**: Playwright MCP's tools by name and argument, and **a CDP endpoint** for Playwright itself on this Mac                                                                                                                                                                                                                                                                                                                                 | An Agent that knows Playwright MCP knows the verbs; one that wants Playwright has it                                                              |
-| Scripting           | **`devhub --tell browser run <script.js\|->`**: a subset of Playwright's `page`/`locator` API, run in DevHub in a worker of its own with no Node in reach, through the same gateway                                                                                                                                                                                                                                                                                       | A flow of many steps in one command, here and from a host, in an API Agents already know                                                          |
-| Waiting             | **None of its own**: a verb does what it says when it is called; `wait-for` is the explicit wait                                                                                                                                                                                                                                                                                                                                                                          | The person's words: implicit waits make an action not do what was asked                                                                           |
-| Stability           | **The connection**: one debugger attachment per tab, kept; a hidden tab, a tab no pane shows and an unselected Workspace are driven the same                                                                                                                                                                                                                                                                                                                              | That is what being inside Electron buys                                                                                                           |
-| The OS focus        | **Never taken for an Agent**: driving, a tab opened or brought to the front, a popup, the Agent's cursor leave DevHub where it is among the person's apps; the page still behaves as the focused one                                                                                                                                                                                                                                                                      | The person's apps are theirs: nothing of the browser raises DevHub (**Never in the person's way**)                                                |
-| CDP exposure        | **Never** `remote-debugging-port`; a browser-level endpoint DevHub synthesises over each tab's debugger, through an allowlist                                                                                                                                                                                                                                                                                                                                             | A page's own debugger reaches DevHub's UI and quits the app (below)                                                                               |
-| Remote Agents       | The CLI over the control socket already forwarded; CDP refused                                                                                                                                                                                                                                                                                                                                                                                                            | A TCP port on a shared host is anyone's on it                                                                                                     |
-| Comments on a page  | The person **picks elements** of the page in front (Chromium's own picker, `Cmd+Shift+C`), writes a comment on each in a **drawer under the toolbar**, and **Send** delivers them as **one message** to the Workspace's Agent, a picture of each element attached; numbered **pins** over the page mark them. Nothing of it is in the page                                                                                                                                | "Make this button's padding tighter", with what finds the button, said once                                                                       |
-| Cookies from Chrome | **Imported by the person only**, once in a while: the command line's **Import Cookies from Chrome or Edge…** reads one profile of Google Chrome or Microsoft Edge on this Mac or Linux machine, and the person picks the sites (banking, mail and sign-in sites start unchecked) to set into the full session                                                                                                                                                             | "Sign in once" without signing in again; Agents never bring the person's own browser in                                                           |
-| Who acts            | **The person takes over explicitly**: an operated page takes none of their input; only the take-over (the button, `Cmd+Q Cmd+T`) hands it to them                                                                                                                                                                                                                                                                                                                         | A stray click or scroll never interrupts an Agent                                                                                                 |
+| Question            | Decision                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Why                                                                                                                                               |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Where it lives      | Each tab is a **pane** of its Workspace's tree, beside its terminals and Agents                                                                                                                                                                                                                                                                                                                                                                                                              | One place for what is beside an Agent: its Workspace's terminal and its Workspace's browser, as the Orchestrator screen has グラフ and ターミナル |
+| Whose               | **One browser per Workspace**, shared by its Agents, as its terminal is                                                                                                                                                                                                                                                                                                                                                                                                                      | The Agents of a Workspace work on one thing; the person looks at one browser beside any of them                                                   |
+| Profile             | **One** persistent partition, `persist:devhub-browser`, per DevHub profile                                                                                                                                                                                                                                                                                                                                                                                                                   | "Sign in once" is the requirement; a Workspace is a transient worktree                                                                            |
+| Containers          | A tab lives in a **container**. **Secret containers** 1, 2, 3 … (`Cmd+Shift+N` opens the next free one) are each an in-memory profile of their own, shared by every tab in them and by popups, gone with the container's last tab: sign in as different accounts side by side. The **full-session container** (0) is the kept profile above. New tabs (`Cmd+T`) open in the front tab's container (the full session beside a folder's local files: **A local HTML file**)                    | Several accounts at once; testing a sign-in flow from scratch                                                                                     |
+| Which are on        | Per **Agent**, for Agents only: independent grants **フルセッション**, **プライベート**, **ファイルを確かめずに送る**, **ファイルを確かめずに受け取る** and **ログイン情報を入力する** (checks in the Agent's status bar item, below). `[browser] agent_access = ["full_session", "private", "send_files", "receive_files", "fill_logins"]` (any of them; default none) is what every Agent has until the person checks or unchecks one of its own. The person may always open any container | The kept profile holds the person's real sign-ins: an Agent gets it only when the person says                                                     |
+| Agents' access      | **Each Agent starts at `[browser] agent_access`** (default none) whenever DevHub starts; the person's checks are that Agent's alone, for this run (a restart of the Agent keeps them), kept nowhere                                                                                                                                                                                                                                                                                          | Nothing drives the person's signed-in browser until they say so, and saying so for one Agent says nothing for another                             |
+| Off                 | Stops Agents at once and **touches no tab**: pages, sessions, incognito tabs stay as they are; the person goes on using them                                                                                                                                                                                                                                                                                                                                                                 | Off is an emergency brake for Agents, not a shutdown                                                                                              |
+| How Agents drive it | **`devhub --tell browser <verb>`**: Playwright MCP's tools by name and argument, and **a CDP endpoint** for Playwright itself on this Mac                                                                                                                                                                                                                                                                                                                                                    | An Agent that knows Playwright MCP knows the verbs; one that wants Playwright has it                                                              |
+| Scripting           | **`devhub --tell browser run <script.js\|->`**: a subset of Playwright's `page`/`locator` API, run in DevHub in a worker of its own with no Node in reach, through the same gateway                                                                                                                                                                                                                                                                                                          | A flow of many steps in one command, here and from a host, in an API Agents already know                                                          |
+| Waiting             | **None of its own**: a verb does what it says when it is called; `wait-for` is the explicit wait                                                                                                                                                                                                                                                                                                                                                                                             | The person's words: implicit waits make an action not do what was asked                                                                           |
+| Stability           | **The connection**: one debugger attachment per tab, kept; a hidden tab, a tab no pane shows and an unselected Workspace are driven the same                                                                                                                                                                                                                                                                                                                                                 | That is what being inside Electron buys                                                                                                           |
+| The OS focus        | **Never taken for an Agent**: driving, a tab opened or brought to the front, a popup, the Agent's cursor leave DevHub where it is among the person's apps; the page still behaves as the focused one                                                                                                                                                                                                                                                                                         | The person's apps are theirs: nothing of the browser raises DevHub (**Never in the person's way**)                                                |
+| CDP exposure        | **Never** `remote-debugging-port`; a browser-level endpoint DevHub synthesises over each tab's debugger, through an allowlist                                                                                                                                                                                                                                                                                                                                                                | A page's own debugger reaches DevHub's UI and quits the app (below)                                                                               |
+| Remote Agents       | The CLI over the control socket already forwarded; CDP refused                                                                                                                                                                                                                                                                                                                                                                                                                               | A TCP port on a shared host is anyone's on it                                                                                                     |
+| Comments on a page  | The person **picks elements** of the page in front (Chromium's own picker, `Cmd+Shift+C`), writes a comment on each in a **drawer under the toolbar**, and **Send** delivers them as **one message** to the Workspace's Agent, a picture of each element attached; numbered **pins** over the page mark them. Nothing of it is in the page                                                                                                                                                   | "Make this button's padding tighter", with what finds the button, said once                                                                       |
+| Cookies from Chrome | **Imported by the person only**, once in a while: the command line's **Import Cookies and Passwords from Chrome or Edge…** reads one profile of Google Chrome or Microsoft Edge on this Mac or Linux machine, and the person picks the sites (banking, mail and sign-in sites start unchecked) whose cookies are set into the full session and whose saved passwords become DevHub login entries                                                                                             | "Sign in once" without signing in again; Agents never bring the person's own browser in                                                           |
+| Who acts            | **The person takes over explicitly**: an operated page takes none of their input; only the take-over (the button, `Cmd+Q Cmd+T`) hands it to them                                                                                                                                                                                                                                                                                                                                            | A stray click or scroll never interrupts an Agent                                                                                                 |
 
 ## Where it lives: a browser view in a pane
 
@@ -66,13 +66,40 @@ last web tab. Its rules:
   new view right of the pane with the keys. A second view is made only on
   purpose: a split, or the picker. An Agent merely driving does not: the person's layout is theirs.
 - **Each tab keeps its id across a restart** (`browser.json`), so the panes
-  showing it find it again. The kept tabs are opened again by the browser
-  itself as it is made (`WorkspaceBrowserImpl.reopen`), one after another,
-  each at its own place in the strip. Nothing else waits for them: a link
+  showing it find it again, and its title. The kept tabs are made again by
+  the browser itself as it is made (`WorkspaceBrowserImpl.reopen`), all at
+  once, each at its own place in the strip under its id — **and none of
+  them loaded** (#389). A page restored at start is not one the person
+  asked for now, and a page that loads acts: a web client tells its desktop
+  app to open (#365, #370), and every page costs its memory. A tab kept and
+  not loaded yet (`BrowserTab.unloaded`) is in the strip by its kept title
+  (its address when it had none), and its pane says in the page's place
+  that it has not loaded and loads when shown (`Empty`); nothing of it is
+  loaded, its contents have not navigated. It loads its kept page, as any
+  tab's first page (`loadFirst`), once either comes first:
+  - **it is shown**: the tab on screen in a pane on screen, live or covered
+    (`BrowserHost.relay`, where the document's places meet the tabs); being
+    in the strip, or in front of a browser no pane on screen shows, is not
+    shown. A link of the person's to its page, their address entered in its
+    toolbar and their reload load it too: that page instead of the kept one
+    for the address;
+  - **an Agent reaches it**: every Agent road to a tab's page goes through
+    one gate, `WorkspaceBrowser.ready`, which loads it and waits for that
+    load (bounded as any first page, `FIRST_PAGE_MS`) — every verb on it
+    (`--tab N`, `tabs select`, the screenshot), and a script's use of its
+    page (`BrowserDriver.prepare`). Listing loads nothing: `browser tabs`
+    lists it as kept, marked 未読み込み (`loaded: false` in `--json`), as
+    `browser status` and a script's `browser.tabs()` do. The CDP endpoint's
+    targets are the loaded tabs only: a tab not loaded has no page for a
+    debugger, and a connection's auto-attach must not load every tab of the
+    last run; once it loads it arrives as a new tab does (`onTabAdded`).
+
+  A tab opened during the run is loaded as it is opened, as ever. A link
   clicked while no view was open (from the Orchestrator's screen) makes the
-  browser and opens at once, in front, its tab after the kept ones — not
-  after every kept page has committed — unless a kept tab already shows the
-  page, which it then is.
+  browser, whose kept tabs are there at once, and opens in front, its tab
+  after the kept ones, unless a kept tab is for the page, which it then is
+  (and loads).
+
 - **Back and Forward: whose history** is said in one place
   (`historyOwner`, `main/shell/historyKeys.ts`). In a browser view — its
   page, and its own chrome (the address, the strip, the toolbar) — they are
@@ -116,7 +143,9 @@ webviews. The window's document holds no `<webview>` (its `webviewTag` is
 off) and can make no page. The rules, held by `test/browser`:
 
 - (a) a view is made with DevHub's preferences (`pagePolicy.ts`:
-  sandboxed, isolated, no Node, no preload, `focusOnNavigation` off), in
+  sandboxed, isolated, no Node, `focusOnNavigation` off, and one preload
+  of DevHub's that gives the page back Chromium's own `prompt` and nothing
+  else, `preload/tabPage.ts`; "A page's dialogs"), in
   its container's partition, and ended with its tab, never before;
 - (b) where it is: the document says where each page is seen
   (`browserPlaces`, `shell/pageHost/browserPlaces.ts`): each shown browser
@@ -238,11 +267,20 @@ So each thing drawn over a page has one mechanism, by whose it is:
   card, a pane's drag, the question a site asks over its page — is drawn
   in **one float layer** (`#floats`, after the document's root:
   `shell/window/floats.ts`). **While that layer shows anything, every page
-  on screen is a still** of itself: main captures it (`capturePage`), the
-  document draws it in its place (`#browser-stills`, under every region),
-  and the view is hidden once the still is drawn. When the layer is empty
-  again the views are shown again, and the stills linger a moment under
-  them (150 ms). Nothing is listed and nothing is measured: being in the
+  on screen is covered**, and a covered page is never drawn live: main
+  hides its view at once, in the pass that hears it is covered, whether
+  or not a still of it exists. The document draws its place
+  (`#browser-stills`, under every region) as a plain surface of the
+  page's canvas at once, and the page's still in it once it comes: main
+  asks for it (`capturePage`) in that same pass, just before it hides the
+  view, so the capture holds the page drawing (`tabViews.ts`, rule f).
+  Each page has its own still, side by side or alone, taken for its place:
+  again when it moves, or is covered again after it was live or off
+  screen. A capture that fails, comes back empty or does not answer is
+  said in main's log with its reason and asked again, a few times; after
+  the last the page stays the plain surface until it is live again. When
+  the layer is empty again the views are shown again, and the covers
+  linger a moment under them (150 ms). Nothing is listed and nothing is measured: being in the
   layer is what makes a thing a float, and "shows anything" is one check
   (an element of the layer rendered, seen — not `display: none`,
   `visibility: hidden` or transparent at rest, as Monaco hides the widgets
@@ -354,9 +392,11 @@ web contents for another; closing a Workspace ends its tabs and clears its
 secret containers. A page's zoom is its Workspace's too (**Zoom**, below).
 Shared on purpose: the full session — one profile, for "sign in once" —
 with its cookies, storage, cache and kept permissions. The full-session tabs of each Workspace, in order,
-and which was in front, are kept in `<profile>/browser.json` and opened
-again in that Workspace's browser, by the ids they had, when it is next
-made (a pane showing one, a link, an Agent); a tab still loading its first
+with their titles, and which was in front, are kept in
+`<profile>/browser.json` and made again in that Workspace's browser, by
+the ids they had, when it is next made (a pane showing one, a link, an
+Agent), each loaded only once it is shown or an Agent reaches it (**Each
+tab keeps its id across a restart**, above); a tab still loading its first
 page is kept by the address it loads, as its strip says it; a secret
 container's tab is never kept, and a
 closed Workspace's are dropped.
@@ -471,9 +511,9 @@ page failed is loaded again as it comes forward. A tab is matched by the
 page it is for from the moment DevHub decides it, not once Chromium has
 loaded it (`knownTabs`): one a click just opened whose page the document
 has not made yet, one being made again after the document started over,
-and one kept from the last run still being opened again are each that tab
-— the link waits for it and brings it forward — so neither a second quick
-click nor the first link after launch opens a second. What is a new tab by its own words stays one: **+**
+and one kept from the last run and not loaded yet are each that tab — the
+link brings it forward (and loads it) — so neither a second quick click
+nor the first link after launch opens a second. What is a new tab by its own words stays one: **+**
 and its menu (`Cmd+T`, `Cmd+Shift+N`), a page's popup and its background
 tab (middle click, `Cmd`+click), an Agent's `browser tabs new` and a
 script's `newTab`.
@@ -486,8 +526,8 @@ as every key of the table is: `<D-=>` `<D-+>` `<D-_>`, `<D-->`, `<D-0>`
 along Chrome's ladder (25 % … 500 %). A zoom is the **site's in that
 Workspace**: every tab of the Workspace on the site (its host, without the
 port), in the same container, is drawn at it, and a document of the site
-opened later starts at it — a new tab, a navigation, a popup, a tab opened
-again after a restart. Another Workspace's tabs of the same site keep their
+opened later starts at it — a new tab, a navigation, a popup, a tab kept
+from the last run as it loads. Another Workspace's tabs of the same site keep their
 own. Per site rather than per tab, because that is what a browser's zoom
 is (Chrome's too) and what the person means by zooming a site; per
 Workspace, because a Workspace's browser is its own. The full session's
@@ -507,8 +547,9 @@ navigation). The Ctrl-and-wheel zoom Electron only reports
 (`zoom-changed`) is made by DevHub. Main sets the tab's factor as it is
 made, as each navigation starts (a factor set before the first navigation
 was measured lost), and when the person zooms (`applyZoom`,
-`main/browser/zoom.ts`). A tab therefore has no preload and no DevHub
-channel at all. A popup's own window (rule f) is drawn at 100 %. The Agent's cursor scales by the zoom (below).
+`main/browser/zoom.ts`). A tab therefore has no DevHub channel at all:
+its one preload (`preload/tabPage.ts`, "A page's dialogs") sends nothing to
+main and asks nothing of it. A popup's own window (rule f) is drawn at 100 %. The Agent's cursor scales by the zoom (below).
 
 **Keys over the page** are commands of the one table (`docs/keybindings.md`),
 as everything a browser pane does: `browser_back`, `browser_forward`,
@@ -552,9 +593,13 @@ prefix is DevHub's before the page sees it, so no page can bind `Cmd+Q`.
   every time asked the person nothing they could weigh. The same in an
   incognito tab's profile, and for a page an Agent drives: nothing is asked,
   so nothing waits for the person.
-- **Downloads** are saved without a dialog in every profile, never over a
-  file: an Agent's in its Workspace's folder, the person's in the
-  Downloads folder (**Files: downloads and uploads**, below).
+- **Downloads** are a site's permission: asked of the person in the pane
+  (「<site> からのダウンロードを許可しますか？」 with 今回だけ許可 /
+  このサイトを常に許可 / 許可しない), what they say for good kept per site
+  with the other permissions; then saved without a native dialog in every
+  profile, never over a file: an Agent's in its Workspace's folder, the
+  person's in the Downloads folder (**Files: downloads and uploads**,
+  below).
 - **Other schemes** (`mailto:`, `zoommtg:`): asked of the person, refused
   while an Agent drives. The app opens only from the yes, by DevHub
   (`shell.openExternal`), never before it and never after a no. Every road
@@ -568,12 +613,13 @@ prefix is DevHub's before the page sees it, so no page can bind `Cmd+Q`.
   stay put, so nothing leaves while the question is up — the page itself
   goes on (a launcher page moves on to the web client), which is not the
   app opening. The guards are the tab's from its making (`wire`, in
-  `adopt`), before its first load, a tab opened again at start included.
+  `adopt`), before its first load, a tab kept from the last run included
+  (whose first load is when it is shown or an Agent reaches it).
   One link is one
   question: asked again while it waits, from anywhere, it is the question
   already shown. A tab's page has one question at a time: while one of its
   links waits, every other it tries by itself (a launcher page retrying
-  with a new deep link each time, a Slack tab opened again at start) is
+  with a new deep link each time, a kept Slack tab as it loads) is
   that question, not one more queued after it (#370). A page asking by
   itself about what the person already answered — the same link or
   another from the same tab — is not asked again until the person does
@@ -587,9 +633,8 @@ prefix is DevHub's before the page sees it, so no page can bind `Cmd+Q`.
   lines, scrolled to. A tab made for a page whose only
   navigation went to another app (a `target=_blank` link redirected to
   `slack:`) closes, whatever the answer: it has no page of its own to show
-  (`WorkspaceBrowserImpl.handOut`). A tab opened again from the last run
-  never closes so: it is the person's page, kept whatever its first load
-  does. The question is a float over the
+  (`WorkspaceBrowserImpl.handOut`). A tab kept from the last run never
+  closes so: it is the person's page, kept whatever its first load does. The question is a float over the
   top of the page, never a band above it: the page does not move under the
   pointer. `devhub:`, `file:`, `javascript:` are never followed
   from a page (a local HTML file is opened by main alone, from DevHub's own
@@ -625,48 +670,71 @@ prefix is DevHub's before the page sees it, so no page can bind `Cmd+Q`.
 **Incognito** is per tab: `devhub-incognito-N`, a partition with no
 `persist:`, shared with the popups the tab opens. Its cookies, storage and
 cache are cleared when its last tab closes. An Agent opens one with
-`browser tabs new <url> --incognito` (when Agents' access is on).
+`browser tabs new <url> --incognito` (with its grant プライベート).
 
-## On and off
+## What an Agent may do
 
-One **mode** per Workspace says what its Agents may do, and it is the only
-control for that (whether a file of the person's may go to a page is apart:
-**ファイル送信**, under **Files: downloads and uploads**): the switch in the window's status bar, with the browser's
-glyph, while a browser pane of the Workspace has the keys (not a
-terminal's or a conversation's: each switch stands where its surface has
-the keys) — Full, Secret Only and Off side by side, the
-one in force filled, one press to change it, as the Orchestrator's run mode
-(`model/browserModes.ts` holds the three, their words and what each does;
-the phone's status sheet and the Agents' refusal say them from it; the
-terminals have the same switch, `docs/terminal-permission.md`) — and
-the command line's **Toggle Agent Browser Control** (Off, or `[browser]
-mode`, or Secret Only if that is Off too), both acting on the current
-Workspace. Each of the three choices is a command of its own,
-`browser_access_full` / `_secret` / `_off`, which the status bar's
-choice runs as the line does; the phone's sheet sets its page's
-Workspace's mode directly, since a command names no Workspace and the
-phone's page need not show the desktop's selection. `browser status` tells an Agent the mode and what it reaches.
+Each **Agent** has its own grants (`model/browserAccess.ts` holds them,
+their words and what each does; the status bar's item, the phone's sheet,
+`browser status` and the Agents' refusals say them from it). They are
+independent checks, not a ladder:
 
-| Mode            | Agents may                                                                                        |
-| --------------- | ------------------------------------------------------------------------------------------------- |
-| **Off**         | nothing                                                                                           |
-| **Secret Only** | use secret containers (1, 2, 3 …); the full-session container's tabs and cookies are out of reach |
-| **Full**        | use every tab, the full session (the person's kept sign-ins) too                                  |
+| Grant                                              | The Agent may                                                                                                                                                                  |
+| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| **フルセッション** (`full_session`)                | use the full-session container (the person's kept sign-ins): its tabs and its cookies                                                                                          |
+| **プライベート** (`private`)                       | use secret containers of its own (`<agent>:<name>`, each an in-memory profile)                                                                                                 |
+| **ファイルを確かめずに送る** (`send_files`)        | send a file it names to a page without the person confirming it, from inside the Workspace's folder only (Files, below)                                                        |
+| **ファイルを確かめずに受け取る** (`receive_files`) | have a download its page starts saved in `<workspace>/.devhub/downloads` without the person being asked whether the site may download (Files, below)                           |
+| **ログイン情報を入力する** (`fill_logins`)         | ask DevHub to fill a login or a listed secret into its page (`fill-login`, `fill-secret`), each fill still approved by the person (`docs/secrets.md`, "Logins in the browser") |
 
-It is **Off whenever DevHub starts and for every new Workspace** (unless
-`[browser] mode` says otherwise), and kept nowhere (an `agentsOn` left in an
-old `<profile>/browser.json` is ignored and dropped). **The person is never
-held to it**: they open any container, always — the mode is about Agents only.
-A mode in one Workspace gives no Agent of another Workspace anything; an
-Agent in no Workspace, or whose Workspace is gone, is refused.
+With **neither container grant** the Agent may not use the browser at all:
+every verb but `status` and `log` is refused, and so are `cdp-endpoint`,
+`ask` and `run`. With both it reaches every container; with プライベート
+alone, incognito tabs and its named containers only, never the person's
+sign-ins; with フルセッション alone, the full session only (a new
+tab goes there, `--incognito` and `--container <name>` are refused). A
+folder's local-files container is in reach with either, since it holds
+nobody's sign-in.
 
-Secret Only is enforced where Agents reach the browser (the CLI
-driver, scripts and the CDP endpoint all go through `AgentBrowser`): tabs in
-the full-session container are not listed, in front, opened, selected or
-closed, `Storage.getCookies` and friends see nothing of it, a tab an Agent
-opens is in a secret container of its own, and `--container full` is
-refused. Lowering the mode from Full closes that Workspace's Agents'
-CDP connections.
+**Where they are changed.** The Agent's page (its conversation or its
+terminal, whichever presentation) has one item on the right of the window's
+status bar, the browser's glyph and the grants in a word (`オフ`, `プライベート`,
+`フル・プライベート・送信・受信・ログイン`); pressing it opens its card, a menu of checked rows
+(`CheckMenu`, the same rows as the auto actions' menu) — one press checks or
+unchecks one grant, and the menu stays open. Each check is a command,
+`browser_access_full_session` / `_private` / `_send_files` /
+`_receive_files` / `_fill_logins` (**Toggle This
+Agent's Browser Access: …**), acting on the selected Agent — the one whose
+page has the keys, so the bar's — and the item runs it as the line does.
+The card's rows are one list of the Agent's grants in groups: these, under
+ブラウザ, then the one that is not the browser's, コマンドと SSH にシークレットを渡す
+(`agent_access_secrets_for_programs`; `docs/secrets.md`, "Programs"), under
+コマンドと SSH.
+The phone's sheet has the same item on the Agent's page and sets its two
+container grants on that Agent (`setAgentAccess`, naming it), as the phone
+could set the Workspace's mode before; sending and receiving files
+without confirming, and filling logins, are set on the desktop only. And `devhub --tell agent-access <agent>
+[<grant>=on|off]...`, the person's only, says or sets them from a shell.
+
+**What they start at, and how long they last.** Every Agent starts at
+`[browser] agent_access` (none by default; the grant beside them,
+`[secrets] agent_access`: `docs/secrets.md`, "Programs") whenever DevHub
+starts, and an Agent the person has not set follows a change of them at
+once; the person's checks are that Agent's alone, last for this run (a restart of the
+Agent keeps them; an Agent that ends takes them with it) and are kept
+nowhere (an `agentsOn` left in an old `<profile>/browser.json` is ignored and
+dropped). **The person is never held to them**: they open any container,
+always — the grants are about Agents only. An Agent in no Workspace, or
+whose Workspace is gone, is refused.
+
+The grants are enforced where Agents reach the browser (the CLI driver,
+scripts and the CDP endpoint all go through `AgentBrowser`, and its
+control, `AgentControl`, is the Agent's own view of the Workspace's
+`BrowserControl`): a container out of reach has its tabs not listed, in
+front, opened, selected or closed; without フルセッション,
+`Storage.getCookies` and friends see nothing of the full session and
+`--container full` is refused; without プライベート, `--incognito` and
+`--container <name>` are refused.
 
 **Whose a container is.** A secret container has an owner and a name,
 `<owner>:<name>`. The person's are numbered (1, 2, 3 …). An Agent's are in
@@ -675,16 +743,14 @@ its own namespace: `tabs new --container <name>` (a script's
 that name, made when it has none, so one Agent signs in as several accounts
 side by side (`admin`, `guest`); `--incognito` is a fresh one, named 1, 2,
 3 …; with neither, a new tab goes where the Agent's tab in front is, else
-the full session in Full and its own container `1` without. Each
+the full session with フルセッション and its own container `1` without. Each
 Agent has its own view of the browser (`AgentBrowser`, one per Agent): it
 lists, selects, drives and closes the tabs of its own containers only —
-never another Agent's, nor the person's secret ones, in any mode — and the
-index of a tab is its place in that list. A folder's local files' container
-is the Workspace's Agents' as the folder is, and the full session in Full
-Access only. The person sees and uses every tab: the strip marks each web
-tab that is not in the full session with whose container it is in and
-which. An Agent's containers end with it: when the Agent ends, their tabs
-close and nothing of them is kept.
+never another Agent's, nor the person's secret ones, whatever its grants —
+and the index of a tab is its place in that list. The person sees and uses
+every tab: the strip marks each web tab that is not in the full session
+with whose container it is in and which. An Agent's containers end with
+it: when the Agent ends, their tabs close and nothing of them is kept.
 
 **Where an Agent's browsing is seen.** When an Agent starts using the
 browser and the tab of its pane holds no browser view, one opens right of
@@ -692,24 +758,29 @@ the Agent's pane at its web tab, without taking the keys; with a view
 there, the web tab is simply in its strip. It is opened once per Agent and
 never closed for the person: a view the person closed stays closed.
 
-Choosing Off **stops that Workspace's Agents at once** (no other
-Workspace's):
+**Taking a grant away** stops only that Agent, at once:
 
-- a CLI verb in flight is refused at its next CDP command (every Agent
-  command passes the gate, `debuggerMux.ts`), and a new one is refused with
-  "the person has this workspace's browser switched off for agents"
-  (`OFF_MESSAGE`): the refusal tells the Agent not to fall back to a browser
-  of its own and gives it the words, in Japanese, to ask the person to
-  switch it on; and a `browser run` script running is stopped;
-- that Workspace's Agents' CDP connections are closed, and a command held for the person is
-  refused;
-- an `ask` is answered ("switched off").
+- left with no container grant, a CLI verb of its in flight is refused at
+  its next CDP command (every Agent command passes the gate,
+  `debuggerMux.ts`), a new one is refused, a `browser run` script of its is
+  stopped, a command of its held for the person is refused, and its `ask`
+  is answered ("switched off"); its pages are not operated any more;
+- a container grant taken away closes its CDP connections (one made before
+  may hold that container's tabs).
+
+The refusal names the Agent and the grant it lacks, tells it to ask the
+person once — in words, in Japanese, that it can pass on as they are: which
+Agent, which grant, and where to check it — not to retry, and not to fall
+back to a browser of its own (Playwright, puppeteer, a headless one); a
+member that cannot ask raises it as an escalation, goes on without the
+browser where it can, and says in its report what it could not do (a
+screenshot it could not take).
 
 **Nothing else changes.** Tabs, pages, their sessions and incognito tabs
 stay exactly as they are — nothing is closed, reloaded or navigated, and a
-page that is loading or running goes on. The person closes tabs by hand.
-Switched on again, Agents find the same tabs, and refs into pages that did
-not change are still good.
+page that is loading or running goes on; the person and the other Agents
+go on. Granted again, the Agent finds the same tabs, and refs into pages
+that did not change are still good.
 
 ## Files: downloads and uploads
 
@@ -718,9 +789,50 @@ page can answer, so an Agent that met one was stuck. **No dialog is ever
 shown for an Agent's act**; what it is, is said to the Agent in words, and
 the person's consent is the gate for a file of theirs leaving for a site.
 
-**Downloads.** Every profile — the kept one, a secret container's, an
-incognito tab's, a local folder's — saves every download without a dialog
-and never over a file (`saveDownloads`, `main/browser/session.ts`). Where
+**Downloads.** Every download is first the person's to allow, as a
+site's permission (`DOWNLOAD_PERMISSION`, `ipc/contract.ts`): the pane's
+question — the same float a site's camera or a link to another app asks
+in, never a native box and never the window's quick pick, which a page's
+download must not take the keys from — says 「<site> からのダウンロードを
+許可しますか？」 with the file's name, and is answered 今回だけ許可,
+このサイトを常に許可 or 許可しない. The site is the page's (the file often
+comes from a CDN or a `blob:` of the page, which says nothing to the
+person); for a page on no site the file's own. このサイトを常に許可 is kept
+per site in the kept profile's `browser.json`, beside the other
+permissions, and offered only where it is kept (`keepable`): a secret
+container's, an incognito tab's or a local folder's question, and one
+about a page on no site, has 今回だけ許可 and 許可しない only, and asks each
+time. The same holds for every permission the pane asks. The question is
+the person's own click's and an Agent's act's alike, and only the person
+answers it: an Agent's download waits, paused, its answers saying
+`許可待ち`, and a notice says it waits (ブラウザを表示 brings the pane
+forward) until the person answers. A download from a page that is no
+tab's has no pane to ask in: it is cancelled and said as that, never as
+the person's no. Chromium shows its own save dialog for a download left
+without a path, so the path is set at once and the download paused there;
+a yes resumes it (unless it already ended), a no cancels it — its partial
+file gone with it, and a file already saved before the answer removed —
+said to the Agent as why it failed. A download of the person's own is
+announced only once allowed.
+
+**An Agent's downloads without the question.** The Agent's grant
+**ファイルを確かめずに受け取る** (`receive_files`, "What an Agent may do"),
+the counterpart of ファイルを確かめずに送る, lets a download that begins
+by that Agent's act (or in its container) go on without the pane's
+question — only where it goes to that Agent's Workspace's
+`.devhub/downloads/` (a Workspace on a host saves into the person's
+Downloads folder, so there the person is asked as ever), and never for a
+site the person said 許可しない for good (what is kept for a site is
+answered first). Nothing else changes: the Agent is told it in
+`### Downloads` and `browser downloads`, its browser log has a `page
+download` line, and the person is told as for their own — a notice naming
+the Agent, with 開く and フォルダに表示 — so a file the person was not
+asked about never arrives unsaid. Without the grant the question above
+applies. The phone does not set it.
+
+Every profile — the kept one, a secret container's, an
+incognito tab's, a local folder's — saves every allowed download without
+a dialog and never over a file (`saveDownloads`, `main/browser/session.ts`). Where
 is one rule (`BrowserHost.downloadHooks`): a download that begins **during
 an Agent's act** (an Agent is acting in the browser and the person has not
 taken it over) or in a tab of an Agent's container is saved in its
@@ -729,13 +841,16 @@ Workspace's folder, **`<workspace>/.devhub/downloads/`**
 git by the folder's own `.gitignore`, `model/devhubFolder.ts`), where the
 Agent works and never the person's own Downloads; every other
 one, and one of a Workspace on a host, in the Downloads folder. The person
-sees each in the toolbar's strip as always, and the last one still
-downloading as the page's notice (`page-notices.md`). The Agent learns of its own:
+sees the last one still downloading as the page's notice
+(`page-notices.md`), and each of their own that ends as a notice
+(`main/browser/downloadNotice.ts`): saved, with **開く** and **フォルダに
+表示**, or broken off, the incomplete file shown where it is. The Agent learns of its own:
 
 - every answer ends with `### Downloads` while one is new to it — `saved:
-<path> (N bytes)`, `downloading: <path> (…)`, or `failed: <url> — why`
-  (interrupted, cancelled, or its folder could not be made) — each that
-  ended said once;
+<path> (N bytes)`, `downloading: <path> (…)`, `waiting: <path>` (the
+  person has not allowed its site yet), or `failed: <url> — why`
+  (interrupted, cancelled, refused by the person, or its folder could not
+  be made) — each that ended said once;
 - `browser downloads` lists them all (an Agent's view lists the Agents'
   downloads only: the person's own are no Agent's business).
 
@@ -752,20 +867,14 @@ A chooser opened by the Agent's act is held for it — the answer's
 the person's own click opened then gets DevHub's open dialog, as it would
 Chromium's. With no Agent on the page, Chromium's own dialog, as ever.
 
-Which file goes is the person's, on an axis apart from the mode:
-**ファイル送信**, per Workspace, the status bar's popup (ファイル送信:
-「送る前に確かめる」 or 「確かめずに送る」, the shared select, `mac-popup`)
-beside the mode while a browser pane has the keys (also the
-command line's **Toggle Agent File Sending**, each choice its own
-command, `browser_file_sending_ask` / `_agent`, which the popup runs,
-and `devhub --tell
-file-sending [ask|agent] [--workspace W]`, the person's only). It is
-「送る前に確かめる」 at every start and for every new Workspace, kept nowhere.
+Which file goes is the person's: the Agent's grant **ファイルを確かめずに
+送る** (`send_files`, "What an Agent may do"), a check of that Agent's
+own, unchecked unless `[browser] agent_access` says it.
 
-| ファイル送信         | A file an Agent names                                                                                                                                                                            |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| **送る前に確かめる** | is asked of the person (ファイルの送信: the Agent, the site, the paths): 「このファイルを送る」, 「別のファイルを選んで送る…」 (DevHub's open dialog, at the Workspace's folder) or 「送らない」 |
-| **確かめずに送る**   | is sent as named if it is inside the Workspace's folder (by real path, so no link leads out); any other is refused, with why                                                                     |
+| ファイルを確かめずに送る | A file the Agent names                                                                                                                                                                           |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| unchecked                | is asked of the person (ファイルの送信: the Agent, the site, the paths): 「このファイルを送る」, 「別のファイルを選んで送る…」 (DevHub's open dialog, at the Workspace's folder) or 「送らない」 |
+| checked                  | is sent as named if it is inside the Workspace's folder (by real path, so no link leads out); any other is refused, with why                                                                     |
 
 The question is the pane service's (`PaneService.question`): in the window,
 and through `pane asks` / `pane answer <id> send|choose|deny`, which only the
@@ -781,14 +890,129 @@ Playwright's `setInterceptFileChooserDialog` itself (the chooser is
 intercepted already) and takes its `DOM.setFileInputFiles` — what
 `setInputFiles` sends — through the same gate.
 
+## A page's dialogs
+
+A page's `alert`, `confirm` and `prompt` were Electron's native message
+boxes (and `prompt` was answered with nothing at once): a box nobody
+driving the page could answer, over the person's window. **They are
+DevHub's questions now** (`main/browser/pageDialogs.ts`), one mechanism
+for whoever answers.
+
+**The hook.** Electron hands every JavaScript dialog of a page to its
+`webContents` as the internal event `-run-dialog` (`info`, `callback`),
+and the native box is only its default listener
+(`lib/browser/api/web-contents.ts` in Electron 44: `this.on('-run-dialog',
+…)` → `dialog.showMessageBox`). A tab's page has DevHub's listener instead
+(`WorkspaceBrowserImpl.wire` removes Electron's): the dialog is held — the
+page waits, as it would on a box — until it is answered, and
+`-cancel-dialogs` (the page navigated or closed) takes it down
+unanswered. CDP alone could not do this: Chromium tells
+`Page.javascriptDialogOpening` to the DevTools clients _and_ runs the
+embedder's dialog manager (`WebContentsImpl::RunJavaScriptDialog`), so the
+native box would still show; whichever answers first wins
+(`CloseDialogCallbackWrapper`). The event is Electron's internal one, so an
+Electron upgrade is checked against it (the browser's test under Electron
+drives a confirm, a prompt and an alert through it, a prompt from a page's
+first script — under a strict policy too, in a popup's window and in a
+tab a link opened — and from a cross-site frame, and a prompt Playwright
+answers over CDP; beforeunload has no case there).
+
+**A page's `prompt`.** Electron does not let a page's own `prompt` reach
+Chromium: its sandbox bundle (`windowSetup`, Electron 44) replaces
+`window.prompt` in a page's main frame with a function that throws
+"prompt() is not supported.", in its own isolated world and, through its
+context bridge, in the page's main world — so no `-run-dialog` ever came
+of it. A tab's page therefore has one preload of DevHub's
+(`preload/tabPage.ts`), which runs after that bundle and gives Chromium's
+`prompt` back: in an isolated world Electron never sets up ("DevHub Page
+Prompt") Chromium's `prompt` is whole; it is handed to the preload once,
+through the context bridge, before any of the page's scripts run, and the
+page's main world's `prompt` calls it. So a page's prompt is Chromium's own
+JavaScript dialog, held and asked as an alert or a confirm is — the same
+`-run-dialog`, the same `Page.javascriptDialogOpening` to a CDP client, the
+same `-cancel-dialogs` — with no second road for it. What the page gets is
+a `prompt` that takes two strings and returns a string or `null`: no
+channel to DevHub (the preload uses no `ipcRenderer`), no global beside it.
+A frame inside the page runs no preload, and Electron's bundle does not run
+there either (`nodeIntegrationInSubFrames` is off), so a frame's `prompt`,
+cross-site or not, is Chromium's already and comes the same way, asked as
+the frame's site. A popup's window is made with the same preferences.
+
+**The question.** Each dialog is asked in the pane's question float, the
+one the site permissions and downloads use: the site, the page's words,
+a field for a prompt (its default text in it), and its answers — **OK**
+alone for an alert, **キャンセル** and **OK** for a confirm or a prompt. On
+a page an Agent operates (or in its container) the float says so: the
+Agent may answer it too, and the person may answer at any time; whoever
+answers first answers it, and the other's question goes. The person's own
+page's dialog brings its tab forward at its pane (without the keys: the
+page asked by itself). Nothing answers a dialog unasked. A dialog of a page
+the person drives is theirs alone: an Agent that sees that tab (with
+フルセッション) is told of it and that it waits, and its `handle-dialog` —
+or a connected Playwright's automatic dismissal — is refused. The person's
+answer does not take the browser over; the Agent learns of it from the
+dialog being gone (and `browser log`). A second dialog a page opens while
+one waits (Chromium lets a page wait on one) is answered キャンセル, and
+that is a line of the log.
+
+**The Agent.** A dialog opened while an Agent's verb runs (a click on a
+button that calls `confirm`) ends that verb's wait at once — the page is
+blocked, and so is the verb — and its answer says so, with the dialog in
+`### Modal state` (`[ダイアログ]`: kind, site, words, a prompt's default)
+and no snapshot (a blocked page draws nothing). Every later answer shows it
+while it waits. The Agent answers it:
+
+    devhub --tell browser handle-dialog --accept [--prompt-text T]
+    devhub --tell browser handle-dialog --dismiss
+
+Until then every other verb on that tab is refused with the dialog and how
+to answer it (`close` still closes the tab). Through CDP, the Agent hears
+Chromium's own `Page.javascriptDialogOpening` and answers with
+`Page.handleJavaScriptDialog`, which the endpoint takes to the same answer
+(`cdpEndpoint.ts`), so the pane's question goes with it (Playwright
+dismisses a dialog nobody listens for: that is the Agent's answer). A
+script (`browser run`) has no dialog handling: its step waits for the
+person's answer or the script's time limit, and its failure does not name
+the dialog (the next verb does).
+
+**Leaving a page that asks to stay** (`beforeunload`). Electron decides that
+one at once, from `will-prevent-unload`, and has never shown a box: the
+page simply stayed. Now the page still stays, and the same question asks
+whether to leave after all (**とどまる** / **離れる**); the page is not
+blocked meanwhile. 離れる lets the page's next ask, within a minute, go
+unheeded once, and repeats the leave only when DevHub knows where it went:
+an address loaded into the tab (the address bar), which Electron reports
+as an aborted load right after. After a link, a reload, Back or an Agent's
+`navigate` the page visibly stays, and the act is made again — the float
+says so, and so does the Agent's answer.
+
+**The log.** Each dialog of an Agent's page is a `page dialog` line in its
+browser log (`browser log`, `browser-audit.jsonl`), and its answer a
+`handle-dialog` line saying who answered (the person in the pane, or the
+Agent by command or CDP) and what; a prompt's text is never written, only
+its length, as for anything typed. One that went unanswered is a
+`dialog-gone` line.
+
 ## How Agents drive it: the CLI
 
 `devhub --tell browser <verb>` from Bash, on the asking Agent's Workspace's
 browser. **It is how an Agent looks at a page**: every text an Agent reads
 (`/devhub-browser`, `/devhub`, `/devhub-member`, the charter, `--help`)
 says to look at or screenshot a web page or a local dev server here, and
-never to install Playwright or puppeteer or write a script that starts a
-browser of its own (#326). The shortest road to a picture:
+never to install or use Playwright, puppeteer or a headless browser, or
+write a script that starts a browser of its own (#326). Every GUI Agent is
+also told so in the instructions DevHub always appends
+(`BROWSER_INSTRUCTIONS` in `main/agent/conversation/linkInstructions.ts`,
+Claude's `--append-system-prompt` and Codex's `developerInstructions` alike),
+with the use it is most often wanted for named first: **a screenshot of a
+finished deliverable**. When something with a look (a UI or a Web page
+change) is done, the Agent takes screenshots with `/devhub-browser`, reads
+them to check, and embeds them in its report. `/devhub-browser`'s
+description and `when`, and `/devhub-member`, put that use first too. The
+`run` verb and the CDP endpoint are named as what they are — steps in
+Playwright's API run by DevHub in its own browser, and a connection to
+DevHub's browser — never as leave to install Playwright. The shortest road
+to a picture:
 
     devhub --tell browser navigate http://localhost:5173/
     devhub --tell browser wait-for --load
@@ -819,12 +1043,15 @@ The verbs are **Playwright MCP's tools**, with `browser_` dropped,
 | `browser_evaluate {function, ref}`                             | `browser evaluate --function <js\|-> [--ref e6]`                                                           | runs in the page                                                                                           |
 | `browser_console_messages`                                     | `browser console-messages`                                                                                 | since the tab's last navigation                                                                            |
 | `browser_network_requests`                                     | `browser network-requests`                                                                                 | the same                                                                                                   |
-| `browser_handle_dialog {accept, promptText}`                   | `browser handle-dialog --accept\|--dismiss [--prompt-text T]`                                              |                                                                                                            |
+| `browser_handle_dialog {accept, promptText}`                   | `browser handle-dialog --accept\|--dismiss [--prompt-text T]`                                              | answers DevHub's question of the dialog ("A page's dialogs"); the person may answer it first in the pane   |
 | `browser_file_upload {paths}`                                  | `browser file-upload --path F [--path G] [--ref e9]`                                                       | the chooser the page opened, or the input by ref; as the person allows; this Mac only                      |
 | —                                                              | `browser downloads`                                                                                        | the Agents' downloads: saved where, or why not                                                             |
 | `browser_resize`                                               | refused                                                                                                    | the pane's size is the person's                                                                            |
 | `browser_close`                                                | `browser close`                                                                                            | closes the Agent's current tab                                                                             |
 | —                                                              | `browser ask <text\|->`                                                                                    | hand the browser to the person and wait                                                                    |
+| —                                                              | `browser logins`                                                                                           | the tab's logins: user ids and hints, no secret (`docs/secrets.md`, "Logins in the browser")               |
+| —                                                              | `browser fill-login [--user ID] [--username-ref eN] [--password-ref eN] [--otp]`                           | DevHub fills the login, approved by the person; the Agent never gets the value                             |
+| —                                                              | `browser fill-secret --ref eN <reference>`                                                                 | one field, from `[secrets] for_agents`, approved the same way                                              |
 | —                                                              | `browser status`, `browser log`, `browser cdp-endpoint`                                                    |                                                                                                            |
 
 Every verb takes `--tab N` (by index, from 0). **The Agent's current tab**
@@ -879,7 +1106,7 @@ minutes) ends the run wherever it is.
     // sign-in.js
     await page.goto("https://console.example.test/login");
     await page.getByLabel("Email").fill("me@example.test");
-    await page.getByLabel("Password").fill(secret);   // logged as its length only
+    await page.fillLogin({ user: "me@example.test" });  // DevHub fills it, as fill-login
     await page.getByRole("button", { name: "Continue" }).click();
     await page.waitForURL("**/dashboard");
     await page.getByRole("heading", { level: 1 }).waitFor();
@@ -905,6 +1132,7 @@ minutes) ends the run wherever it is.
 |           | `locator(css)`, `getByRole(role, { name, exact, level, checked, disabled, includeHidden })`, `getByText(text, { exact })`, `getByLabel(text, { exact })`                                                                    | `locator` takes CSS only (no `text=`, `>>`, XPath); text matches as Playwright's do: substring, case-insensitive, whitespace-normalised, or `exact`, or a RegExp |
 |           | `waitForURL(glob \| RegExp, { timeout })`, `waitForLoadState('load' \| 'domcontentloaded')`, `waitForTimeout(ms)`, `waitForEvent('popup' \| 'close')`                                                                       | the waits; `networkidle` is not offered                                                                                                                          |
 |           | `evaluate(fn \| expression, arg)`                                                                                                                                                                                           | runs in the page, `arg` as JSON                                                                                                                                  |
+|           | `fillLogin({ user, otp })`                                                                                                                                                                                                  | DevHub fills the tab's login, as `browser fill-login`: approved by the person, the value never returned (`docs/secrets.md`)                                      |
 |           | `screenshot({ path, fullPage, type })`                                                                                                                                                                                      | returns the image as **base64** (no Buffer here); `path` writes on this Mac only                                                                                 |
 |           | `url()`, `title()`, `content()`, `ariaSnapshot()`                                                                                                                                                                           | `ariaSnapshot` is the CLI's snapshot, with its refs                                                                                                              |
 |           | `on('popup' \| 'close', fn)`, `once`, `off`, `bringToFront()`, `close()`, `context()`, `isClosed()`                                                                                                                         |                                                                                                                                                                  |
@@ -983,9 +1211,12 @@ refused; so are `Page.close`, `Page.crash` and a `Page.navigate` that is not
 http(s). The tests hold the three attacks refused through both roads
 (`test/browser`).
 
-**Worlds: the page's own, never Electron's.** A tab has no preload, but
-Electron's sandbox bundle still runs in an isolated world of the page's
-frame, "Electron Isolated Context", where `ipcRenderer` is in scope.
+**Worlds: the page's own, never Electron's.** Electron's sandbox bundle
+runs in an isolated world of the page's frame, "Electron Isolated
+Context", where `ipcRenderer` is in scope, and so does a tab's one preload
+(`preload/tabPage.ts`, which uses none of it). The world that preload
+borrows Chromium's `prompt` from ("DevHub Page Prompt") is kept from the
+Agents as Electron's is.
 `Runtime` and `Debugger` are page domains, and measured on this Electron
 before the rule below, while every tab still had a preload of DevHub's, an
 Agent over the endpoint: was told that world's
@@ -1064,56 +1295,91 @@ and on a page's own session the endpoint answers it as `Target.activateTarget`
 is answered: the tab is put in front of DevHub's browser, and nothing is
 focused. Playwright's `page.bringToFront()` and a script's do the same.
 
-## Importing cookies from Chrome or Edge
+## Importing cookies and passwords from Chrome or Edge
 
 The person can bring sign-ins they already have in their own browser into
-the full session (`persist:devhub-browser`), so the sites they use are
-signed in in DevHub's browser too. It is the command line's **Import
-Cookies from Chrome or Edge…** (`import_browser_cookies`), and nothing
-else: no first-run prompt and no reminder. It is the person's alone: the
-`devhub` CLI refuses it (`run import_browser_cookies`), and no Agent route
-names it.
+DevHub: the cookies into the full session (`persist:devhub-browser`), so the
+sites they use are signed in in DevHub's browser too, and the saved
+passwords into DevHub's own login entries, so an Agent can ask for a fill
+(`docs/secrets.md`, "Logins in the browser"). It is the command line's
+**Import Cookies and Passwords from Chrome or Edge…**
+(`import_from_browser`), one command and one sheet for both, and nothing else: no
+first-run prompt and no reminder. It is the person's alone: the `devhub`
+CLI refuses it (`run import_from_browser`, with the words to ask the
+person), and no Agent route names it.
 
 - **What it reads.** Google Chrome and Microsoft Edge (their stable
   channels) on macOS and Linux; no other browser, and not on Windows. The
   person picks **one profile** (from each browser's `Local State`, named as
-  the browser names it); only that profile's store is read
-  (`<profile>/Network/Cookies`, else `<profile>/Cookies`).
-- **Which sites.** A sheet lists the store's sites — each registrable
-  domain once (`model/cookieSites.ts`), with how many cookies it has — as
-  checkboxes, with a filter and select all / none. **Banking and finance,
-  mail, and sign-in (identity provider) sites start unchecked** and say
-  which they are (a list by name, and `bank` in a bank's name; Google's and
-  Microsoft's sign-in are their parent domains, so Gmail is unchecked with
-  them); every other site starts checked, since the import is for the
-  dashboards, consoles and code hosts the person signs in to, and a list of
-  hundreds the person ticked one by one would be ticked wholesale anyway.
-  The sheet says, before anything is imported, that Agents with the
-  Workspace's browser at **Full** use these cookies; the notice after it
-  says it again.
-- **How it is read.** The store is copied (the browser may hold it) into a
+  the browser names it); only that profile's stores are read: the cookies
+  (`<profile>/Network/Cookies`, else `<profile>/Cookies`) and the saved
+  passwords (`<profile>/Login Data`, the profile's, and `<profile>/Login
+Data For Account`, the signed-in account's). A profile with either is
+  offered.
+- **Which sites, and what of each.** One sheet lists the sites of both
+  stores — each registrable domain once (`model/cookieSites.ts`) — with
+  two columns, **Cookie** and **パスワード**: on each row a checkbox for
+  the site's cookies and one for its saved passwords, each with how many
+  it has (a kind the site has none of says なし and has no box). So the
+  person brings in a site's cookies, its passwords, both or neither. A
+  filter narrows the rows, and each column's header checkbox checks or
+  clears that kind on every row shown. **Banking and finance, mail, and
+  sign-in (identity provider) sites start with neither** and say which
+  they are (a list by name, and `bank` in a bank's name; Google's and
+  Microsoft's sign-in are their parent domains, so Gmail is unchecked
+  with them); every other site starts with each kind it has, since the
+  import is for the dashboards, consoles and code hosts the person signs
+  in to, and a list of hundreds the person ticked one by one would be
+  ticked wholesale anyway. The import button counts each kind apart
+  (`Cookie 15 件（2 サイト）とパスワード 2 件（1 サイト）を取り込む`). A kind
+  chosen for no site is not read further: no cookie is set, or no entry
+  written. The sheet says, before
+  anything is imported, that Agents granted **フルセッション** use these
+  cookies, that the passwords become DevHub login entries no Agent reads,
+  and what the operating system will ask for the key (below); the notice
+  after it says the first two again.
+- **How it is read.** Each store is copied (the browser may hold it) into a
   directory of its own under the system's temporary folder, read with
   `node:sqlite`, and the copy deleted before anything else is done
   (`main/browser/chromiumStore.ts`). The values stay encrypted until the
   person has chosen; then the key is fetched and the chosen sites' values
-  are decrypted **in main** and set with `cookies.set` into the kept
-  profile (`main/browser/cookieImport.ts`). A decrypted value goes to no
-  page, no file, no log and no argument; the window sees site names and
-  counts only.
-- **The key** (`main/browser/cookieKeys.ts`, `cookieCrypto.ts`). On macOS,
-  the Keychain's `Chrome Safe Storage` / `Microsoft Edge Safe Storage`
-  password, through `/usr/bin/security` (macOS asks the person first). On
-  Linux, `v10` values use Chromium's fixed `peanuts`, and `v11` values the
-  keyring's `Chrome Safe Storage` (Edge's is `Chromium Safe Storage`): the
-  Secret Service through `secret-tool`, else KWallet through
-  `kwallet-query`. AES-128-CBC with PBKDF2-SHA1 keys, as Chromium's
-  `os_crypt`; from the store's version 24 the host's SHA-256 before each
-  value is checked and taken off.
-- **What is said.** One notice: how many cookies of how many sites came in;
-  expired and partitioned (CHIPS, which Electron cannot set) cookies left
-  out, counted; and, as a failure, how many could not be decrypted and why
-  (which keyring tool gave nothing), or were refused by the profile. A key
-  that could not be had (a Keychain refusal) is a failure said as one.
+  are decrypted **in main** (`main/browser/cookieImport.ts`): each cookie
+  is set with `cookies.set` into the kept profile, and each password is
+  written to DevHub's store as a login entry (`docs/secrets.md`,
+  "Importing from Chrome or Edge"). A decrypted value goes to no page, no
+  file other than the store's, no log and no argument; the window sees
+  site names and counts only.
+- **Which saved passwords.** A password store's `logins` rows, except
+  "never save" entries (`blacklisted_by_user`). A row whose `signon_realm`
+  is not an `http`/`https` origin (an app's `android://`, a federated
+  sign-in), one with no user name, and one with no password are left out,
+  counted. The same origin and user name in both stores is one entry, the
+  profile's.
+- **The key** (`main/browser/cookieKeys.ts`, `cookieCrypto.ts`), one for
+  both stores. On macOS, the Keychain's `Chrome Safe Storage` /
+  `Microsoft Edge Safe Storage` password, through `/usr/bin/security`:
+  macOS asks the person whether it may be used (the prompt is expected to
+  name `security`, the program that reads it, and may ask for the login
+  password), and the sheet says so before it happens; a refusal imports
+  nothing and says to run it again and allow it. On Linux, `v10` values use Chromium's fixed
+  `peanuts`, and `v11` values the keyring's `Chrome Safe Storage` (Edge's
+  is `Chromium Safe Storage`): the Secret Service through `secret-tool`,
+  else KWallet through `kwallet-query`. AES-128-CBC with PBKDF2-SHA1 keys,
+  as Chromium's `os_crypt`; for a cookie, from the store's version 24 the
+  host's SHA-256 before each value is checked and taken off; a password
+  has no such hash, so a wrong key is told by the padding and the text
+  alone.
+- **What is said.** One notice, each kind apart and only a kind chosen:
+  how many cookies came in and from how many sites, and the same for
+  passwords; for the passwords, the namespace they went to (`devhub://web`), how
+  many were new and how many updated an entry already there, and — when
+  `[credentials] sources` does not list `devhub://web` — the line to add
+  for Agents to find them; expired and partitioned (CHIPS, which Electron
+  cannot set) cookies and the saved passwords left out (above), counted;
+  and, as a failure, how many could not be decrypted and why (which
+  keyring tool gave nothing), were refused by the profile, or could not
+  be stored. A key that could not be had (a Keychain refusal) is a failure
+  said as one. No value is ever in it.
 
 ## Never in the person's way
 
@@ -1179,7 +1445,8 @@ CDP client that turns no emulation on of its own.
 ## Security
 
 - **Only the Workspace's tabs.** A site's pages run sandboxed and
-  isolated, with no preload and no DevHub channel (**Zoom**, above), in
+  isolated, with no DevHub channel (**Zoom**, above) and no preload but the
+  one that gives back Chromium's `prompt` ("A page's dialogs"), in
   views made with DevHub's preferences (`main/browser/pagePolicy.ts`,
   `tabViews.ts`, rule a); the window's document holds no `<webview>`. Nothing either road
   forwards names a target, the browser, or a context that is not the
@@ -1203,7 +1470,7 @@ CDP client that turns no emulation on of its own.
   handler; a test fails on any handler registered another way.
 - **Localhost, a token, no page.** The endpoint listens on `127.0.0.1`, on a
   port the system chooses, at `/devtools/browser/<token>`: 128 bits per
-  Agent, revoked when the Agent goes or its Workspace's Agents' access is switched off. An
+  Agent, revoked when the Agent goes or loses a container grant. An
   upgrade with an `Origin` header is refused (every browser sends one;
   Playwright sends none), as is a `Host` that is not this address; there is
   no `/json` discovery. The trust boundary is the user account, as for the
@@ -1223,10 +1490,11 @@ CDP client that turns no emulation on of its own.
   page, and which tab, for as long as it does (**Operated pages**).
 - **The kill switch** is the off switch: it stops every Agent at once — a
   script mid-statement — and leaves the person's tabs alone.
-- **Cookies from the person's browser come in only by their hand**
-  (**Importing cookies from Chrome or Edge**, above): one profile, the
-  sites they check, decrypted in main and set straight into the profile;
-  the store's copy is deleted as soon as it is read.
+- **Cookies and passwords from the person's browser come in only by their
+  hand** (**Importing cookies and passwords from Chrome or Edge**, above):
+  one profile, the sites they check, decrypted in main and set straight
+  into the profile or DevHub's store; each store's copy is deleted as soon
+  as it is read.
 - **Scripts** (`browser run`) have no road of their own to Chromium: each
   call is one the CLI could make, through the same allowlist, and the script
   runs with no Node in reach, in a worker DevHub can end at any moment.
@@ -1555,3 +1823,7 @@ uploads for host Agents; "proceed anyway" past a certificate error.
   on a page.
 - The traffic lights and the title bar's trailing button in both chromes.
 - Permission prompts for camera and microphone (macOS asks the app first).
+- A login fill's Touch ID (`systemPreferences.promptTouchID`) after the
+  window's approval, its refusal, and `secrets approve` from a terminal
+  followed by Touch ID (`docs/secrets.md`, "Logins in the browser"); on
+  Linux the window's button is the approval.

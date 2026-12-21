@@ -61,10 +61,6 @@ const TOLERATED: Readonly<Record<string, number>> = {
   "shell/components/sidebar/Sidebar.tsx": 1,
   // 自動で Off（auto_off）
   "shell/agents/OrchestratorDelivery.tsx": 1,
-  // A key written in plain text: the rule's sentence names the CLI.
-  "settings/errorMessage.ts": 1,
-  // (quick_text); キーを追加する（pbpaste | devhub --tell secrets set …）
-  "settings/sections.tsx": 1,
   // `QUEUED_TITLE`: 実行枠（max_running）
   "model/taskState.ts": 1,
   // The retired `usage.threshold`: … は `devhub --tell usage` で読めます

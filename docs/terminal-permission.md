@@ -1,8 +1,7 @@
 # What Agents may do with a Workspace's terminals
 
 One **terminal access** per Workspace says what anyone but the person — an
-Agent, a `devhub` run outside DevHub — may write to its terminals. It is
-the browser's mode (`docs/browser.md`, "On and off") for terminals, and the
+Agent, a `devhub` run outside DevHub — may write to its terminals, and the
 one fact the pane gate reads (`PaneService.mayAct`,
 `main/pane/paneService.ts`). `model/terminalModes.ts` holds the three, their
 words and what each does; the status bar, the phone's sheet, Settings,
@@ -39,6 +38,12 @@ command gone, is no. A pane the person handed over — `pane share`, or
 switch to Off while the question waits makes its answer too late: nothing
 runs.
 
+**Why per Workspace, not per Agent** (as the browser's grants are,
+`docs/browser.md`, "What an Agent may do"): the gate guards writes from
+anyone but the person, an Agent or a `devhub` run outside DevHub, which
+has no Agent to hold a grant; and the three are one ladder (typing, then
+running), not independent checks.
+
 ## Where it is changed
 
 - **The status bar**: Full access · Text only · Off, with the terminal's
@@ -48,7 +53,7 @@ runs.
   from the foot, or its handle).
 - **The command line** (no default key), for the current Workspace:
   `toggle_terminal_agents` (Off, or on again at `[terminal] agent_access`,
-  Text only when that is Off too, as the browser's `toggle_browser_agents`)
+  Text only when that is Off too)
   and `terminal_access_full` / `_text` / `_off`, which the status bar's
   choices run as the line does (the phone's sheet sets its page's
   Workspace directly: a command names no Workspace).

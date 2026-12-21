@@ -51,6 +51,12 @@ export interface OrchestratorSkill {
 	readonly root: string;
 	/** The SKILL.md itself, for Codex's instructions and the person to read. */
 	readonly skillFile: string;
+	/**
+	 * The `devhub` launcher the skill and the charter name by its full path:
+	 * `/devhub`'s (`devhubSkillPaths(userData).cli`). Bare `devhub` is not on
+	 * an Agent's PATH on this machine.
+	 */
+	readonly cli: string;
 	/** Whose charter the session gets (`charterFor`). Absent: the `fork` role's. */
 	readonly role?: CharterRole;
 	/** `[orchestrator] worker_guide`: the person's policy for choosing members. */
@@ -70,19 +76,19 @@ export function orchestratorSkillPaths(
 			ORCHESTRATOR_SKILL_NAME,
 			"SKILL.md",
 		),
+		cli: devhubSkillPaths(userDataPath).cli,
 	};
 }
 
 /** Write the skill. Called on every start: the launcher path in it moves with the app. */
-export function writeOrchestratorSkill(
-	skill: OrchestratorSkill,
-	cli: string,
-): void {
+export function writeOrchestratorSkill(skill: OrchestratorSkill): void {
 	mkdirSync(join(skill.root, ".claude", "skills", ORCHESTRATOR_SKILL_NAME), {
 		recursive: true,
 		mode: 0o700,
 	});
-	writeFileSync(skill.skillFile, orchestratorSkillText(cli), { mode: 0o600 });
+	writeFileSync(skill.skillFile, orchestratorSkillText(skill.cli), {
+		mode: 0o600,
+	});
 }
 
 /**
@@ -94,11 +100,10 @@ export function orchestratorSkillAnswer(userDataPath: string): {
 	readonly cli: string;
 	readonly skillFile: string;
 } {
-	const { cli } = devhubSkillPaths(userDataPath);
 	const skill = orchestratorSkillPaths(userDataPath);
 	return {
-		text: orchestratorSkillText(cli),
-		cli,
+		text: orchestratorSkillText(skill.cli),
+		cli: skill.cli,
 		skillFile: skill.skillFile,
 	};
 }
@@ -194,7 +199,11 @@ export function withOrchestratorSkill<
 	if (skill === undefined || profile.kind !== "claude") return profile;
 	const flag = `--add-dir=${skill.root}`;
 	if (profile.args.includes(flag)) return profile;
-	const charter = charterFor(skill.role ?? "fork", skill.workerGuide);
+	const charter = charterFor(
+		skill.role ?? "fork",
+		skill.cli,
+		skill.workerGuide,
+	);
 	const own = ownPromptFile(profile.args);
 	let text = charter;
 	if (own.path !== undefined) {
@@ -355,7 +364,7 @@ export function orchestratorLaunchSkill(
 export function codexOrchestratorInstructions(
 	skill: OrchestratorSkill,
 ): string {
-	return `${charterFor(skill.role ?? "fork", skill.workerGuide)}\n\n${[
+	return `${charterFor(skill.role ?? "fork", skill.cli, skill.workerGuide)}\n\n${[
 		`Orchestrator skill: you are DevHub's orchestrator. When the user's message starts with /${ORCHESTRATOR_SKILL_NAME} or $${ORCHESTRATOR_SKILL_NAME},`,
 		"or asks to set up, write or change the team's skill (make-progress: domain knowledge only),",
 		`read ${skill.skillFile} and follow it.`,

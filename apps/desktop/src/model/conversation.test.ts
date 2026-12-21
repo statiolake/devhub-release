@@ -755,6 +755,7 @@ describe("session facts and usage", () => {
       },
     ],
     canRewind: false,
+    goals: undefined,
   };
 
   it("are replaced whole by each session event", () => {

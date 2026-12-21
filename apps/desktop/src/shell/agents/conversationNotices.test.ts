@@ -49,7 +49,7 @@ describe("the 5-hour limit's question", () => {
       {
         agents: ["a"],
         noKey: {
-          hint: "pbpaste | devhub --tell secrets set anthropic-api-key",
+          hint: "pbpaste | devhub --tell secrets set devhub://local/anthropic-api-key",
         },
       },
       vi.fn(),
@@ -57,7 +57,7 @@ describe("the 5-hour limit's question", () => {
     expect(notice.actions?.map((one) => one.label)).toEqual(["待つ"]);
     expect(notice.detail).toContain("API キーが登録されていない");
     expect(notice.detail).toContain(
-      "pbpaste | devhub --tell secrets set anthropic-api-key",
+      "pbpaste | devhub --tell secrets set devhub://local/anthropic-api-key",
     );
   });
 });

@@ -3,10 +3,11 @@
  * and worlds it made itself — never Electron's (`docs/browser.md`,
  * "Worlds").
  *
- * A tab has no preload, but Electron still runs its own sandbox bundle in
- * an isolated world of the page's frame ("Electron Isolated Context") where
- * `ipcRenderer` is in scope. Measured on this Electron, before this module,
- * when every tab had a preload of DevHub's: an Agent over the CDP endpoint saw that
+ * Electron runs its own sandbox bundle, and a tab's one preload of
+ * DevHub's (`preload/tabPage.ts`), in an isolated world of the page's
+ * frame ("Electron Isolated Context") where `ipcRenderer` is in scope.
+ * Measured on this Electron, before this module, when every tab had a
+ * preload of DevHub's that used it: an Agent over the CDP endpoint saw that
  * world in `Runtime.executionContextCreated`, evaluated in it by `contextId`
  * and by `uniqueContextId`, resolved a node into it (`DOM.resolveNode` with
  * `executionContextId`) and called functions there, named a binding into it
@@ -37,6 +38,7 @@
  * Pure: the mux asks it (`debuggerMux.ts`), and a test holds it.
  */
 
+import { PROMPT_WORLD_NAME } from "../../ipc/tabPage.js";
 import { sentence } from "../../model/schema.js";
 import { DEVHUB_WORLD } from "./elementIdentity.js";
 
@@ -93,6 +95,9 @@ export class PageWorlds {
 		// DevHub's own, where the person's comments are named and found
 		// (`elementIdentity.ts`): not an Agent's to join by name.
 		DEVHUB_WORLD,
+		// The world the tab preload borrows Chromium's `prompt` from
+		// (`preload/tabPage.ts`): nothing of an Agent's.
+		PROMPT_WORLD_NAME,
 	]);
 
 	private session(key: string): SessionWorlds {

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { DebuggerMux } from "./debuggerMux.js";
 import { PolicyRefusal } from "./policy.js";
+import { PROMPT_WORLD_NAME } from "../../ipc/tabPage.js";
 import { DEVHUB_WORLD } from "./elementIdentity.js";
 import { ELECTRON_WORLD, PageWorlds } from "./worlds.js";
 import type { GuestPage } from "./guestCommands.js";
@@ -38,6 +39,29 @@ function heard(): PageWorlds {
 }
 
 describe("the worlds an Agent may reach", () => {
+	it("keeps the world the tab preload borrows Chromium's prompt from: not told, not reachable, not joinable by name", () => {
+		const worlds = heard();
+		const prompt = {
+			id: 10,
+			name: PROMPT_WORLD_NAME,
+			uniqueId: "u.prompt",
+			auxData: { frameId: FRAME, isDefault: false, type: "isolated" },
+		};
+		expect(
+			worlds.event("Runtime.executionContextCreated", { context: prompt }, ""),
+		).toBe("keep");
+		expect(
+			worlds.refuse("Runtime.evaluate", { expression: "1", contextId: 10 }, ""),
+		).toMatch(/には使えない/u);
+		expect(
+			worlds.refuse(
+				"Page.createIsolatedWorld",
+				{ frameId: FRAME, worldName: PROMPT_WORLD_NAME },
+				"",
+			),
+		).toMatch(/には使えない/u);
+	});
+
 	it("keeps DevHub's own world, where the person's comments are named, from every Agent: not told, not reachable, not joinable by name", () => {
 		const worlds = heard();
 		const devhub = {

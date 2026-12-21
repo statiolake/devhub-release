@@ -1,108 +1,48 @@
 name: Tools
 
-# Publishes the DevHub tools release: the binaries DevHub carries that have no
-# good upstream distribution (tmux, bash and OpenSSH today), built per
-# architecture and published as one release, `tools-<toolsVersion>`
-# (scripts/build_tools.py, docs/bundled-binaries.md).
+# Builds DevHub's tools for the run that calls it: the binaries DevHub
+# carries that have no good upstream distribution (tmux, bash and OpenSSH),
+# one tarball per target (scripts/build_tools.py, docs/bundled-binaries.md).
+# Nothing is published: the app built later in the same run bundles them.
 #
-#   Check: published? ──> Build: tools <target> (x3) ──> Publish: tools release
+#   Build: tools darwin-arm64 ─┐
+#   Build: tools linux-x64    ─┼─> artifacts tools-<target>
+#   Build: tools linux-arm64  ─┘
 #
-# The repository that builds the app builds its tools: CI and the nightly
-# call this workflow first (`uses: ./.github/workflows/tools.yml`), and every
-# job of theirs that fetches the bundled binaries needs it. When
-# `tools-<toolsVersion>` is published already, `check` says so and the rest
-# is skipped; when it is not, it is built and published from this commit, so
-# a toolsVersion bump is built by the first run that sees it, with no tag to
-# push. It runs on the public mirror only (`endsWith(github.repository,
-# '-release')`), where the app is built (docs/release-mirror.md).
+# CI and the nightly call this workflow first (`uses:
+# ./.github/workflows/tools.yml`). Each of their jobs that builds the app
+# downloads the three artifacts into the tools cache, ~/.cache/devhub/tools,
+# where `build_tools.py` (run by the app build's `fetch-binaries.mjs`) finds
+# every target's build of this tree's key and builds nothing. A macOS runner
+# has no Docker, so it could not build the Linux targets itself.
 #
-# Nothing in the tree pins the release's bytes (tools builds are not
-# reproducible, so a pin would hold for one repository only). What the app
-# build downloads cannot change under it because the release is immutable:
-# the repository's "immutable releases" setting is on, and both `check` and
-# `publish` fail, saying so, when GitHub does not report the release
-# `immutable`. A change to what the release holds is a new `toolsVersion`.
+# The same script, with the same key, builds on a developer's machine: a
+# target is built natively when it is the machine's own, and in a container
+# otherwise. Here every target has a runner of its own architecture, so each
+# builds natively. macos-15 is Apple Silicon, the image the app is built on.
 #
-# Only a run on `main` that is not a pull request publishes: a pull request's
-# tools would otherwise become the release every later build takes. A pull
-# request that bumps toolsVersion fails at `check`, saying why.
+# The key is the digest of every file the tools' build reads
+# (`build_tools.py --print-key`; the list is `INPUTS` there, nowhere else).
+# Each target's build is kept in the Actions cache under it, so a run whose
+# inputs are unchanged takes the previous build in seconds; a change to any
+# input builds again (a few minutes per target).
 #
-# Each architecture builds on a runner of its own: each tool's build runs
-# the binary it made, and there is no cross-build. macos-15 is Apple Silicon,
-# the image CI builds the app on. macos-14 is not used: GitHub cancelled the
-# tools-1 run's job on it before any runner took it.
-#
-# A CI run cancelled by a newer push (ci.yml's `cancel-in-progress`) cancels
-# its tools build too; the next run starts it again, and the nightly, which
-# is never cancelled, finishes it at the latest that night.
+# It runs on the public mirror only (`endsWith(github.repository,
+# '-release')`), where CI and the nightly run (docs/ci.md).
 on:
   workflow_call:
-  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  check:
-    name: "Check: is tools-<toolsVersion> published?"
-    if: endsWith(github.repository, '-release')
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-      publish: ${{ steps.version.outputs.publish }}
-    steps:
-      - name: Check out source
-        uses: actions/checkout@v4
-        with:
-          fetch-depth: 1
-
-      - name: Look for the release
-        id: version
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          EVENT: ${{ github.event_name }}
-          REF: ${{ github.ref }}
-        run: |
-          set -euo pipefail
-          version="$(scripts/build_tools.py --print-version)"
-          tag="tools-$version"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if ! immutable="$(gh api "repos/$GH_REPO/releases/tags/$tag" --jq .immutable 2>asked.err)"; then
-            if ! grep -q "HTTP 404" asked.err; then
-              cat asked.err >&2
-              echo "Could not ask $GH_REPO whether $tag is published (above), so nothing is built." >&2
-              exit 1
-            fi
-            immutable=""
-          fi
-          if [ -n "$immutable" ]; then
-            if [ "$immutable" != "true" ]; then
-              echo "$tag is published on $GH_REPO but is not immutable, so what a build downloads from it may change." >&2
-              echo "Turn on \"immutable releases\" in the repository's settings, delete $tag and run this again (docs/release-mirror.md)." >&2
-              exit 1
-            fi
-            echo "$tag is published and immutable: nothing to build."
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if [ "$EVENT" = "pull_request" ] || [ "$REF" != "refs/heads/main" ]; then
-            echo "$tag is not published on $GH_REPO, and only a run on main publishes it ($EVENT on $REF)." >&2
-            echo "It is built by the first push to main that states toolsVersion $version." >&2
-            exit 1
-          fi
-          echo "$tag is not published: building it from $GITHUB_SHA."
-          echo "publish=true" >> "$GITHUB_OUTPUT"
-
   build:
     name: "Build: tools ${{ matrix.target }}"
-    needs: check
-    if: needs.check.outputs.publish == 'true'
+    if: endsWith(github.repository, '-release')
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
-      # All three or none: the release is published whole.
+      # The app carries all three: one missing is a run that cannot build it.
       fail-fast: true
       matrix:
         include:
@@ -110,9 +50,10 @@ jobs:
             runner: macos-15
           # Not ubuntu-latest: Ubuntu 26.04's GCC defaults to
           # -march=x86-64-v3 and its musl-tools' libc.a is built so, which
-          # made tools-2's bash and tmux die of SIGILL on CPUs without AVX
-          # (issue #52). 24.04's are baseline x86-64; the check below fails
-          # the build if a runner ever brings AVX in again.
+          # made an earlier build's bash and tmux die of SIGILL on CPUs
+          # without AVX (issue #52). 24.04's are baseline x86-64, as is
+          # scripts/tools-build.Dockerfile's; the check below fails the build
+          # if a runner ever brings AVX in again.
           - target: linux-x64
             runner: ubuntu-24.04
           - target: linux-arm64
@@ -123,13 +64,26 @@ jobs:
         with:
           fetch-depth: 1
 
+      - name: Name the build inputs
+        id: key
+        run: echo "key=$(scripts/build_tools.py --print-key)" >> "$GITHUB_OUTPUT"
+
+      # The tools cache build_tools.py reads and writes, per target and key.
+      - name: Restore the tools build
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/devhub/tools
+          key: devhub-tools-${{ matrix.target }}-${{ steps.key.outputs.key }}
+
       # musl, not glibc: a statically linked glibc still dlopens the NSS
       # modules of the machine that built it when getpwuid is called, which
       # tmux and bash both call at startup (scripts/build_tmux.py). OpenSSH
       # is the exception: it runs on the desktop, not on hosts, and is linked
       # against the runner's glibc and MIT Kerberos (libkrb5-dev, for GSSAPI)
       # dynamically with build-essential's gcc (scripts/build_openssh.py says
-      # why).
+      # why). The same packages as scripts/tools-build.Dockerfile, and qemu
+      # for the baseline check below.
       - name: Install the musl toolchain
         if: runner.os == 'Linux'
         run: |
@@ -137,6 +91,7 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends musl-tools build-essential patch qemu-user libkrb5-dev
 
+      # Takes the cached build when there is one, and builds otherwise.
       - name: Build the tools tarball
         run: scripts/build_tools.py ${{ matrix.target }} --out-dir dist
 
@@ -147,88 +102,10 @@ jobs:
         if: runner.os == 'Linux'
         run: scripts/check_baseline_cpu.py --disasm dist/*.tar.gz
 
-      - name: Hand the tarball to the publishing job
+      - name: Hand the tarball to the jobs that build the app
         uses: actions/upload-artifact@v4
         with:
           name: tools-${{ matrix.target }}
           path: dist/*.tar.gz
           retention-days: 3
           if-no-files-found: error
-
-  publish:
-    name: "Publish: tools release"
-    needs: [check, build]
-    if: needs.check.outputs.publish == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    permissions:
-      contents: write
-    # CI and the nightly can both find the release missing and build it; the
-    # one that comes second here finds it published and keeps that one.
-    concurrency:
-      group: tools-publish
-      cancel-in-progress: false
-    steps:
-      - name: Collect the tarballs
-        uses: actions/download-artifact@v4
-        with:
-          pattern: tools-*
-          merge-multiple: true
-          path: dist
-
-      - name: Write the notes
-        env:
-          VERSION: ${{ needs.check.outputs.version }}
-        run: |
-          set -euo pipefail
-          for target in darwin-arm64 linux-x64 linux-arm64; do
-            test -f "dist/devhub-tools-$VERSION-$target.tar.gz"
-          done
-          {
-            echo "DevHub's own builds of the binaries it carries that have no good upstream distribution: a static tmux (with libevent, ncurses and a small terminfo database), a static bash, and the OpenSSH client SSH Workspaces run (with LibreSSL and zlib linked in), one tarball per architecture. Linux tmux and bash are linked statically with musl; Linux OpenSSH dynamically with glibc and the OS's MIT Kerberos (GSSAPI), and is never sent to a host."
-            echo
-            echo "Built by this repository's CI from \`$GITHUB_SHA\`, the commit whose \`apps/desktop/product.json\` states toolsVersion $VERSION. The release is immutable. The app build downloads these and bundles them; DevHub sends the Linux ones to SSH hosts from inside the app; nothing downloads them at runtime. See docs/bundled-binaries.md."
-            echo
-            echo "🤖 Generated with [Claude Code](https://claude.com/claude-code)"
-          } > notes.md
-
-      # `gh release create` with assets creates a draft, uploads them, and
-      # only then publishes it, which is when an immutable release locks.
-      - name: Publish
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.check.outputs.version }}
-        run: |
-          set -euo pipefail
-          tag="tools-$VERSION"
-          if gh api "repos/$GH_REPO/releases/tags/$tag" >/dev/null 2>asked.err; then
-            echo "$tag was published by another run meanwhile; it is kept, and this run's build is not published."
-          elif ! grep -q "HTTP 404" asked.err; then
-            cat asked.err >&2
-            echo "Could not ask $GH_REPO whether $tag is published (above), so nothing is published." >&2
-            exit 1
-          else
-            gh release create "$tag" \
-              --target "$GITHUB_SHA" \
-              --prerelease \
-              --title "DevHub tools $VERSION" \
-              --notes-file notes.md \
-              dist/devhub-tools-*.tar.gz
-          fi
-
-      - name: Check the release is immutable
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          VERSION: ${{ needs.check.outputs.version }}
-        run: |
-          set -euo pipefail
-          tag="tools-$VERSION"
-          immutable="$(gh api "repos/$GH_REPO/releases/tags/$tag" --jq .immutable)"
-          if [ "$immutable" != "true" ]; then
-            echo "$tag is published but GitHub reports it immutable=$immutable: \"immutable releases\" is off in $GH_REPO's settings, so its assets could be replaced under every build that downloads them." >&2
-            echo "Turn the setting on, delete $tag and run this again (docs/release-mirror.md)." >&2
-            exit 1
-          fi
-          echo "$tag is published and immutable."

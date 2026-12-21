@@ -104,7 +104,7 @@ function client(): TaskManagerApi & {
     snapshot: vi.fn(() => Promise.resolve(SNAPSHOT)),
     stopAgent: vi.fn(() => Promise.resolve()),
     reveal: vi.fn(() => Promise.resolve()),
-    kill: vi.fn(() => Promise.resolve(true)),
+    kill: vi.fn(() => Promise.resolve()),
     copy: vi.fn(() => Promise.resolve()),
     close: vi.fn(() => Promise.resolve()),
   } as never;
@@ -232,6 +232,26 @@ describe("what a row does", () => {
       kind: "workspace",
       workspaceId: "w1",
     });
+  });
+
+  it("asks in the window before ending a process, and ends it only on 終了", async () => {
+    const api = client();
+    const grid = await shown(api);
+    fireEvent.click(within(grid).getByRole("button", { name: "終了…" }));
+    const question = await screen.findByRole("alertdialog");
+    expect(question).toHaveTextContent("「rust-analyzer」を終了しますか？");
+    fireEvent.click(
+      within(question).getByRole("button", { name: "キャンセル" }),
+    );
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(api.kill).not.toHaveBeenCalled();
+    fireEvent.click(within(grid).getByRole("button", { name: "終了…" }));
+    fireEvent.click(
+      within(await screen.findByRole("alertdialog")).getByRole("button", {
+        name: "終了",
+      }),
+    );
+    expect(api.kill).toHaveBeenCalledWith(122);
   });
 
   it("copies the snapshot, and Escape closes the window", async () => {

@@ -36,6 +36,7 @@ import { join } from "node:path";
 import type { LockedArtifact } from "./lock.js";
 import { PackageRefused } from "./registry.js";
 import type { PlaceTarget } from "./target.js";
+import { childEnvironment } from "../shell/loginEnvironment.js";
 
 /** How pip is run here. */
 export interface PipProgram {
@@ -125,7 +126,7 @@ function run(
 	return new Promise((resolve, reject) => {
 		const child = spawn(python, ["-I", "-m", "pip", ...args], {
 			cwd,
-			env: { ...process.env, PIP_CONFIG_FILE: "/dev/null" },
+			env: { ...childEnvironment(), PIP_CONFIG_FILE: "/dev/null" },
 			stdio: ["ignore", "pipe", "pipe"],
 		});
 		const chunks: Buffer[] = [];

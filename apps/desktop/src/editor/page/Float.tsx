@@ -96,6 +96,7 @@ function floatActions(ports: FloatPorts): ConversationActions {
     cancelLimitResume: none,
     interrupt: none,
     stopTask: none,
+    goal: none,
     runInBackground: none,
     answer: none,
     setSetting: none,

@@ -29,26 +29,6 @@ DESKTOP_DIR = REPO_ROOT / "apps" / "desktop"
 PRODUCT_FILE = DESKTOP_DIR / "product.json"
 PRODUCT = json.loads(PRODUCT_FILE.read_text())
 
-# The first tools release that holds OpenSSH (`build_openssh.py`).
-OPENSSH_SINCE_TOOLS = 4
-
-
-def bundled_tools_release(product: dict) -> str:
-	"""The tools release a build of `product` bundles: `toolsDownloadVersion`,
-	or `toolsVersion` (the one this tree builds) when it states none. They
-	differ only when `product.json` names an earlier release to bundle
-	(`fetch-binaries.mjs`, `src/main/runtime/bundledSsh.ts`)."""
-	return str(product.get("toolsDownloadVersion", product.get("toolsVersion", "")))
-
-
-def bundles_openssh(product: dict) -> bool:
-	"""Whether `product` declares a tools release with DevHub's ssh in it. A
-	build without one has no `out/openssh`, and its SSH Workspaces fail,
-	saying so; it is never inferred from what `out/` happens to hold."""
-	release = bundled_tools_release(product)
-	return release.isdigit() and int(release) >= OPENSSH_SINCE_TOOLS
-
-
 def head_of(tree: Path) -> str:
 	return subprocess.run(
 		["git", "-C", str(tree), "rev-parse", "HEAD"],

@@ -51,7 +51,7 @@ import { CancellationToken } from "../../terminal/ports.js";
 import type { Runtime } from "../../runtime/runtime.js";
 import { agentStateDirectory, hostSessionCommand } from "./hostCommand.js";
 import { HostLink, HostLinkFailure, type JournalLine } from "./hostLink.js";
-import { ORCHESTRATOR_CHARTER } from "../../orchestrator/orchestratorCharter.js";
+import { charterFor } from "../../orchestrator/orchestratorCharter.js";
 import type { SecretLocations } from "../../secrets/secretLaunch.js";
 
 /** The gitignored scratch root; never the OS temp directory. */
@@ -166,7 +166,7 @@ async function readAll(
  */
 export const AWKWARD_WORDS = [
 	"--append-system-prompt",
-	ORCHESTRATOR_CHARTER,
+	charterFor("fork", "devhub"),
 	"",
 	"\n",
 	"ends in a newline\n",
@@ -285,7 +285,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			expect(replay[200]?.line).toBe('{"seq":200}');
 		}, 30_000);
 
-		it("reads the CLI's secrets where they are before each start, so a restart takes the one put there since", async () => {
+		it("reads the CLI's secrets from the files DevHub placed before each start, and deletes them, so a restart takes the one placed since", async () => {
 			const directory = stateDirectory();
 			const key = join(directory, "..", "key");
 			writeFileSync(key, "sk-first\n", { mode: 0o600 });
@@ -294,12 +294,14 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 				"-c",
 				'printf \'{"key":"%s","reader":"%s"}\\n\' "$K" "${DEVHUB_SECRET_READER-gone}"; exec cat >/dev/null',
 			];
-			startHost(directory, cli, { K: { kind: "file", path: key } });
+			startHost(directory, cli, { K: key });
 			const link = new HostLink(make(), directory, TEST_POLL);
 			const lines = link.lines(0, new CancellationToken());
 			const [first] = await readUntil(lines, (seen) => seen.length === 1);
-			// The CLI has the key, and not where the host found it.
+			// The CLI has the key, and not where the host found it; the file
+			// is gone once read.
 			expect(first?.line).toBe('{"key":"sk-first","reader":"gone"}');
+			expect(existsSync(key)).toBe(false);
 			writeFileSync(key, "sk-second\n", { mode: 0o600 });
 			await link.restart({ file: "/bin/sh", args: cli.slice(1) }, [
 				'{"mark":"here"}',
@@ -309,6 +311,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 				'{"mark":"here"}',
 				'{"key":"sk-second","reader":"gone"}',
 			]);
+			expect(existsSync(key)).toBe(false);
 			// None of the host's own files says it (`out` is the CLI's, which
 			// printed it here): they hold where, not what.
 			for (const name of ["err", "again"]) {
@@ -318,7 +321,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			}
 		}, 20_000);
 
-		it("says, at a restart, a secret it can no longer read, in DevHub's words, and does not start the CLI", async () => {
+		it("says, at a restart, a secret file it cannot read, in DevHub's words, and does not start the CLI", async () => {
 			const directory = stateDirectory();
 			const key = join(directory, "..", "key");
 			writeFileSync(key, "sk-first\n", { mode: 0o600 });
@@ -327,11 +330,12 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 				"-c",
 				'printf \'{"started":"yes"}\\n\'; exec cat >/dev/null',
 			];
-			startHost(directory, cli, { K: { kind: "file", path: key } });
+			startHost(directory, cli, { K: key });
 			const link = new HostLink(make(), directory, TEST_POLL);
 			const lines = link.lines(0, new CancellationToken());
 			await readUntil(lines, (seen) => seen.length === 1);
-			// Readable by others now: the reader's rule refuses it.
+			// Placed again, but readable by others: the reader's rule refuses it.
+			writeFileSync(key, "sk-second\n", { mode: 0o600 });
 			chmodSync(key, 0o644);
 			await link.restart({ file: "/bin/sh", args: cli.slice(1) }, [
 				'{"mark":"here"}',
@@ -339,10 +343,11 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			const rest = await readAll(lines);
 			expect(rest.map((each) => each.line)).toEqual(['{"mark":"here"}']);
 			const ending = await link.ending();
-			expect(ending.stderrTail).toContain("から K を読めなかったため");
+			expect(ending.stderrTail).toContain("K を渡すファイル");
 			expect(ending.stderrTail).toContain(
-				"(このログインが持つ 0600 のファイルではない)、コマンドを始めませんでした",
+				"(ないか、このログインが持つ 0600 のファイルではない)、コマンドを始めませんでした",
 			);
+			expect(existsSync(key)).toBe(false);
 		}, 20_000);
 
 		it("starts its CLI, and starts it again, under the login's umask, not its own", async () => {
@@ -645,25 +650,23 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 			expect(recorded(seen)).toEqual(["one\ntwo"]);
 		}, 20_000);
 
-		it("does not ask an earlier DevHub's host to start its CLI on an argument of more than one line, and leaves its CLI running", async () => {
+		it("does not ask an earlier DevHub's host, which read its CLI's secrets another way, to start its CLI again, and leaves its CLI running", async () => {
 			const directory = stateDirectory();
 			const seen = join(directory, "argv.seen");
 			startHost(directory);
 			const link = new HostLink(make(), directory, TEST_POLL);
 			const lines = link.lines(0, new CancellationToken());
 			await readUntil(lines, (got) => got.length === 1);
-			// A host of version 2 reads `again` a word a line. Its script is
-			// this one but for that reading, so a host started on this
-			// script and told it is a 2 stands in for one.
-			writeFileSync(join(directory, "version"), "2\n");
+			// A host of version 3 read its CLI's secrets from DevHub's store
+			// itself. Its script is this one but for that reading, so a host
+			// started on this script and told it is a 3 stands in for one.
+			writeFileSync(join(directory, "version"), "3\n");
 
 			const failure = await failureOf(
-				link.restart(recordingCli(seen, ["one\ntwo"]), ['{"mark":"no"}']),
+				link.restart(recordingCli(seen, ["one"]), ['{"mark":"no"}']),
 			);
 			expect(failure.code).toBe("not_in_place");
-			expect(failure.message).toContain(
-				"cannot start its CLI again in place on an argument of more than one line",
-			);
+			expect(failure.message).toContain("it was started by an earlier DevHub");
 			expect(existsSync(join(directory, "again"))).toBe(false);
 			expect(existsSync(join(directory, "again.new"))).toBe(false);
 			await link.write('{"still":"here"}', 0);
@@ -685,9 +688,7 @@ export function describeHostLink(name: string, make: () => Runtime): void {
 				]),
 			);
 			expect(failure.code).toBe("not_in_place");
-			expect(failure.message).toContain(
-				"it was started by a DevHub from before",
-			);
+			expect(failure.message).toContain("it was started by an earlier DevHub");
 			await link.write('{"still":"here"}', 0);
 			const [echo] = await readUntil(lines, (seen) => seen.length === 1);
 			expect(echo?.line).toBe('{"echo":{"still":"here"}}');

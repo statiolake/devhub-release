@@ -32,6 +32,7 @@ import {
   secretRuleSentence,
 } from "../model/domain";
 import { FONT_FAMILY_RULE } from "../model/fontFamily";
+import { MIGRATE_SECRETS, SAVE_CLIPBOARD_AS_SECRET } from "../model/secretRef";
 import {
   ORCHESTRATOR_EVENTS_RULE,
   ORCHESTRATOR_GITHUB_RULE,
@@ -109,11 +110,15 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
     case "invalid_environment_key":
       return ENVIRONMENT_NAME_RULE;
     case "plaintext_secret":
-      return `キーを平文で設定に書くことはできません（プロファイルの env や args、[orchestrator] env も同じ）: ここでも起動時のコマンドラインでも平文になるため。${secretRuleSentence()} 継承したキーを取り除くだけの空の値は問題ない。ファイルにすでにあるキーは書かれたまま保持し、ここでは「${PLAINTEXT_KEPT}」と表示する。ここで変更・移動・追加はできない。プロファイルのキーは DevHub のシークレットストアに入れ（pbpaste | devhub --tell secrets set cursor-api-key）、settings.toml のプロファイルの secrets で名前を指定する（設定画面では secrets を編集しない）: secrets = { CURSOR_API_KEY = "cursor-api-key" }。Orchestrator の Claude Code には不要: ほかの場所と同じようにサインインする。`;
+      return `キーを平文で設定に書くことはできません（プロファイルの env や args、[orchestrator] env も同じ）: ここでも起動時のコマンドラインでも平文になるため。${secretRuleSentence()} 継承したキーを取り除くだけの空の値は問題ない。ファイルにすでにあるキーは書かれたまま保持し、ここでは「${PLAINTEXT_KEPT}」と表示する。ここで変更・移動・追加はできない。プロファイルのキーは DevHub の保存先に入れ（キーをコピーし、コマンドラインの「${SAVE_CLIPBOARD_AS_SECRET}」で devhub://local/cursor-api-key に保存する）、settings.toml のプロファイルの secret_env に参照で書く（設定画面では secret_env を編集しない）: secret_env = { CURSOR_API_KEY = "devhub://local/cursor-api-key" }。Orchestrator の Claude Code には不要: ほかの場所と同じようにサインインする。`;
     case "plaintext_mark_in_file":
       return `settings.toml 自体がここに値として「${PLAINTEXT_KEPT}」を書いています: これはこのウインドウがキーの代わりに表示する文字列なので、保存時にファイルの値と保持しているキーを区別できません。settings.toml でその値を変更し、もう一度保存してください。`;
     case "invalid_profile_secret":
-      return 'プロファイルの secrets は変数を DevHub のシークレットストアの名前（小文字、数字、. _ -、64 文字以内）に対応付ける（例: secrets = { CURSOR_API_KEY = "cursor-api-key" }）。変数は env か secrets のどちらか一方に置く。';
+      return 'プロファイルの secret_env は変数をシークレットの参照に対応付ける（例: secret_env = { CURSOR_API_KEY = "devhub://local/cursor-api-key" }）。変数は env か secret_env のどちらか一方に置く。';
+    case "invalid_ssh":
+      return "`[ssh]` の agent は ssh-agent のソケットの絶対パスか ~/ のパス。`[[ssh.keys]]` の各項目は key (秘密鍵の参照) か file (鍵のファイルの絶対パスか ~/ のパス) のどちらか一方と、要るなら passphrase (パスフレーズの参照) を持つ。hosts は key の鍵だけに書け、ホスト名 (build.example.com) を 1 つ以上並べる。";
+    case "invalid_secret_reference":
+      return `シークレットの参照は devhub://<名前空間>/<名前>（DevHub の保存先。名前空間と名前は英小文字・数字・. _ - で 64 文字まで）か op://<保管庫>/<項目>/<フィールド>（1Password）で書く。以前の形（名前だけ）はコマンドラインの「${MIGRATE_SECRETS}」で参照に書き換えられる。`;
 
     // Rules no single field owns.
     case "invalid_command":
@@ -159,7 +164,7 @@ export function ruleMessage(code: SettingsDiagnosticCodeWire): string {
     case "invalid_utf8":
       return `${file} は正しい UTF-8 ではありません。`;
     case "unknown_key":
-      return "DevHub が知らないキーです。綴りを確認してください — 未知のキーは無視せずに拒否するので、綴り間違いが黙って何もしないことはありません。";
+      return "DevHub が知らないキーです。綴りを確認してください — 未知のキーは黙って無視せずにここで言うので、綴り間違いが黙って何もしないことはありません。";
     case "missing_required_field":
       return "そのキーは省略できません。必ず書いてください。";
     case "invalid_type":
@@ -213,7 +218,24 @@ function where(diagnostic: SettingsDiagnosticWire): string {
 export function fileDiagnosticMessage(
   diagnostic: SettingsDiagnosticWire,
 ): string {
-  return `${SETTINGS_FILE_NAME} に読み取れない問題があるため、最後に解析できた版で動作しています。${ruleMessage(diagnostic.code)}${hintOf(diagnostic)}（${where(diagnostic)}）`;
+  return `${SETTINGS_FILE_NAME} を読み取れないため、この起動で最後に読み取れた版（なければデフォルト）で動作しています。ファイルは書き換えません。${ruleMessage(diagnostic.code)}${hintOf(diagnostic)}（${where(diagnostic)}）`;
+}
+
+/**
+ * Entries of the file DevHub runs without: each with its rule and where, then
+ * that the rest of the file is in use and the file is not written until they
+ * are fixed (a write would lose them).
+ */
+export function leftOutMessage(
+  leftOut: readonly SettingsDiagnosticWire[],
+): string {
+  const each = leftOut
+    .map(
+      (diagnostic) =>
+        `${diagnostic.path ?? SETTINGS_FILE_NAME}${diagnostic.entry === undefined ? "" : `（${diagnostic.entry} ごと）`}: ${ruleMessage(diagnostic.code)}${hintOf(diagnostic)}（${where(diagnostic)}）`,
+    )
+    .join(" ");
+  return `${SETTINGS_FILE_NAME} の次の項目は読み取れないため使わず、ほかの設定で動作しています。${each} 直すまで、ここからの保存はしません（保存するとこれらの項目が消えるため）。${SETTINGS_FILE_NAME} で直してから再読み込みしてください。`;
 }
 
 export function errorMessage(error: SettingsError): string {

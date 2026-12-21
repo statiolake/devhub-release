@@ -62,6 +62,7 @@ export function MessageBox({
   backdrop,
   fieldProps,
   onComposing,
+  workspaceId,
 }: {
   readonly field: RefObject<HTMLTextAreaElement | null>;
   readonly text: string;
@@ -97,6 +98,12 @@ export function MessageBox({
     readonly onChange?: (field: HTMLTextAreaElement) => void;
     readonly "data-focus-home"?: string;
   };
+  /**
+   * The Workspace the words are about, when the page's is not it (a task's
+   * composer on the Orchestrator's page): where a drop's copy goes
+   * (`DropInput.workspaceId`).
+   */
+  readonly workspaceId?: string | undefined;
   /** An IME composition began (`true`) or ended. */
   readonly onComposing?: (composing: boolean) => void;
 }) {
@@ -141,6 +148,7 @@ export function MessageBox({
       });
     },
     attach,
+    ...(workspaceId === undefined ? {} : { workspaceId }),
   });
   const { onChange: changed, ...rest } = fieldProps ?? {};
   return (

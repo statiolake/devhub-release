@@ -5,7 +5,7 @@ import {
 	NO_BACKGROUND_WAIT,
 	nudgeMessage,
 } from "./backgroundWait.js";
-import { ORCHESTRATOR_CHARTER } from "./orchestratorCharter.js";
+import { charterFor } from "./orchestratorCharter.js";
 import { forkMessage } from "./forks.js";
 
 const S = "a1";
@@ -68,7 +68,7 @@ describe("BackgroundWaitWatch", () => {
 describe("the rule", () => {
 	it("is in the charter alone: a fork inherits it, its message repeats nothing", () => {
 		const delivery = { texts: ["x"], events: [] };
-		expect(ORCHESTRATOR_CHARTER).toContain(NO_BACKGROUND_WAIT);
+		expect(charterFor("fork", "devhub")).toContain(NO_BACKGROUND_WAIT);
 		expect(forkMessage(delivery, "o")).not.toContain(NO_BACKGROUND_WAIT);
 		expect(nudgeMessage(60)).toContain("待たずに");
 		expect(nudgeMessage(60)).not.toMatch(/TaskStop|kill/u);

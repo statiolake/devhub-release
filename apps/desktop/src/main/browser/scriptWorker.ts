@@ -130,6 +130,11 @@ class Page {
     if (!isFunction && typeof fn !== "string") throw new Error("page.evaluate は関数か式のテキストを取る。");
     return this._call("evaluate", { expression: isFunction ? fn.toString() : fn, isFunction, arg: arg === undefined ? null : arg, hasArg: arg !== undefined });
   }
+  fillLogin(options = {}) {
+    if (options === null || typeof options !== "object") throw new Error("page.fillLogin は { user, otp } を取る (どちらも省ける)。");
+    if (options.user !== undefined && typeof options.user !== "string") throw new Error("page.fillLogin の user はユーザー ID の文字列 (browser logins で見られる)。");
+    return this._call("fillLogin", { user: options.user, otp: options.otp === true });
+  }
   screenshot(options = {}) { return this._call("screenshot", { path: options.path, fullPage: options.fullPage === true, type: options.type === "jpeg" ? "jpeg" : "png" }); }
   waitForTimeout(ms) { return call("sleep", { ms: Number(ms) }).then(() => undefined); }
   waitForLoadState(state = "load", options = {}) { return this._call("loadState", { state, timeout: options.timeout === undefined ? 30000 : Number(options.timeout) }).then(() => undefined); }

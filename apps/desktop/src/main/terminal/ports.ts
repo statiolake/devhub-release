@@ -16,7 +16,7 @@
 import type { AppErrorCodeWire } from "../../ipc/appShell.js";
 import { errorWireAt, NamedFailure, withDetail } from "../../model/wire.js";
 import type { RuntimeId } from "../runtime/runtime.js";
-import type { SecretLocation } from "../secrets/secretStore.js";
+import type { SecretLocations } from "../secrets/secretLaunch.js";
 
 /** Why a runtime operation could not complete. */
 export type PortErrorCode =
@@ -332,13 +332,13 @@ export interface AgentSessionCommand {
 	/** Extra variables for this Agent only, on top of the server's. */
 	readonly env: Readonly<Record<string, string>>;
 	/**
-	 * Variables whose values are in DevHub's secret store, by where each is
-	 * (`[[agent_profiles]] secrets`). The launch script reads each one just
-	 * before it starts the program (`TmuxTerminalRuntime`), so a value is in
-	 * no argv and no file DevHub writes. Only on this machine, whose store it
-	 * is: a launch elsewhere with any is refused.
+	 * Variables whose values are secrets, by the file DevHub placed each in
+	 * on the machine the program runs on (`[[agent_profiles]] secret_env`,
+	 * `profileProcess`). The launch script reads each one and deletes its
+	 * file just before it starts the program (`secretReaderLines`), so a value
+	 * is in no argv and outlives no start on disk.
 	 */
-	readonly secrets?: Readonly<Record<string, SecretLocation>>;
+	readonly secrets?: SecretLocations;
 }
 
 /**

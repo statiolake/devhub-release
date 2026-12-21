@@ -161,6 +161,59 @@ export function askedKind(request: {
   return "question";
 }
 
+/**
+ * The `escalation new` flag that names each asked kind (`askedKind`'s
+ * reading, said back): none for a plain question.
+ */
+export const ASKED_KIND_FLAG: Readonly<Record<AskedKind, string | undefined>> =
+  {
+    question: undefined,
+    approval: "--step",
+    suppress_event: "--event",
+  };
+
+/**
+ * The asked kinds whose buttons are their own, by rule (`KindCard.options`):
+ * they take no `--option`. The one statement of it, read by the refusal
+ * (`optionsProblem`) and the guidance (`raiseConstraints`, `reattachWords`).
+ */
+export function ruledKinds(): readonly AskedKind[] {
+  return ASKED_KINDS.filter((kind) => KIND_CARDS[kind].options !== undefined);
+}
+
+/**
+ * A refusal that names every problem at once, so one retry is enough
+ * (statiolake/project-items#387): one alone as it is, several numbered.
+ */
+export function problemsText(problems: readonly string[]): string {
+  if (problems.length === 1) return problems[0]!;
+  return `直すことが ${String(problems.length)} つあります。すべて直してから上げ直してください:\n${problems.map((one, index) => `${String(index + 1)}. ${one}`).join("\n")}`;
+}
+
+/**
+ * Why `options` cannot be the buttons of an escalation of `kind`, or
+ * undefined: a kind with buttons of its own (`KindCard.options`) takes no
+ * others — what `--option` gives is a plain question's. Its own buttons,
+ * passed as they are (`task done`'s), are no problem.
+ */
+export function optionsProblem(
+  kind: EscalationKind,
+  options: readonly string[] | undefined,
+): string | undefined {
+  const own = KIND_CARDS[kind].options;
+  if (own === undefined || options === undefined || options.length === 0)
+    return undefined;
+  if (
+    options.length === own.length &&
+    options.every((one, index) => one === own[index])
+  )
+    return undefined;
+  const flag = (ASKED_KIND_FLAG as Partial<Record<EscalationKind, string>>)[
+    kind
+  ];
+  return `--option はただの問いのボタンです。${flag === undefined ? "この" : `${flag} の`}問いのボタンは規則で ${own.map((one) => `「${one}」`).join("/")} と決まり、最初のものが規則で働きます。--option を外してください。`;
+}
+
 export function isEscalationKind(kind: string): kind is EscalationKind {
   return (ESCALATION_KINDS as readonly string[]).includes(kind);
 }
@@ -617,6 +670,12 @@ export interface Escalation {
    * refusal.
    */
   readonly checks?: readonly string[];
+  /**
+   * Raised (or its body last written) with `--no-visual-appropriate`: its
+   * raiser judged that no screenshot or diagram of any kind could help
+   * explain it (`escalationVisuals.ts`). Shown to the master over the body.
+   */
+  readonly noVisualAppropriate?: true;
   /** An `approval`'s workflow step (`--step`): a state's `approval` or `exit_approval`; set exactly on that kind. */
   readonly step?: string;
   /** A `suppress_event`'s event and subject (`--event`, `--pr`). */
@@ -1079,6 +1138,8 @@ export interface NewEscalation {
   readonly condition?: EscalationCondition;
   /** What DevHub noticed raising it (`Escalation.checks`). */
   readonly checks?: readonly string[];
+  /** The raiser's `--no-visual-appropriate` (`Escalation.noVisualAppropriate`). */
+  readonly noVisualAppropriate?: true;
 }
 
 /** A recommendation, checked: refused when it is not one. */
@@ -1216,6 +1277,9 @@ export function createEscalation(
       : { checks: request.checks }),
     ...(request.notStanding === true && request.kind === "suppress_event"
       ? { notStanding: true as const }
+      : {}),
+    ...(request.noVisualAppropriate === true
+      ? { noVisualAppropriate: true as const }
       : {}),
   };
 }

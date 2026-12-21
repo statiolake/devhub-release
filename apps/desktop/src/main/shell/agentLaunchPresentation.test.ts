@@ -23,12 +23,12 @@ import {
 } from "../../model/domain.js";
 import { CLAUDE_STRUCTURED_FLAGS } from "../agent/conversation/claude/argv.js";
 import { CLAUDE_BARE_FLAGS } from "../agent/conversation/bare.js";
-import { GUI_AGENT_INSTRUCTIONS } from "../agent/conversation/linkInstructions.js";
+import { guiAgentInstructions } from "../agent/conversation/linkInstructions.js";
 import { HOST_NAME, HOST_SCRIPT } from "../agent/conversation/hostScript.js";
 import type { Runtime } from "../runtime/runtime.js";
-import { writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { installSecretStore } from "../secrets/secretLaunch.js";
+import { installSecretResolver } from "../secrets/secretLaunch.js";
+import { SecretResolver } from "../secrets/resolver.js";
 import type { OrchestratorLaunchSkill } from "../orchestrator/orchestratorSkill.js";
 import { FakePtyServer } from "../pty/fakePtyServer.js";
 import type { PtySpec } from "../pty/ptyServer.js";
@@ -41,6 +41,7 @@ import { wireAgents, type AgentSaid } from "./agentWiring.js";
 import { SessionNotResumable } from "../agent/conversation/failures.js";
 import { terminalSession } from "../agent/conversation/resume.js";
 import { makeTempDir } from "../../model/testTemp.js";
+import { OpSource } from "../secrets/sources/op.js";
 
 // Which session a terminal Agent is in is read from its pane's processes
 // (`resume.test.ts` covers that); a restart only asks.
@@ -104,6 +105,16 @@ function wired(
 				makeDirectory,
 				claudeShell: askedForShell,
 				where: "",
+				// A placement (`placeSecret`) answers where it put the file.
+				exec: (request: { readonly argv: readonly string[] }) =>
+					Promise.resolve({
+						code: 0,
+						signal: null,
+						stdout: Buffer.from(
+							`${HOME}/.devhub/secrets/${request.argv[4] ?? ""}\n`,
+						),
+						stderr: Buffer.alloc(0),
+					}),
 			}) as unknown as Runtime,
 		report:
 			trust.report ??
@@ -189,7 +200,7 @@ describe("launching a GUI Claude Agent", () => {
 						"opus",
 						...CLAUDE_STRUCTURED_FLAGS,
 						"--append-system-prompt",
-						GUI_AGENT_INSTRUCTIONS,
+						guiAgentInstructions(undefined),
 					],
 					env: { EXAMPLE: "1" },
 				},
@@ -210,6 +221,7 @@ describe("launching a bare GUI Claude Agent", () => {
 			orchestratorSkill: {
 				root: charters,
 				skillFile: join(charters, "SKILL.md"),
+				cli: join(charters, "devhub"),
 				charterDirectory: charters,
 			},
 		});
@@ -297,24 +309,36 @@ describe("an Agent whose profile names secrets", () => {
 			new Map(),
 			presentation,
 			undefined,
-			new Map([["OPENAI_API_KEY", "openai-key"]]),
+			new Map([["OPENAI_API_KEY", "devhub://local/openai-key"]]),
 		);
 	const VALUE = "sk-never-in-a-command";
-	let store: string;
-	beforeEach(() => {
-		store = makeTempDir("devhub-secrets-");
-		writeFileSync(join(store, "openai-key"), `${VALUE}\n`, { mode: 0o600 });
-		installSecretStore({
-			label: "file",
-			locate: (name) => ({ kind: "file", path: join(store, name) }),
-			get: () => Promise.resolve(VALUE),
+	const resolverOf = (value: string | undefined) =>
+		new SecretResolver({
+			store: {
+				label: "file",
+				get: () => Promise.resolve(value),
+				has: () => Promise.resolve(value !== undefined),
+			},
+			// No `op` here: 1Password is refused as missing, never run.
+			op: new OpSource({
+				program: () =>
+					Promise.resolve({
+						kind: "unavailable",
+						configured: "op",
+						lookup: { kind: "path", directories: [] },
+					}),
+			}),
+			rememberUntilQuit: () => [],
 		});
+	const placed = `${HOME}/.devhub/secrets/${AGENT}.OPENAI_API_KEY`;
+	beforeEach(() => {
+		installSecretResolver(resolverOf(VALUE));
 	});
 	afterEach(() => {
-		installSecretStore(undefined);
+		installSecretResolver(undefined);
 	});
 
-	it("starts a codex tui Agent with where each is, never a value", async () => {
+	it("starts a codex tui Agent with where each was placed for it, never a value", async () => {
 		const { adapter, spawn } = wired();
 		const result = await adapter.launch(
 			WORKSPACE,
@@ -327,9 +351,7 @@ describe("an Agent whose profile names secrets", () => {
 		expect(result).toEqual({ kind: "started" });
 		const command = (spawn.mock.calls[0] as unknown as [PtySpec])[0].command;
 		expect(command).toMatchObject({
-			secrets: {
-				OPENAI_API_KEY: { kind: "file", path: join(store, "openai-key") },
-			},
+			secrets: { OPENAI_API_KEY: placed },
 		});
 		expect(JSON.stringify(command)).not.toContain(VALUE);
 	});
@@ -349,19 +371,13 @@ describe("an Agent whose profile names secrets", () => {
 			.command as {
 			readonly env: Readonly<Record<string, string>>;
 		};
-		expect(command.env.DEVHUB_SECRET_READER).toContain(
-			join(store, "openai-key"),
-		);
+		expect(command.env.DEVHUB_SECRET_READER).toContain(placed);
 		expect(command.env.DEVHUB_SECRET_READER).toContain("OPENAI_API_KEY");
 		expect(JSON.stringify(command)).not.toContain(VALUE);
 	});
 
-	it("is not started when one cannot be read where the store keeps it", async () => {
-		installSecretStore({
-			label: "file",
-			locate: (name) => ({ kind: "file", path: join(store, `absent-${name}`) }),
-			get: () => Promise.resolve(undefined),
-		});
+	it("is not started when one is not in the store, saying which and how to put it in", async () => {
+		installSecretResolver(resolverOf(undefined));
 		const { adapter, spawn } = wired();
 		const result = await adapter.launch(
 			WORKSPACE,
@@ -373,13 +389,13 @@ describe("an Agent whose profile names secrets", () => {
 		);
 		expect(result).toMatchObject({ kind: "failed" });
 		expect(JSON.stringify(result)).toContain(
-			"から OPENAI_API_KEY を読めなかったため",
+			"devhub://local/openai-key は DevHub の保存先 (file) にないため",
 		);
 		expect(spawn).not.toHaveBeenCalled();
 	});
 
-	it("is not started without them where there is no store", async () => {
-		installSecretStore(undefined);
+	it("is not started without them before DevHub can resolve them", async () => {
+		installSecretResolver(undefined);
 		const { adapter, spawn } = wired();
 		const result = await adapter.launch(
 			WORKSPACE,
@@ -390,7 +406,9 @@ describe("an Agent whose profile names secrets", () => {
 			"Keyed 1",
 		);
 		expect(result).toMatchObject({ kind: "failed" });
-		expect(JSON.stringify(result)).toContain("シークレットストアがありません");
+		expect(JSON.stringify(result)).toContain(
+			"シークレットを読む仕組みがまだ用意されていない",
+		);
 		expect(spawn).not.toHaveBeenCalled();
 	});
 
@@ -662,6 +680,7 @@ describe("restarting a terminal Agent", () => {
 		const skill: OrchestratorLaunchSkill = {
 			root: charters,
 			skillFile: join(charters, "SKILL.md"),
+			cli: join(charters, "devhub"),
 			charterDirectory: charters,
 		};
 		const setup = wired(undefined, { orchestratorSkill: skill });

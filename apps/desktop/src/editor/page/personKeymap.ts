@@ -53,6 +53,19 @@ export function setPersonBindings(wire: EditorKeybindingsWire): void {
   for (const listener of listeners) listener();
 }
 
+/**
+ * Back to what a page holds before main has sent its bindings: DevHub's
+ * defaults for this platform. For a test that set its own table, which
+ * would otherwise stay for the files run after it in the same worker.
+ */
+export function forgetPersonBindings(): void {
+  person = [];
+  taken = [];
+  places = undefined;
+  generation++;
+  for (const listener of listeners) listener();
+}
+
 /** One binding of a page place's table: keys to a `<place>:<id>` command. */
 export interface PlaceBinding {
   readonly keys: readonly Key[];

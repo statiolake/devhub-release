@@ -4,22 +4,19 @@ import {
 	KeyProbe,
 	type ApiKeySource,
 } from "./apiKeySource.js";
+import { secretRef } from "../../model/secretRef.js";
 import { ApiSpend } from "./apiSpend.js";
 import { apiUsageLine } from "./apiUsageLine.js";
 
 const NOW = Date.UTC(2026, 10, 21, 12);
-const SOURCE: ApiKeySource = { kind: "keychain", service: "anthropic-api-key" };
+const SOURCE: ApiKeySource = secretRef("devhub://local/anthropic-api-key");
 
 /** A store whose key comes and goes, as `secrets set|delete` makes it. */
 function store() {
 	const state = { key: undefined as string | undefined, now: NOW };
 	const changed = { count: 0 };
 	const probe = new KeyProbe(
-		{
-			keychainHas: () => state.key !== undefined,
-			fileStat: () => undefined,
-			environment: {},
-		},
+		() => state.key !== undefined,
 		() => state.now,
 		() => {
 			changed.count += 1;
@@ -34,7 +31,7 @@ function store() {
 		apiUsageLine({
 			apiSwitch: true,
 			keyRegistered: probe.readable(SOURCE),
-			apiKeySecret: "anthropic-api-key",
+			apiKey: SOURCE.uri,
 			limitUsd: 100,
 			credit: spend.current(),
 			platform: "darwin",
@@ -76,21 +73,17 @@ describe("a key stored or deleted is seen at once", () => {
 	});
 });
 
-describe("a Keychain answer that comes later never holds main up", () => {
+describe("a store answer that comes later never holds main up", () => {
 	it("says the previous answer until it comes, asks once at a time, and says when it changed", async () => {
 		let asked = 0;
 		let answer = (_: boolean) => undefined as void;
 		let changed = 0;
 		const probe = new KeyProbe(
-			{
-				keychainHas: () => {
-					asked += 1;
-					return new Promise<boolean>((resolve) => {
-						answer = resolve;
-					});
-				},
-				fileStat: () => undefined,
-				environment: {},
+			() => {
+				asked += 1;
+				return new Promise<boolean>((resolve) => {
+					answer = resolve;
+				});
 			},
 			() => NOW,
 			() => {

@@ -81,9 +81,6 @@ from build_whisper import (  # noqa: E402
 	install_problems as whisper_install_problems,
 )
 from product_metadata import (  # noqa: E402
-	PRODUCT,
-	bundled_tools_release,
-	bundles_openssh,
 	devhub_commit,
 	devhub_version,
 	packaged_product,
@@ -134,16 +131,8 @@ def check_inputs() -> None:
 		DESKTOP_DIR / "out" / "bash" / "bin" / "bash",
 		DESKTOP_DIR / "out" / "rg" / "rg",
 		DESKTOP_DIR / "out" / "tmux" / "bin" / "tmux",
-		# Only from the tools release that holds it (`bundles_openssh`): a
-		# build of an earlier one ships none, and its SSH Workspaces say why.
-		*(
-			(
-				DESKTOP_DIR / "out" / "openssh" / "bin" / "ssh",
-				DESKTOP_DIR / "out" / "openssh" / "libexec" / "ssh-pkcs11-helper",
-			)
-			if bundles_openssh(PRODUCT)
-			else ()
-		),
+		DESKTOP_DIR / "out" / "openssh" / "bin" / "ssh",
+		DESKTOP_DIR / "out" / "openssh" / "libexec" / "ssh-pkcs11-helper",
 		DESKTOP_DIR / "out" / "cli" / "SHA256SUMS",
 		DESKTOP_DIR / "out" / "extension-host" / "host.js",
 		DESKTOP_DIR / "out" / "ui-runner" / "worker.js",
@@ -485,9 +474,6 @@ def sign_openssh(app: Path) -> None:
 	after signing is killed at its first `-V`, which DevHub reports as its ssh
 	not starting (`main/runtime/sshClient.ts`)."""
 	directory = app / "Contents" / "Resources" / "app" / "out" / "openssh"
-	if not bundles_openssh(PRODUCT):
-		print(f"    none: tools-{bundled_tools_release(PRODUCT)} has no OpenSSH; SSH Workspaces refuse to run")
-		return
 	for program in (directory / "bin" / "ssh", directory / "libexec" / "ssh-pkcs11-helper"):
 		run(["codesign", "--force", "--sign", "-", str(program)])
 	print(f"    {directory_size(directory) / 1e6:.1f} MB")
@@ -561,17 +547,6 @@ def main() -> int:
 
 	step("inputs")
 	check_inputs()
-	# A bundle people download carries the published tools release, never a
-	# local build of it (`DEVHUB_TOOLS_DIR`, for testing a tools change, or
-	# the build from source `fetch-binaries.mjs` falls back to when no
-	# release gave the tools).
-	manifest = json.loads((DESKTOP_DIR / "out" / "host-tools" / "manifest.json").read_text())
-	if "localTools" in manifest:
-		fail(
-			f"out/host-tools holds a local tools build ({manifest['localTools']}), not a published release\n"
-			"       publish the tools release (tools.yml, docs/release-mirror.md), and rebuild without\n"
-			"       DEVHUB_TOOLS_DIR: pnpm run build:packages"
-		)
 	version = devhub_version()
 	print(f"    DevHub {version}")
 

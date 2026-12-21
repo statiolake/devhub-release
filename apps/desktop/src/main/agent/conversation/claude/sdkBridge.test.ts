@@ -4,10 +4,19 @@
  */
 
 import { EventEmitter } from "node:events";
+import {
+	existsSync,
+	mkdirSync,
+	mkdtempSync,
+	rmSync,
+	writeFileSync,
+} from "node:fs";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { BARE_INSTRUCTIONS } from "../bare.js";
 import { guiAgentCli } from "../hostCommand.js";
-import { GUI_AGENT_INSTRUCTIONS } from "../linkInstructions.js";
+import { guiAgentInstructions } from "../linkInstructions.js";
 import {
 	runSdkBridge,
 	unsupportedOnSdk,
@@ -438,7 +447,7 @@ describe("a bare profile on the SDK backend", () => {
 		expect(options.additionalDirectories).toBeUndefined();
 		expect(options.plugins).toBeUndefined();
 		expect(JSON.stringify(options)).not.toContain(
-			GUI_AGENT_INSTRUCTIONS.slice(0, 40),
+			guiAgentInstructions(undefined).slice(0, 40),
 		);
 	});
 
@@ -505,7 +514,7 @@ describe("the API key goes into the SDK's env option only", () => {
 			{
 				electron: "/App/DevHub",
 				script: "/App/out/main/agent/conversation/claude/sdkBridgeMain.js",
-				key: { kind: "keychain", service: "devhub.anthropic-api-key" },
+				keyFile: "/home/user/.devhub/secrets/a1.ANTHROPIC_API_KEY",
 			},
 		);
 		expect(command.file).toBe("/bin/sh");
@@ -513,8 +522,8 @@ describe("the API key goes into the SDK's env option only", () => {
 			"devhub-agent-sdk",
 			"/App/DevHub",
 			"/App/out/main/agent/conversation/claude/sdkBridgeMain.js",
-			"keychain",
-			"devhub.anthropic-api-key",
+			"file",
+			"/home/user/.devhub/secrets/a1.ANTHROPIC_API_KEY",
 			"claude",
 			"",
 			"--resume",
@@ -522,10 +531,14 @@ describe("the API key goes into the SDK's env option only", () => {
 		]);
 		expect(JSON.stringify(command)).not.toContain(KEY);
 		expect(command.env).toEqual({});
-		expect(bridgeArgv(["--devhub-api-key", "env", "K", "--", "-p"])).toEqual({
-			place: { kind: "env", name: "K" },
+		expect(bridgeArgv(["--devhub-api-key", "file", "/k", "--", "-p"])).toEqual({
+			place: { kind: "file", path: "/k" },
 			cli: ["-p"],
 		});
+		// Nothing but a file the key was placed in: no variable, no Keychain.
+		expect(() =>
+			bridgeArgv(["--devhub-api-key", "env", "K", "--", "-p"]),
+		).toThrow(/env is not a place an API key is handed over in/u);
 	});
 
 	it("is not in a line the bridge prints or a complaint it makes", async () => {
@@ -543,13 +556,24 @@ describe("the API key goes into the SDK's env option only", () => {
 		expect(b.fake.options().env.ANTHROPIC_API_KEY).toBe(KEY);
 	});
 
-	it("is read from the place named, and a place with none is refused without a key", async () => {
-		expect(
-			await readApiKey({ kind: "env", name: "K" }, { K: `${KEY}\n` }),
-		).toBe(KEY);
-		await expect(readApiKey({ kind: "env", name: "K" }, {})).rejects.toThrow(
-			/no API key could be read from env K/u,
+	it("is read from the file placed for it, which is gone once read, and a file with none is refused without a key", async () => {
+		// The gitignored scratch root; never the OS temp directory.
+		const root = fileURLToPath(
+			new URL("../../../../../../../.spike/", import.meta.url),
 		);
+		mkdirSync(root, { recursive: true });
+		const directory = mkdtempSync(join(root, "sdk-key-"));
+		try {
+			const path = join(directory, "a1.ANTHROPIC_API_KEY");
+			writeFileSync(path, `${KEY}\n`, { mode: 0o600 });
+			expect(await readApiKey({ kind: "file", path })).toBe(KEY);
+			expect(existsSync(path)).toBe(false);
+			await expect(readApiKey({ kind: "file", path })).rejects.toThrow(
+				/no API key could be read from the file/u,
+			);
+		} finally {
+			rmSync(directory, { recursive: true, force: true });
+		}
 	});
 });
 
@@ -558,8 +582,8 @@ describe("the bridge without a key", () => {
 		expect(
 			bridgeArgv([
 				"--devhub-api-key",
-				"keychain",
-				"devhub.k",
+				"file",
+				"/k",
 				"--devhub-cli",
 				"/bin/claude",
 				"--devhub-fallback",
@@ -569,15 +593,15 @@ describe("the bridge without a key", () => {
 				"s1",
 			]),
 		).toEqual({
-			place: { kind: "keychain", service: "devhub.k" },
+			place: { kind: "file", path: "/k" },
 			cli: ["--resume", "s1"],
 			program: "/bin/claude",
 			fallback: "/u/claude-backend-fallback/a1",
 		});
 	});
-	it("takes a key it cannot read (none, a denied Keychain prompt) as no key", async () => {
+	it("takes a key it cannot read (no file, an empty one) as no key", async () => {
 		await expect(
-			readApiKey({ kind: "env", name: "K" }, {}),
+			readApiKey({ kind: "file", path: "/nonexistent/devhub-key" }),
 		).rejects.toBeInstanceOf(NoApiKey);
 	});
 	it("runs the CLI on the same session instead, and leaves the fallback file for main", async () => {

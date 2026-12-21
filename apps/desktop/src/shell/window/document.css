@@ -4,11 +4,13 @@
  * Paint order, back to front: the shell region's ground (in the flow), the
  * browsers' pages' stills (`#browser-stills`, positioned), then every other
  * region (positioned, after the layer in the document). The browsers' live
- * pages are native views over all of it (`main/browser/tabViews.ts`). No region makes a stacking
- * context — no z-index, isolation, transform, contain, opacity or filter
- * here — so a popover, a menu or a divider in one region sits in the
- * document's one stacking order (`tokens.css`, `--z-*`) and is drawn over
- * every region after it. `window/stacking.test.ts` holds this file to that.
+ * pages are native views over all of it (`main/browser/tabViews.ts`). No region but the
+ * Sidebar makes a stacking context — no z-index, isolation, transform,
+ * contain, opacity or filter here — so a popover, a menu or a divider in
+ * one region sits in the document's one stacking order (`tokens.css`,
+ * `--z-*`), at its owner's layer, and is drawn over every region after it.
+ * The Sidebar is its own layer, over the panes and the status bar.
+ * `window/stacking.test.ts` holds this file to that.
  *
  * What may be over a shown page, and take its pointer: only a control the
  * person can see and means to use (a browser pane's chrome, a tree's strip,
@@ -88,8 +90,17 @@ body,
 }
 
 /* The Sidebar's resize handle is the gap past its trailing edge
-   (`shell.css`, `.sidebar-resize-handle`), outside the region's box. */
+   (`shell.css`, `.sidebar-resize-handle`), outside the region's box.
+
+   The Sidebar layer (`tokens.css`): over every pane and the status bar,
+   docked or floating, with everything it draws. The one region that makes
+   a stacking context, so what is in it (its hover-expanded card, a menu of
+   its own) is in its layer, under only the window's sheet, toasts and
+   tooltip. It floats but is a region, never moved into the float layer
+   (`window/floats.ts`): the pages are stills while it is lifted over them
+   (`ShellDocument.tsx`). */
 .region[data-region="sidebar"] {
+  z-index: var(--z-sidebar);
   overflow: visible;
 }
 
@@ -115,15 +126,6 @@ body,
   -webkit-app-region: no-drag;
 }
 
-/* The floating Sidebar, over the content beside it. The one region that
-   makes a stacking context, and only while it floats: under a sheet, a
-   toast and a tooltip, which are tiers above `--z-sidebar`. It floats but
-   is a region, never moved into the float layer (`window/floats.ts`): the
-   pages are stills while it is lifted (`ShellDocument.tsx`). */
-.region[data-lifted] {
-  z-index: var(--z-sidebar);
-}
-
 /* A Workspace's tree lies over every page its panes show, a browser
    pane's region over its own, and a Workspace's Editor over its tree (its
    windows are drawn in their places' slots, and what floats over them in
@@ -144,9 +146,10 @@ body,
 
 /* The browsers' pages are native views of main's over the whole document
    (`main/browser/tabViews.ts`), each laid over its pane's page slot. While
-   anything floats (`window/floats.ts`), every page is shown as a still of
-   itself here instead (`pageHost/browserPlaces.ts`), under every region,
-   taking no input. */
+   anything floats (`window/floats.ts`), every page is covered: its view is
+   hidden, and its place here, under every region and taking no input, is a
+   plain surface of the page's canvas with its still in it once drawn
+   (`pageHost/browserPlaces.ts`). */
 #browser-stills {
   position: absolute;
   inset: 0;
@@ -158,7 +161,14 @@ body,
   display: block;
   /* The web content is clipped to the card's lower corners. */
   border-radius: 0 0 var(--radius-large) var(--radius-large);
+  overflow: hidden;
   background: var(--browser-canvas);
+}
+
+#browser-stills > .browser-still > img {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 
 /* The diagrams frame (`conversation/mermaid.ts`): laid out, so Mermaid can

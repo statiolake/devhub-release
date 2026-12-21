@@ -120,6 +120,7 @@ export function EndedConversation({
       cancelLimitResume: () => ended(name),
       interrupt: () => ended(name),
       stopTask: () => ended(name),
+      goal: () => ended(name),
       runInBackground: () => ended(name),
       answer: () => ended(name),
       setSetting: () => ended(name),

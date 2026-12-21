@@ -533,7 +533,7 @@ describe.each([
 			`machine@${machinePlace} clipboard.read clipboard.read() done`,
 		);
 		expect(text).toContain("exited with code 3");
-		expect(text).toContain("the token is ‹redacted›");
+		expect(text).toContain("the token is ●●●● (10 文字)");
 		expect(text).not.toContain("SECRET-123");
 		expect(text).not.toContain("clipboard text");
 		expect(broker.logLines(REPOSITORY)).toEqual(lines);

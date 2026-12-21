@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { secretRef, type DevhubRef } from "../../model/secretRef.js";
 import {
 	announceSnapshotKeys,
 	heldSource,
@@ -37,7 +38,7 @@ describe("what a start says of the keys it found in snapshots", () => {
 			name,
 			machine: "local" as const,
 			given: ["env OPENAI_API_KEY"],
-			names: [`agent-${agentId}.openai_api_key`],
+			names: [`devhub://local/agent-${agentId}.openai_api_key`],
 			unread: [],
 		});
 		announceSnapshotKeys(
@@ -92,14 +93,16 @@ describe("what a start says of the keys it found in snapshots", () => {
 
 describe("the store's snapshot names, swept", () => {
 	it("removes the ones nothing names, and stands one notice per argument's key nothing reads until it goes", async () => {
+		const L = "devhub://local/";
 		const names = new Set([
-			`agent-${ONE}.openai_api_key`,
-			`agent-${TWO}.arg-token`,
-			"anthropic-api-key",
+			`${L}agent-${ONE}.openai_api_key`,
+			`${L}agent-${TWO}.arg-token`,
+			`${L}anthropic-api-key`,
 		]);
 		const store = {
-			list: async () => [...names].sort(),
-			delete: async (name: string) => names.delete(name),
+			list: async () =>
+				[...names].sort().map((uri) => secretRef(uri) as DevhubRef),
+			delete: async (ref: DevhubRef) => names.delete(ref.uri),
 		};
 		const sink = new Sink();
 		const shown = await sweepSnapshotSecrets(
@@ -110,17 +113,17 @@ describe("the store's snapshot names, swept", () => {
 			new Set(),
 		);
 		expect([...names].sort()).toEqual([
-			`agent-${TWO}.arg-token`,
-			"anthropic-api-key",
+			`${L}agent-${TWO}.arg-token`,
+			`${L}anthropic-api-key`,
 		]);
-		expect([...shown]).toEqual([`agent-${TWO}.arg-token`]);
+		expect([...shown]).toEqual([`${L}agent-${TWO}.arg-token`]);
 		expect([...sink.conditions.keys()]).toEqual([
-			unreadSource(`agent-${TWO}.arg-token`),
+			unreadSource(`${L}agent-${TWO}.arg-token`),
 		]);
-		expect(sink.logs[0]![1]).toContain(`agent-${ONE}.openai_api_key`);
+		expect(sink.logs[0]![1]).toContain(`${L}agent-${ONE}.openai_api_key`);
 
 		// The person deletes it: its notice goes.
-		names.delete(`agent-${TWO}.arg-token`);
+		names.delete(`${L}agent-${TWO}.arg-token`);
 		await sweepSnapshotSecrets(store, freshState(), [], sink, shown);
 		expect(sink.conditions.size).toBe(0);
 	});

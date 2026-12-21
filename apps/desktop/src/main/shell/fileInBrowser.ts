@@ -21,6 +21,7 @@
  */
 
 import { realpath, stat } from "node:fs/promises";
+import { privacyRefusals } from "./privacyRefusals.js";
 import { isAbsolute } from "node:path";
 import { pathToFileURL } from "node:url";
 import {
@@ -131,7 +132,9 @@ export async function localKindOf(
 	try {
 		const found = await stat(path);
 		return found.isDirectory() ? "directory" : "file";
-	} catch {
+	} catch (error: unknown) {
+		// One macOS refuses is said besides (`privacyRefusals.ts`).
+		privacyRefusals.saw("browser_file", error, path);
 		return "none";
 	}
 }

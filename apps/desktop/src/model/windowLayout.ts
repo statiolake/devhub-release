@@ -797,11 +797,12 @@ function agentsVisible(state: LayoutState): boolean {
  * would have, or the content area's — and kept, hidden, while its Workspace
  * lives, so coming back to it is a move rather than a reflow.
  *
- * The floating Sidebar (`state.sidebar.overlay`) is drawn over the content by
- * its tier (`--z-sidebar`), not by moving in this list. Everything else
- * DevHub draws over the content — a popover, a menu, a sheet, the notices,
- * the tooltip — is above every region by the document's stacking order
- * (`--z-*`, `tokens.css`), not by this list.
+ * The Sidebar, floating (`state.sidebar.overlay`) or docked, is drawn over
+ * the content by its layer (`--z-sidebar`), not by moving in this list.
+ * Everything else DevHub draws over the content — a pane's popover or menu,
+ * the status bar and its card, a sheet, the notices, the tooltip — is placed
+ * by the document's stacking order (`--z-*`, `tokens.css`), in the layer of
+ * what opened it, not by this list.
  */
 export function windowRegions(input: LayoutInput): readonly LayoutChild[] {
   const { windowSize, state } = input;

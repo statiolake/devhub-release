@@ -11,10 +11,15 @@
  * Settings window, not a terminal or an Agent — and `runningSettings.guard.test.ts`
  * keeps it that way.
  *
- * `config` is always a `Config`. A file that cannot be used never leaves a
- * hole for a feature to fall into: at launch DevHub runs on the defaults, and
- * after that on the last settings it accepted, which is exactly what the one
- * notice about it says. That notice is the refusal's only consequence.
+ * `config` is always a `Config`. An entry of the file DevHub cannot use (a
+ * misspelt key, a value it does not take) costs that entry alone: the rest
+ * of the file is what DevHub runs on, and the one notice names each entry
+ * left out and why (`readConfig`). A file that cannot be read at all (not
+ * TOML) never leaves a hole for a feature to fall into: at launch DevHub runs
+ * on the defaults, and after that on the last settings it accepted, which is
+ * exactly what the one notice about it says. Neither is ever written back:
+ * the file stays as the person wrote it (`ConfigStore.save` refuses to write
+ * over entries it left out).
  *
  * There used to be more. The launch left the config `undefined`, and every
  * consumer decided for itself what no settings meant: the Agents' usage-limit
@@ -52,7 +57,7 @@ import {
 	profileLocations,
 	type ProfileLocations,
 } from "../../model/profile.js";
-import { settingsRefused } from "../../model/wire.js";
+import { settingsLeftOut, settingsRefused } from "../../model/wire.js";
 import { USER_SETTINGS } from "../../model/workspaceSettings.js";
 import { seedProfileSettings } from "../profileSeed.js";
 
@@ -65,8 +70,9 @@ export interface SettingsListener {
 	 */
 	readonly accepted?: (config: Config, from: "file" | "settings") => void;
 	/**
-	 * The file was edited into something DevHub cannot use. Said once per
-	 * refusal; what DevHub runs on has not changed.
+	 * The file was edited into something DevHub cannot use, whole (what DevHub
+	 * runs on has not changed) or in part (entries left out of what was
+	 * accepted, said after `accepted`). Said once per refusal.
 	 */
 	readonly refused?: (notice: AppErrorWire) => void;
 }
@@ -82,29 +88,33 @@ export class RunningSettings implements SettingsReader {
 	#setAside: SetAsideProfile | undefined;
 	/** Whether `#config` came from the file, rather than being the defaults. */
 	#fromFile: boolean;
-	/** The notice the launch raised, if it could not use the file. */
+	/** The notice the launch raised, if it could not use the file, or all of it. */
 	readonly #launchRefusal: AppErrorWire | undefined;
 	/** The last refusal said, so a file that stays broken is said once. */
 	#lastRefusal: string | undefined;
+	/** Whether that refusal is of the whole file (rather than of entries of the file in use). */
+	#wholeRefused: boolean;
 	readonly #listeners = new Set<SettingsListener>();
 
 	private constructor(
 		private readonly store: ConfigStore,
 		private readonly profile: ProfileLocations,
 		loaded:
-			| { readonly kind: "loaded"; readonly config: Config }
+			| { readonly kind: "loaded"; readonly loaded: LoadedConfig }
 			| { readonly kind: "refused"; readonly diagnostic: ConfigDiagnostic },
 	) {
 		if (loaded.kind === "loaded") {
-			this.#use(withProfileRuntimes(loaded.config, profile).config);
+			this.#use(withProfileRuntimes(loaded.loaded.config, profile).config);
 			this.#fromFile = true;
-			this.#launchRefusal = undefined;
+			this.#wholeRefused = false;
+			this.#launchRefusal = this.#leftOutNotice(loaded.loaded.problems);
 		} else {
 			this.#use(withProfileRuntimes(defaultConfig(), profile).config);
 			this.#fromFile = false;
+			this.#wholeRefused = true;
 			this.#launchRefusal = this.#notice(loaded.diagnostic);
-			this.#lastRefusal = this.#launchRefusal.detail ?? undefined;
 		}
+		this.#lastRefusal = this.#launchRefusal?.detail ?? undefined;
 	}
 
 	/**
@@ -143,9 +153,9 @@ export class RunningSettings implements SettingsReader {
 				`[devhub] settings: ${path}: ${retiredConfigFileText(basename(path))}`,
 			);
 		try {
-			const loaded = (await store.load()).config;
+			const loaded = await store.load();
 			const overridden = withProfileRuntimes(
-				loaded,
+				loaded.config,
 				profile,
 			).overriddenSocketName;
 			if (overridden !== undefined) {
@@ -155,7 +165,7 @@ export class RunningSettings implements SettingsReader {
 			}
 			return new RunningSettings(store, profile, {
 				kind: "loaded",
-				config: loaded,
+				loaded,
 			});
 		} catch (error) {
 			// Said here too, because a person who cannot open Settings still has
@@ -213,14 +223,18 @@ export class RunningSettings implements SettingsReader {
 		);
 	}
 
-	/** Why this run started on the defaults, when it did. */
+	/**
+	 * Why this run started on the defaults, when it did; or which entries of
+	 * the file it started without, when there were any.
+	 */
 	get launchRefusal(): AppErrorWire | undefined {
 		return this.#launchRefusal;
 	}
 
 	/**
-	 * The refusal that stands now, if the file is refused: its sentence
-	 * (the file, the key, the reason, and what DevHub runs on instead).
+	 * The refusal that stands now, if the file is refused, whole or in part:
+	 * its sentence (the file, each key, the reason, and what DevHub runs on
+	 * instead).
 	 * Level-triggered: what a view of the settings' effects says while it
 	 * holds, beside the one notice.
 	 */
@@ -261,15 +275,16 @@ export class RunningSettings implements SettingsReader {
 			return;
 		}
 		if (outcome.kind === "applied") {
-			this.#accept(outcome.loaded.config, "file");
+			this.#accept(outcome.loaded, "file");
 			return;
 		}
-		// Put back as it was last accepted while a refusal stood: nothing new
-		// to run on, but the refusal no longer holds, and is over as a fixed
-		// file's is (the next breakage is said again).
+		// Put back as it was last accepted while a refusal of the whole file
+		// stood: nothing new to run on, but that refusal no longer holds, and
+		// is over as a fixed file's is (the next breakage is said again).
+		// Entries those bytes leave out still are (`#accept`).
 		const current = this.store.current();
-		if (this.#lastRefusal !== undefined && current !== undefined)
-			this.#accept(current.config, "file");
+		if (this.#wholeRefused && current !== undefined)
+			this.#accept(current, "file");
 	}
 
 	// The Settings window is the file's editor. What follows is what it edits
@@ -290,15 +305,28 @@ export class RunningSettings implements SettingsReader {
 		return loaded;
 	}
 
-	/** What is wrong with the file now, if anything is. */
+	/** What is wrong with the file now, if it does not read at all. */
 	diagnostic(): ConfigDiagnostic | undefined {
 		return this.store.lastDiagnostic();
+	}
+
+	/** The entries of the file DevHub runs without, each with its key and why. */
+	leftOut(): readonly ConfigDiagnostic[] {
+		return this.store.current()?.problems ?? [];
+	}
+
+	/**
+	 * Refuse, as `save` would, while the file is not read whole: for what
+	 * acts before it saves.
+	 */
+	checkWritable(): void {
+		this.store.checkWritable();
 	}
 
 	/** Write `config` over `revision`; DevHub runs on it from now on. */
 	async save(revision: ContentRevision, config: Config): Promise<LoadedConfig> {
 		const saved = await this.store.save(revision, config);
-		this.#accept(saved.config, "settings");
+		this.#accept(saved, "settings");
 		return saved;
 	}
 
@@ -308,15 +336,25 @@ export class RunningSettings implements SettingsReader {
 		keys: readonly ConfigScopeKey[],
 	): Promise<LoadedConfig> {
 		const saved = await this.store.resetScope(revision, keys);
-		this.#accept(saved.config, "settings");
+		this.#accept(saved, "settings");
 		return saved;
 	}
 
-	#accept(accepted: Config, from: "file" | "settings"): void {
-		this.#use(withProfileRuntimes(accepted, this.profile).config);
+	/**
+	 * Run on `accepted` from now on; and say the entries of it left out, if
+	 * any, unless that is what is said already (`refusal` stands through
+	 * `accepted`, so a subscriber keeps a notice that still holds).
+	 */
+	#accept(accepted: LoadedConfig, from: "file" | "settings"): void {
+		const before = this.#lastRefusal;
+		const leftOut = this.#leftOutNotice(accepted.problems);
+		this.#use(withProfileRuntimes(accepted.config, this.profile).config);
 		this.#fromFile = true;
-		this.#lastRefusal = undefined;
+		this.#wholeRefused = false;
+		this.#lastRefusal = leftOut?.detail ?? undefined;
 		this.#tell((listener) => listener.accepted?.(this.#config, from));
+		if (leftOut !== undefined && leftOut.detail !== before)
+			this.#tell((listener) => listener.refused?.(leftOut));
 	}
 
 	#refuse(diagnostic: ConfigDiagnostic): void {
@@ -325,7 +363,17 @@ export class RunningSettings implements SettingsReader {
 		// broken is the same refusal each time: it is said once.
 		if (notice.detail === this.#lastRefusal) return;
 		this.#lastRefusal = notice.detail ?? undefined;
+		this.#wholeRefused = true;
 		this.#tell((listener) => listener.refused?.(notice));
+	}
+
+	/** The one notice of the entries left out of the settings in use; none: none was. */
+	#leftOutNotice(
+		problems: readonly ConfigDiagnostic[],
+	): AppErrorWire | undefined {
+		return problems.length === 0
+			? undefined
+			: settingsLeftOut(this.store.paths.file, problems);
 	}
 
 	/**

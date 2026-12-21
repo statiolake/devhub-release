@@ -47,7 +47,10 @@ import {
 } from "../../model/layoutTree";
 import { StatusPage, useStatusItems } from "../statusBar/registry";
 import { dropPageProps } from "../pageDrops/registry";
-import { useAgentAccessItems } from "../statusBar/agentAccess";
+import {
+  useAgentGrantsItems,
+  useTerminalAccessItems,
+} from "../statusBar/agentAccess";
 import { BroadcastGlyph, PageKindGlyph } from "./PaneHandle";
 import type { PageKind } from "../../model/layoutTree";
 import { Failure } from "../components/shell/SurfaceState";
@@ -276,6 +279,9 @@ function HeldAgent({
   readonly presentation: AgentPresentationWire;
 }) {
   const holds = useMemo(() => [agentId], [agentId]);
+  // What this Agent may do with its Workspace's browser: its own grants,
+  // on its page whichever presentation it has (`statusBar/agentAccess.tsx`).
+  useStatusItems("agent-access", useAgentGrantsItems(agentId, 2));
   return (
     <AgentPane
       activeKey={visible ? `agent:${agentId}` : undefined}
@@ -417,7 +423,7 @@ function TerminalStatus({
   readonly broadcast: boolean;
   readonly stop: () => void;
 }) {
-  const access = useAgentAccessItems(workspaceId, ["terminal"], 1);
+  const access = useTerminalAccessItems(workspaceId, 1);
   useStatusItems("terminal", [
     ...access,
     {

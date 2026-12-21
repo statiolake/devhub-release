@@ -4,7 +4,6 @@
 	"applicationName": "devhub",
 	"homepage": "https://github.com/statiolake/devhub-release",
 	"serverDataFolderName": ".devhub-server",
-	"toolsVersion": "5",
 	"tmuxVersion": "3.7c+devhub.1",
 	"bashVersion": "5.3.20",
 	"opensshVersion": "10.6p2",

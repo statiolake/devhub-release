@@ -33,6 +33,17 @@
  * reading here goes by the status the agent had before it (`workStatus`).
  */
 
+import {
+	hasVisual,
+	pointReferences,
+	sharedNames,
+	sharedPictureNamesRefusal,
+	unplacedPicturesRefusal,
+	unreferencedAttachments,
+	withoutPictureReference,
+	type VisualRule,
+} from "../../model/escalationVisuals.js";
+import { noVisualRefusal } from "./escalationRefusals.js";
 import { PRIMARY_MEMBER } from "../../model/primaryMember.js";
 import { CardGoneError } from "./cardGone.js";
 import { createHash } from "node:crypto";
@@ -132,6 +143,8 @@ import {
 	ownScreeningRefusal,
 	isOpen,
 	kindOptions,
+	optionsProblem,
+	problemsText,
 	APPROVE_YES,
 	DONE_YES,
 	isPending,
@@ -276,7 +289,6 @@ import {
 	conditionOf,
 	standingsTold,
 	withoutFailedRungs,
-	withRung,
 	standingsNow,
 	READ_IN_FULL,
 	unsettledEvent,
@@ -324,7 +336,11 @@ import {
 	decoyKey,
 	type DecoyCounts,
 } from "../../model/decoys.js";
-import { screenerLine, type DecoyName } from "../../model/ruleCards.js";
+import {
+	CONTACT_RULE,
+	screenerLine,
+	type DecoyName,
+} from "../../model/ruleCards.js";
 import type { TellScreenVerdict } from "../cli/tell/service.js";
 import type {
 	AnswerOutcome,
@@ -337,6 +353,7 @@ import {
 	BROWSER_HANDOVER_CONDITION,
 	browserHandoverMarks,
 	readBrowserHandoverMarks,
+	reattachWords,
 } from "../../model/escalationRules.js";
 import { formatDevhubLink } from "../../model/devhubLink.js";
 import type { PlanNeed } from "./invariant.js";
@@ -1297,6 +1314,9 @@ export function escalationWire(one: Escalation): EscalationWire {
 		...(one.checks === undefined ? {} : { checks: one.checks }),
 		...(one.suppress === undefined ? {} : { suppress: one.suppress }),
 		...(one.screener === undefined ? {} : { screener: one.screener }),
+		...(one.noVisualAppropriate === true
+			? { noVisualAppropriate: true as const }
+			: {}),
 		createdAt: one.createdAt,
 	};
 }
@@ -2723,7 +2743,7 @@ export class OrchestratorService {
 					};
 		const each = rungs.map(
 			(rung): ToldWords | undefined | Promise<ToldWords> => {
-				if (rung.to === "master" || rung.failed === true) return undefined;
+				if (rung.failed === true) return undefined;
 				// Kept on the rung when its turn was read (a fork's
 				// conversation is closed by now): never read again.
 				if (rung.said !== undefined || rung.did !== undefined)
@@ -5093,6 +5113,8 @@ export class OrchestratorService {
 			 */
 			readonly contact?: string;
 			readonly raisedBy?: string;
+			/** The report's rule on a visual (`raise`): held to only where it raises one. */
+			readonly visual?: VisualRule;
 		},
 	): Promise<
 		| {
@@ -5157,6 +5179,7 @@ export class OrchestratorService {
 			options: kindOptions("done") ?? [],
 			...(contact === undefined ? {} : { agentId: contact }),
 			...(report.raisedBy === undefined ? {} : { raisedBy: report.raisedBy }),
+			...(report.visual === undefined ? {} : { visual: report.visual }),
 		});
 		this.ports.log?.(
 			`[task.done] %${String(id)}: done declared: draft !${String(raised.id)}, shown once its raiser stops${note === undefined ? "" : ` (${note})`}`,
@@ -5720,27 +5743,65 @@ export class OrchestratorService {
 	 * whose pill it shows, and whom the answer is for.
 	 */
 	raise(
-		request: Omit<NewEscalation, "screeningBy"> & {
+		request: Omit<NewEscalation, "screeningBy" | "noVisualAppropriate"> & {
 			/** The agent that ran it: the draft's raiser, the only one that amends it. */
 			readonly raisedBy?: string;
+			/**
+			 * An Agent's body, held to the rule that it shows
+			 * (`model/escalationVisuals.ts`): `required`, refused with no
+			 * visual; `not-appropriate`, its raiser's opt-out, recorded.
+			 * Absent: not held to it (what a caller writes for itself).
+			 */
+			readonly visual?: VisualRule;
 		},
 	): Escalation {
-		const { raisedBy, ...given } = request;
+		const { raisedBy, visual, ...given } = request;
 		const taskId = given.taskId;
+		// Every rule it breaks, said at once, so one retry is enough
+		// (statiolake/project-items#387): the visual, the step, the
+		// buttons, the contact.
+		const problems: string[] = [];
+		if (visual === "required" && !hasVisual(given.markdown))
+			problems.push(
+				noVisualRefusal(
+					given.kind === "done"
+						? `task done ${String(taskId)}`
+						: "escalation new",
+				),
+			);
 		// A step asked about names a step of its task's workflow; one that
 		// does not is refused (`#approvalStep`).
-		const step =
-			given.step === undefined
-				? undefined
-				: this.#approvalStep(taskId, given.step);
+		const step = (() => {
+			if (given.step === undefined) return undefined;
+			try {
+				return this.#approvalStep(taskId, given.step);
+			} catch (failure: unknown) {
+				if (!(failure instanceof EscalationError)) throw failure;
+				problems.push(failure.message);
+				return undefined;
+			}
+		})();
 		const { step: _given, suppress: _suppress, ...rest } = given;
 		void _given;
 		void _suppress;
 		const kind = given.kind;
-		if (kind === "approval" && step === undefined)
-			throw new EscalationError(
+		if (kind === "approval" && given.step === undefined)
+			problems.push(
 				"工程の承認には --step <工程> が要ります。工程の承認でなければ、ふつうの問いとして上げてください。",
 			);
+		// A kind with buttons of its own takes no others (`optionsProblem`).
+		const buttons = optionsProblem(kind, given.options);
+		if (buttons !== undefined) problems.push(buttons);
+		// Raised by no agent (the person's terminal, an outside program):
+		// none of the task's agents asked it, so none is required as its
+		// contact — it is the leader's, as every answer is.
+		const contact = this.#contactProblem(
+			taskId,
+			given.agentId,
+			raisedBy !== undefined,
+		);
+		if (contact !== undefined) problems.push(contact);
+		if (problems.length > 0) throw new EscalationError(problemsText(problems));
 		// A suppress_event names one of its task's pull requests, by its key.
 		const suppressed =
 			given.suppress === undefined
@@ -5761,12 +5822,10 @@ export class OrchestratorService {
 			...(suppressed?.notStanding === true ? { notStanding: true } : {}),
 			...optionalCause(this.#causeOf(raisedBy)),
 			...(checks.length === 0 ? {} : { checks }),
+			...(visual === "not-appropriate"
+				? { noVisualAppropriate: true as const }
+				: {}),
 		};
-		const agentId = asked.agentId;
-		// Raised by no agent (the person's terminal, an outside program):
-		// none of the task's agents asked it, so none is required as its
-		// contact — it is the leader's, as every answer is.
-		this.#checkContact(taskId, agentId, raisedBy !== undefined);
 		// An approval is never held for screening (`screenedKind`): it takes
 		// its premise now.
 		const premise =
@@ -6333,15 +6392,44 @@ export class OrchestratorService {
 	 */
 	editEscalation(
 		id: number,
-		change: WordsChanges & { readonly agentId?: string },
+		change: Omit<WordsChanges, "noVisualAppropriate"> & {
+			readonly agentId?: string;
+			/** A new body's rule on a visual (`raise`); absent, not held to it. */
+			readonly visual?: VisualRule;
+			/**
+			 * A new body's pictures taken in (the caller's: `--attach` and
+			 * the local images it names), once the draft is known to be
+			 * `by`'s to amend — so a refused edit writes nothing.
+			 */
+			readonly place?: (markdown: string) => string;
+		},
 		by?: string,
 	): Escalation {
 		const one = this.#store().requireEscalation(id);
 		let edited = one;
-		const { agentId: _agentId, ...words } = change;
+		const { agentId: _agentId, visual, place, ...given } = change;
 		void _agentId;
+		if (given.markdown !== undefined)
+			this.#store().requireEditableDraft(id, by);
+		const words =
+			given.markdown === undefined || place === undefined
+				? given
+				: { ...given, markdown: place(given.markdown) };
+		if (
+			words.markdown !== undefined &&
+			visual === "required" &&
+			!hasVisual(words.markdown)
+		)
+			throw new EscalationError(
+				noVisualRefusal(`escalation edit ${String(id)} --body`),
+			);
 		if (Object.keys(words).length > 0)
-			edited = this.#store().editDraft(id, by, words);
+			edited = this.#store().editDraft(id, by, {
+				...words,
+				...(words.markdown !== undefined && visual === "not-appropriate"
+					? { noVisualAppropriate: true }
+					: {}),
+			});
 		if (change.agentId !== undefined) {
 			if (!isPending(one) && !isDraft(one))
 				throw new EscalationError(
@@ -6365,31 +6453,36 @@ export class OrchestratorService {
 		agentId: string | undefined,
 		required = true,
 	): void {
+		const problem = this.#contactProblem(taskId, agentId, required);
+		if (problem !== undefined) throw new Error(problem);
+	}
+
+	/** `#checkContact`'s rule (`CONTACT_RULE`): what is wrong, or undefined. */
+	#contactProblem(
+		taskId: number,
+		agentId: string | undefined,
+		required: boolean,
+	): string | undefined {
 		const agents = this.#store().task(taskId)?.agents ?? [];
-		if (agents.length === 0) {
-			if (agentId !== undefined)
-				throw new Error(
-					`%${String(taskId)} にはエージェントがいません。--agent はタスクのエージェントを指すので、先に付けるか始めるか、--agent を外してください。`,
-				);
-			return;
-		}
-		if (agentId === undefined && !required) return;
+		if (agents.length === 0)
+			return agentId === undefined
+				? undefined
+				: `%${String(taskId)} にはエージェントがいません。--agent はタスクのエージェントを指すので、先に付けるか始めるか、--agent を外してください。`;
+		if (agentId === undefined && !required) return undefined;
 		const names = agents
 			.map((one) => `${one.agentId} (${one.name})`)
 			.join(", ");
-		if (agentId === undefined)
-			throw new Error(
-				`--agent を付けてください: この問いを出し、答えを受けるエージェントで、%${String(taskId)} の次のどれかです: ${names}。${(() => {
-					const primary = this.#store().pickAgent(taskId)?.agent;
-					return primary === undefined
-						? "タスクに主担当はいません。"
-						: `${PRIMARY_MEMBER}: ${primary.agentId}。`;
-				})()}`,
-			);
+		if (agentId === undefined) {
+			const primary = this.#store().pickAgent(taskId)?.agent;
+			return `--agent を付けてください: この問いを出し、答えを受けるエージェントで、%${String(taskId)} の次のどれかです: ${names}。${
+				primary === undefined
+					? "タスクに主担当はいません。"
+					: `${PRIMARY_MEMBER}: ${primary.agentId}。`
+			}${CONTACT_RULE}。`;
+		}
 		if (!agents.some((one) => one.agentId === agentId))
-			throw new Error(
-				`${agentId} は %${String(taskId)} のエージェントではありません。--agent には ${names} のどれかを渡してください。`,
-			);
+			return `${agentId} は %${String(taskId)} のエージェントではありません。--agent には ${names} のどれかを渡してください。`;
+		return undefined;
 	}
 
 	/**
@@ -6639,6 +6732,7 @@ export class OrchestratorService {
 		/** The person's pictures with it: kept in its folder, for the leader. */
 		pictures: readonly PictureUpload[] = [],
 	): Promise<Escalation | undefined> {
+		checkPlacedPictures(markdown, pictures);
 		const shown = this.#showAnswered(id, markdown, choice);
 		const record = async () => {
 			const heads = await this.#premiseHeads(id);
@@ -7147,14 +7241,19 @@ export class OrchestratorService {
 			outcome.kind === "accepted" ? specialOf(answered, pressed) : undefined;
 		// Whether a leader has anything to act on (`toLeader`): a special
 		// button pressed alone whose rule DevHub applied and which settles
-		// all that follows does not go (statiolake/project-items#376).
+		// all that follows does not go (statiolake/project-items#376). The
+		// pictures' places in the words are no words of their own: a button
+		// with pictures alone is still the button alone (refused below).
 		const told = toLeader(
 			answered,
 			{
 				...(answered.answer?.option === undefined
 					? {}
 					: { option: answered.answer.option }),
-				markdown: answered.answer?.markdown ?? markdown,
+				markdown: pictures.reduce(
+					(words, one) => withoutPictureReference(words, one.name),
+					answered.answer?.markdown ?? markdown,
+				),
 			},
 			effect !== undefined,
 		);
@@ -7255,7 +7354,12 @@ export class OrchestratorService {
 			...(answered.agentId === undefined ? {} : { contact: answered.agentId }),
 			answers: [
 				{
-					text: answered.answer?.markdown ?? markdown,
+					// Each picture where the words place it, pointed at its copy.
+					text: placedPictures(
+						answered.answer?.markdown ?? markdown,
+						pictures,
+						kept,
+					),
 					...(answered.answer?.option === undefined
 						? {}
 						: { option: answered.answer.option }),
@@ -8764,9 +8868,17 @@ export class OrchestratorService {
 	 */
 	#tellRaiser(one: Escalation, words: string): void {
 		if (one.origin === "devhub") return;
+		// What raising it anew takes, flags and rules, from the same facts
+		// `raise` refuses by (`reattachWords`): appended in code, so an
+		// override of the notice's text never drops it.
+		const reattach = reattachWords(
+			one,
+			this.#store().task(one.taskId)?.agents ?? [],
+		);
+		const told = reattach === "" ? words : `${words}\n${reattach}`;
 		if (one.origin === "leader")
-			this.#recordOnce(one.taskId, "report_withdrawn", words);
-		else this.#words(one.taskId, "devhub", words);
+			this.#recordOnce(one.taskId, "report_withdrawn", told);
+		else this.#words(one.taskId, "devhub", told);
 	}
 
 	/**
@@ -9143,6 +9255,13 @@ export class OrchestratorService {
 		// An answer on its way to the leader is a leader turn about its task.
 		for (const one of this.#answering.values()) leader.add(one.taskId);
 		const escalations = escalationsByTask(this.#shownEscalations());
+		// The screener reading an escalation is DevHub checking its task:
+		// 確認中, never 放置, though it is no leader turn.
+		const screened = new Set(
+			[...this.#screenerRunning].flatMap(
+				(id) => store.escalation(id)?.taskId ?? [],
+			),
+		);
 		const states = new Map<number, TaskState>();
 		const waitReason = new Map<number, WaitReason | undefined>();
 		const members = new Map<number, MemberState>();
@@ -9170,6 +9289,7 @@ export class OrchestratorService {
 					member: member.working.size > 0,
 					direct: task.agents.some((one) => one.directTalk !== undefined),
 					leader: leader.has(task.id),
+					screener: screened.has(task.id),
 					// A question asked in off is queued, not the person's to
 					// answer (the owner's decision); a permission prompt is the
 					// person's in every mode.
@@ -10888,9 +11008,10 @@ export class OrchestratorService {
 		text: string,
 		pictures: readonly PictureUpload[] = [],
 	): void {
-		const words = text.trim();
-		if (words === "" && pictures.length === 0)
+		const trimmed = text.trim();
+		if (trimmed === "" && pictures.length === 0)
 			throw new Error("指示には言葉か画像を付けてください");
+		checkPlacedPictures(trimmed, pictures);
 		const task = this.#store().task(id);
 		if (task === undefined || task.done !== undefined)
 			throw new Error(
@@ -10906,6 +11027,7 @@ export class OrchestratorService {
 			`instruction-${String(this.#now())}`,
 			pictures,
 		);
+		const words = placedPictures(trimmed, pictures, kept);
 		const to = this.#wordsRecipient(task);
 		this.#carryWords(task, to, words, kept);
 		this.observe();
@@ -12814,8 +12936,8 @@ export class OrchestratorService {
 	 * task's own bar (`instruct`).
 	 * - `retry` 「再試行」: closed, and what it says failed is done again
 	 *   (`#troubleHandled`).
-	 * - `close` 「閉じる」: closed, nothing else; the rules it held back take
-	 *   over by themselves.
+	 * - `close` 「閉じる」: the report as if it had never been raised
+	 *   (`#troubleHandled`): the rules it held back take over by themselves.
 	 */
 	handleTrouble(id: number, how: "retry" | "close"): Trouble {
 		const store = this.#store();
@@ -12845,13 +12967,17 @@ export class OrchestratorService {
 	 *   about, asking to try again (`#carryWords`, to whoever receives them);
 	 * - anything else DevHub reads each pass (words never taken, its own
 	 *   records): read again by the next pass by itself.
-	 * 「閉じる」 (`close`) does nothing more: a rule-raised report's event,
-	 * still standing, is left told on the master's rung (`RungTold`) — its
-	 * ladder is over, so it is told to nobody again while it stands as it
-	 * is. `over`: DevHub read what it reported over (a stop that cleared).
-	 * The pass this schedules judges the task again as usual: what the
-	 * report held back (a draft held under it, the nags, DevHub's raises)
-	 * goes on by itself. Logged.
+	 * 「閉じる」 (`close`) makes the report as if it had never been raised
+	 * (statiolake/project-items#392): nothing it did stays in what drives
+	 * the work. It kept nothing but itself and, for a rule-raised one, the
+	 * ladder that climbed to it: that ladder starts again from its first
+	 * responder (`#ladderAgain`), as for 「再試行」, so the event, still
+	 * holding, is told again as the usual flow tells it — never kept told
+	 * on a rung of the master's. The report itself stays, handled, as
+	 * history: inert. `over`: DevHub read what it reported over (a stop
+	 * that cleared). The pass this schedules judges the task again as
+	 * usual: what the report held back (a draft held under it, the nags,
+	 * DevHub's raises) goes on by itself. Logged.
 	 */
 	#troubleHandled(id: number, how: TroubleHandling): Trouble {
 		const store = this.#store();
@@ -12885,45 +13011,40 @@ export class OrchestratorService {
 				? parseSubject(report.condition.subject)
 				: undefined;
 		if (heldTask?.kind === "task") this.#retryHeld(heldTask.id);
-		if (condition !== undefined && how === "retry")
-			store.setStandings(
-				(one) => sameCondition(one, condition),
-				(rows) =>
-					rows.map((row) => {
-						const { rungs: _rungs, ...rest } = row;
-						void _rungs;
-						return rest;
-					}),
-			);
-		if (condition !== undefined && how === "close")
-			store.setStandings(
-				(one) => sameCondition(one, condition),
-				(rows) =>
-					rows.map((row) =>
-						withRung(
-							row,
-							"master",
-							this.#now(),
-							`${troubleRef(id)}: マスターが閉じた`,
-						),
-					),
-			);
+		if (condition !== undefined && (how === "retry" || how === "close"))
+			this.#ladderAgain(condition);
 		this.ports.log?.(
 			`[trouble] ${troubleRef(id)} handled (${how})${
 				again !== undefined
 					? `: ${again.kind} of agent=${shortId(again.agentId)} run again now`
 					: how === "retry" && report.origin === "agent"
 						? ": the raiser asked to try again"
-						: condition === undefined || how === "over"
+						: condition === undefined || how === "over" || how === "resolved"
 							? ""
-							: how === "retry"
-								? `: ${condition.kind} starts again from its first responder if it still stands`
-								: `: ${condition.kind} told on the master's rung: not told again while it stands`
+							: `: ${condition.kind} starts again from its first responder if it still stands`
 			}`,
 		);
 		this.publish();
 		this.#schedule(this.#now());
 		return report;
+	}
+
+	/**
+	 * The ladder of event `condition` started again, its rungs cleared: read
+	 * again at quiescence and, still holding, told from its first responder,
+	 * as a new event; gone, nothing. What both of a rule-raised report's
+	 * buttons leave of the ladder that climbed to it (`#troubleHandled`).
+	 */
+	#ladderAgain(condition: ReportCondition): void {
+		this.#store().setStandings(
+			(one) => sameCondition(one, condition),
+			(rows) =>
+				rows.map((row) => {
+					const { rungs: _rungs, ...rest } = row;
+					void _rungs;
+					return rest;
+				}),
+		);
 	}
 
 	/**
@@ -15478,4 +15599,37 @@ export function unreachableRefusal(
 	return what.by === "person"
 		? `${task} の${what.what}は届けられません: このタスクの agent (${terminal.name}) は端末 (TUI) で動いています。端末で直接伝えるか、agent send ${shortId(terminal.id)} --text "…" で端末に送ってください (今の作業を中断してすぐ打ち込まれ、タスクの指示にはなりません)。DevHub に任せるなら GUI のあるプロファイルで起動し直してください (agent new、task bind)。何も変えていません。`
 		: `${task} の${what.what}は届けられません: このタスクは人が端末 (TUI) で進めています。リーダーからは何も送らず、人が GUI で起動し直すのを待ってください。何も変えていません。`;
+}
+
+/**
+ * The person's pictures, each placed in their words by its file name
+ * (`docs/orchestrator.md`, "Pictures with the person's words"): refused
+ * before anything is kept when one is not, or two share a name.
+ */
+function checkPlacedPictures(
+	words: string,
+	pictures: readonly PictureUpload[],
+): void {
+	if (pictures.length === 0) return;
+	const names = pictures.map((one) => one.name);
+	const shared = sharedNames(names);
+	if (shared.length > 0)
+		throw new PictureError(sharedPictureNamesRefusal(shared));
+	const unplaced = unreferencedAttachments(words, names);
+	if (unplaced.length > 0)
+		throw new PictureError(unplacedPicturesRefusal(unplaced));
+}
+
+/** `words` with each picture's reference pointed at its kept copy (`kept`, in order). */
+function placedPictures(
+	words: string,
+	pictures: readonly PictureUpload[],
+	kept: readonly string[],
+): string {
+	return pointReferences(
+		words,
+		pictures.flatMap((one, at) =>
+			kept[at] === undefined ? [] : [{ name: one.name, path: kept[at] }],
+		),
+	);
 }

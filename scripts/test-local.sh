@@ -24,10 +24,10 @@
 #   provision   system packages (Linux: Xvfb, Electron's libraries), the
 #               unprivileged test user (under root), `pnpm install`, npm's
 #               Electron (scripts/electron-path.sh) and the desktop build,
-#               which fetches the tmux, bash and OpenSSH DevHub bundles
-#               into out/tmux, out/bash and out/openssh (from the tools
-#               release, or DEVHUB_TOOLS_DIR) and needs Go, for the devhub
-#               command in cli/.
+#               which builds the tmux, bash and OpenSSH DevHub bundles
+#               into out/tmux, out/bash and out/openssh (scripts/build_tools.py:
+#               cached by the key of their inputs; the other architecture's
+#               in Docker) and needs Go, for the devhub command in cli/.
 #               Idempotent: a second run is seconds. Not the app bundle:
 #               packaging (scripts/build-app.sh) is macOS-only.
 #   fmt         pnpm run fmt                                       checks
@@ -476,12 +476,12 @@ stamp_write() { # name hash witness
 }
 
 # The desktop build, unless the last one was of exactly these inputs: its
-# sources, the workspace's lockfile, and where its tools come from.
+# sources, the workspace's lockfile, and the key of its tools' inputs.
 # DEVHUB_REBUILD=1 builds regardless.
 desktop_build() {
 	local stamp witness=apps/desktop/out/bundle/main.js
 	stamp="$(tree_stamp apps/desktop packages cli pnpm-lock.yaml package.json pnpm-workspace.yaml \
-		-- "tools=${DEVHUB_TOOLS_DIR:-}" "os=$OS")"
+		-- "tools=$(python3 scripts/build_tools.py --print-key)" "os=$OS")"
 	if [ "${DEVHUB_REBUILD:-0}" != 1 ] && stamp_current desktop-build "$stamp" "$witness"; then
 		echo "desktop build: up to date (DEVHUB_REBUILD=1 builds anyway)"
 		return 0
@@ -526,9 +526,13 @@ prepare_binaries() {
 # xterm: the person's other window, focused over DevHub's
 # (test/app/background-drawing.mjs, which minimizes DevHub's through libX11:
 # test/app/x-minimize.py).
+# musl-tools, patch, libkrb5-dev, bison, pkg-config: this machine's tmux, bash and OpenSSH are
+# built here (scripts/build_tools.py, natively; the other architecture's in
+# Docker, which is not installed here: docs/bundled-binaries.md).
 # Debian/Ubuntu package names; only installed when missing.
 LINUX_PACKAGES=(
 	xvfb xauth xdotool xterm fonts-dejavu-core fonts-noto-cjk openssh-client openssh-server lsof git curl ca-certificates build-essential python3
+	musl-tools patch libkrb5-dev bison pkg-config
 	libgtk-3-0t64 libnss3 libasound2t64 libgbm1 libxss1 libxtst6 libxkbfile1 libsecret-1-0
 	libdrm2 libxdamage1 libxrandr2 libxcomposite1 libatk-bridge2.0-0t64 libcups2t64 libkrb5-3 libgssapi-krb5-2
 )

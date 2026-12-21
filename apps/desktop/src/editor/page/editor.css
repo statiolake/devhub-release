@@ -42,7 +42,7 @@
 }
 
 :where(#floats) .devhub-monaco-floats {
-  z-index: var(--z-menu);
+  z-index: var(--z-pane-menu);
 }
 
 /* The windows whose places are not drawn: their editors still run (the
@@ -329,7 +329,7 @@
 /* A float of the window's: its tier is in the float layer
    (`window/floats.ts`), and nowhere else. */
 :where(#floats) .devhub-editor-question {
-  z-index: var(--z-toast);
+  z-index: var(--z-pane-menu);
 }
 
 .devhub-editor-question-icon {
@@ -948,7 +948,7 @@
 /* A float of the window's: its tier is in the float layer
    (`window/floats.ts`), and nowhere else. */
 :where(#floats) .devhub-editor-float {
-  z-index: var(--z-popover);
+  z-index: var(--z-pane-popover);
 }
 
 .devhub-editor-float-content {

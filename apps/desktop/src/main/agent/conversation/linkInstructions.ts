@@ -1,3 +1,5 @@
+import { devhubCommandIs } from "../devhubCommand.js";
+
 /**
  * What DevHub tells every GUI Agent about naming files: write each file it
  * mentions as a Markdown link to the local path, so the person can click it
@@ -56,12 +58,55 @@ export const RICH_OUTPUT_INSTRUCTIONS = [
 ].join(" ");
 
 /**
+ * What every GUI Agent is told about browsers: the Workspace's browser is
+ * DevHub's own (`docs/browser.md`), driven through `/devhub-browser`, so a
+ * page — a local dev server included — is looked at, tried and photographed
+ * there, never through a Playwright, puppeteer or headless browser of the
+ * Agent's own. And the use it is most often wanted for is named outright:
+ * a finished deliverable that has something to see (a UI or a Web change) is
+ * reported with screenshots, taken with `/devhub-browser`.
+ */
+export const BROWSER_INSTRUCTIONS = [
+	"ブラウザ: Web ページやローカルの開発サーバーを見る・試す・スクリーンショットを撮るときは、DevHub のブラウザを /devhub-browser のとおりに使う。",
+	"Playwright・puppeteer・ヘッドレスブラウザを入れたり使ったりしない。自前のブラウザを起動するスクリプトも書かない。",
+	"成果物のスクリーンショットを撮りたいとき: 見た目のある成果物 (UI や Web ページの変更) が完成したら、報告にスクリーンショットを添える。撮るのは /devhub-browser で (devhub --tell browser navigate <URL>、wait-for --load、take-screenshot のあと、示されたファイルを読んで確かめ、そのファイルを報告に埋め込む)。",
+	"ブラウザの許可がないと断られたら、繰り返さず別のブラウザにも逃げず、断りの言葉のとおりマスターに頼む。",
+	"ログイン画面ではパスワードを自分で打たず、devhub --tell browser logins で ID とヒントを見て fill-login --user <ID> で DevHub に入れさせる (値はあなたに渡らない。入力のたびにマスターが承認する)。入力する前のそのページで evaluate や CDP の直接の命令を使わない。",
+].join(" ");
+
+/**
+ * What every GUI Agent is told about secrets for the programs it runs
+ * (`docs/secrets.md`, "Programs"): an API token is never looked for, typed
+ * or put in an argv; DevHub hands a reference of `[secrets] for_agents` to
+ * the program through `secrets exec`, each run approved by the person; ssh's
+ * passwords and signatures are DevHub's to answer, a key's passphrase never
+ * handed out (`SSH_ASKPASS`, `SSH_AUTH_SOCK`, "SSH"); and a refusal (no grant, a reference not listed, the person said no) is passed
+ * on as it says, never worked around.
+ */
+export const SECRETS_INSTRUCTIONS = [
+	"シークレット: API トークンやパスワードが要るコマンドは、値を自分で探したり引数に書いたりせず、devhub --tell secrets exec --env 変数=参照 -- <コマンド> (標準入力なら --stdin 参照。curl なら -H @-) で DevHub に渡させる (参照はマスターが [secrets] for_agents に書いたものだけ。値は引数に入れず、実行のたびにマスターが承認し、出力の値は伏せられて返る。使い方は /devhub)。",
+	"ssh のパスワードと鍵での署名は DevHub が答える (このマシンの ssh には SSH_AUTH_SOCK と SSH_ASKPASS が設定済み。それを変えず、パスワードを引数や sshpass で渡さず、使うたびにマスターが承認する。パスワードの承認は毎回で、鍵のパスフレーズは DevHub のエージェントが持ち、誰にも渡さない。許可がないあいだ DevHub の鍵は見えない。ホスト鍵の問いには答えないので、マスターに一度自分で接続してもらう。使い方は /devhub の「SSH」)。",
+	"「コマンドと SSH にシークレットを渡す」の許可がない、for_agents にない、マスターが承認しなかったと断られたら、繰り返さず値を別の方法で手に入れようともせず、断りの言葉のとおりマスターに頼む。",
+].join(" ");
+
+/**
  * Everything DevHub appends to a GUI Agent's instructions, in this order:
  * Claude's `--append-system-prompt` and Codex's `developerInstructions`.
  * One line: it is a command-line argument, and an Agent host is handed its
  * CLI's arguments one per line (`hostLink.ts`).
+ *
+ * `cli` is the launcher of the `/devhub` skill on the Agent's machine
+ * (`DevhubSkill.cli`: this Mac's, or the shim's on an SSH host): the
+ * instructions below say `devhub` for it, so it is named first, as the
+ * skills name it (`devhubCommandIs`). Bare `devhub` is not on an Agent's
+ * PATH. With no skill on the machine there is no launcher to name.
  */
-export const GUI_AGENT_INSTRUCTIONS = [
-	FILE_LINK_INSTRUCTIONS,
-	RICH_OUTPUT_INSTRUCTIONS,
-].join(" ");
+export function guiAgentInstructions(cli: string | undefined): string {
+	return [
+		...(cli === undefined ? [] : [devhubCommandIs(cli)]),
+		FILE_LINK_INSTRUCTIONS,
+		RICH_OUTPUT_INSTRUCTIONS,
+		BROWSER_INSTRUCTIONS,
+		SECRETS_INSTRUCTIONS,
+	].join(" ");
+}

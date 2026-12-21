@@ -21,8 +21,7 @@ import {
   type StatusItem,
 } from "../shell/statusBar/registry";
 import {
-  browserModeItem,
-  browserUsersOf,
+  agentGrantsItem,
   terminalAccessItem,
 } from "../shell/statusBar/agentAccess";
 import { StatusSheet } from "./StatusSheet";
@@ -87,12 +86,15 @@ describe("the phone's status sheet", () => {
     expect(hold).toHaveBeenCalledTimes(1);
   });
 
-  it("makes the Workspace's switches usable: one press chooses", () => {
+  it("makes the switches usable: one press chooses a terminal access, and the grants' card checks a grant", () => {
     const terminal = vi.fn();
     const browser = vi.fn();
     registerStatus("p", [
       terminalAccessItem("text", terminal, 2),
-      browserModeItem("full", browser, 3),
+      agentGrantsItem("Claude", [], browser, 3, false, [
+        "full_session",
+        "private",
+      ]),
     ]);
     render(<StatusSheet page="p" />);
     fireEvent.click(screen.getByRole("button", { name: /ステータス/u }));
@@ -103,32 +105,17 @@ describe("the phone's status sheet", () => {
       terminals.querySelector<HTMLElement>('[data-choice="off"]')!,
     );
     expect(terminal).toHaveBeenCalledExactlyOnceWith("off");
-    const browsers = screen.getByRole("radiogroup", {
-      name: /ブラウザでエージェントができること/u,
-    });
-    fireEvent.click(
-      browsers.querySelector<HTMLElement>('[data-choice="off"]')!,
-    );
-    expect(browser).toHaveBeenCalledExactlyOnceWith("off");
-  });
-
-  it("says under the browser's switch which Agents are using it", () => {
-    registerStatus("p", [
-      browserModeItem("secret", vi.fn(), 3, ["Claude 2", "Codex"]),
+    expect(screen.getByText(/^Claude に許可していること/u)).toBeVisible();
+    const item = document.querySelector('[data-item="agent-access.grants"]')!;
+    fireEvent.click(item.querySelector("button[aria-expanded]")!);
+    const rows = [...item.querySelectorAll('[role="menuitemcheckbox"]')];
+    // The phone sets the containers only, as before grants were per Agent.
+    expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
+      "フルセッション",
+      "プライベート",
     ]);
-    render(<StatusSheet page="p" />);
-    fireEvent.click(screen.getByRole("button", { name: /ステータス/u }));
-    expect(screen.getByText(/使用中: Claude 2、Codex。/u)).toBeVisible();
-    expect(
-      browserUsersOf(
-        { "browser:3": "a2", "terminal:t1": "a1", "browser:4": "a2" },
-        [
-          { id: "a1", displayName: "Claude" },
-          { id: "a2", displayName: "Claude 2" },
-        ],
-      ),
-    ).toEqual(["Claude 2"]);
-    expect(browserUsersOf(undefined, [])).toEqual([]);
+    fireEvent.click(rows[1]!);
+    expect(browser).toHaveBeenCalledExactlyOnceWith("private", true);
   });
 
   it("opens on a swipe up from the bottom edge, and closes on the scrim", () => {

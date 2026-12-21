@@ -826,6 +826,14 @@ describe("the commands that need nothing at all", () => {
 		});
 		expect(run("open_settings", nothing)).toEqual({ kind: "open-settings" });
 		expect(run("open_log", nothing)).toEqual({ kind: "open-log" });
+		expect(run("open_files_privacy_settings", nothing)).toEqual({
+			kind: "open-privacy-settings",
+			pane: "files_and_folders",
+		});
+		expect(run("open_full_disk_access_settings", nothing)).toEqual({
+			kind: "open-privacy-settings",
+			pane: "full_disk_access",
+		});
 		expect(run("preview_color_theme", nothing)).toEqual({
 			kind: "preview-color-theme",
 		});
@@ -836,8 +844,14 @@ describe("the commands that need nothing at all", () => {
 			kind: "open-token-manager",
 		});
 		expect(run("install_cli", nothing)).toEqual({ kind: "install-cli" });
-		expect(run("import_browser_cookies", nothing)).toEqual({
-			kind: "import-browser-cookies",
+		expect(run("import_from_browser", nothing)).toEqual({
+			kind: "import-from-browser",
+		});
+		expect(run("save_clipboard_as_secret", nothing)).toEqual({
+			kind: "save-clipboard-as-secret",
+		});
+		expect(run("migrate_secrets", nothing)).toEqual({
+			kind: "migrate-secrets",
 		});
 		expect(run("restart_terminals", nothing)).toEqual({
 			kind: "restart-terminals",
@@ -1383,15 +1397,20 @@ describe("a Workspace's pages and panes", () => {
 				}),
 			),
 		).toEqual({ kind: "browser-take-over", workspaceId: "one" });
+		// A browser grant is the selected Agent's own.
 		expect(
 			run(
-				"toggle_browser_agents",
+				"browser_access_private",
 				snapshotOf({
 					workspaces: [one],
 					context: { kind: "agent", agentId: "a1" },
 				}),
 			),
-		).toEqual({ kind: "toggle-browser-agents", workspaceId: "one" });
+		).toEqual({
+			kind: "toggle-agent-grant",
+			agentId: "a1",
+			grant: "private",
+		});
 		const here = snapshotOf({
 			workspaces: [one],
 			context: { kind: "agent", agentId: "a1" },

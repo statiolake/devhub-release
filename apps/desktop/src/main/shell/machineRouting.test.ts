@@ -693,7 +693,7 @@ describe("a launch the Agent port refuses", () => {
 				command: "/bin/sh",
 				args: [],
 				env: new Map(),
-				secrets: new Map(),
+				secretEnv: new Map(),
 			} as unknown as AgentProfile,
 			"tui",
 			"/srv/api",

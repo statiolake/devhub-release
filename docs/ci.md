@@ -2,12 +2,15 @@
 
 Two workflows answer two different questions, and nothing is done twice:
 
-- **CI** (`.github/workflows/ci.yml`), on every push to `main` and every pull
-  request: _is this change broken?_ It is built to answer as fast as possible.
-  It packages nothing anyone downloads.
+- **CI** (`.github/workflows/ci.yml`), once a day, on the snapshot of `main`
+  pushed to the public mirror (or by hand): _is this tree broken?_ It
+  packages nothing anyone downloads.
 - **Nightly** (`.github/workflows/nightly.yml`), once a day when `main` has
-  moved (or by hand): _build the product._ The speech recogniser, the zip, the
-  tests against that packaged app, and the release.
+  moved (or by hand): _build the product._ The tools, the speech recogniser,
+  the zip, the tests against that packaged app, and the release.
+
+Both build DevHub's tools (tmux, bash, OpenSSH) in the same run, through
+`tools.yml`, and nothing else is published than the nightly release.
 
 Neither touches the `vscode` submodule: DevHub has no VS Code to build
 (`docs/without-vscode.md`). Every job's set-up is `pnpm install`.
@@ -18,21 +21,33 @@ Job names say which stage a job is: `Decide:`, `Build:`, `Test:` or
 ## Where they run: the public mirror
 
 The same tree is in the private development repository and in its public
-mirror, `<repository>-release`, which gets a snapshot of `main` on every push
-and every day (`.github/workflows/release-mirror.yml`,
-`docs/release-mirror.md`). CI, the nightly and the tools release run on the
-mirror only, where the runners are free: their first jobs carry
-`if: endsWith(github.repository, '-release')`, and the jobs after them need
-those. In the development repository they show as skipped. The snapshot
-workflow is the reverse: it runs there and is skipped on the mirror.
+mirror, `<repository>-release`, which gets a snapshot of `main` once a day,
+at 00:00 JST (`.github/workflows/release-mirror.yml`,
+`docs/release-mirror.md`).
 
-Each snapshot is pushed with a deploy key, so it starts the mirror's CI (a
-push with `GITHUB_TOKEN` would not). A pull request in the
-development repository gets no CI: its change is checked on the mirror once
-it is on `main` and snapshotted. Nothing is merged on the mirror; the next
-snapshot would replace it.
+- **The development repository runs no CI and no CD.** Its one workflow is
+  the snapshot. Every other workflow's first jobs carry
+  `if: endsWith(github.repository, '-release')`, and the jobs after them
+  need those, so there they show as skipped. Everything CI runs can be run
+  on a developer's machine with `scripts/test-local.sh` (below).
+- **The mirror runs everything else**, on its free public runners: CI once
+  a day, on the snapshot's push (it is pushed with a deploy key, so it
+  starts the mirror's workflows, which a push with `GITHUB_TOKEN` would
+  not), and the nightly. The snapshot workflow is skipped there.
 
-## CI: per push
+The mirror's CI is a check, not a gate. The snapshot never waits for it,
+and nothing waits for the snapshot's CI to pass. When it is red, the fix is
+made in the development repository and reaches the mirror with the next
+snapshot; nothing is ever fixed or merged on the mirror (the next snapshot
+would replace it), and the mirror takes no pull requests.
+
+Each repository builds from its own tree alone. Nothing in a build asks
+which repository it runs in or fetches anything from the other one: the
+tools are built in the run that needs them (`tools.yml`), and the only
+release, the nightly, is published by the repository that built it. The
+snapshot is the one thing that goes from one repository to the other.
+
+## CI: once a day
 
 ```
 Test: static checks and script tests (Linux) ───────────────────────┐
@@ -41,8 +56,9 @@ Tools ──┬─> Test: host tools run on a baseline CPU (Linux) ────�
         └─> Build: DevHub.app test build (macOS) ──> Test: app ─────┘
 ```
 
-`Tools` (`tools.yml`, below) publishes `tools-<toolsVersion>` first when it
-is not published yet; when it is, it is a check of seconds.
+`Tools` (`tools.yml`, below) builds the tools for the three targets, or
+takes them from the Actions cache when their inputs are unchanged; each job
+that builds the app takes them from it.
 
 | Job            | Runner        | What it runs                                                                                                                                                                                                                                                                                                                                                                                 |
 | -------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -67,7 +83,7 @@ runs), and independent stages side by side. Its `--changed` mode is a quicker
 loop between edits (only what the change reaches, no Electron suites, no
 app), not a substitute for the full run.
 
-- `concurrency` cancels a branch's older run as soon as a newer commit lands.
+- `concurrency` cancels an older run as soon as a newer snapshot lands.
 - `Test: app` is the home of app-level tests. macOS runners have a GUI
   session, so an end-to-end suite adds its steps there, against the bundle
   `build-app` handed on.
@@ -101,14 +117,15 @@ app), not a substitute for the full run.
 ## Nightly: the product build
 
 ```
-Tools ──┐
-Decide ─┴─> Build: DevHub.app ──> Test: packaged app ──> Publish: nightly release
+Decide ──> Tools ──> Build: DevHub.app ──> Test: packaged app ──> Publish: nightly release
 ```
 
 where Tools (`tools.yml`, called by CI and the nightly alike) is:
 
 ```
-Check: published? ──> Build: tools darwin-arm64, linux-x64, linux-arm64 ──> Publish: tools release
+Build: tools darwin-arm64 (macos-15)          ─┐
+Build: tools linux-x64 (ubuntu-24.04)         ─┼─> artifacts tools-<target>
+Build: tools linux-arm64 (ubuntu-24.04-arm)   ─┘
 ```
 
 - **Decide** stops a scheduled run when `main` has not moved since the last
@@ -126,35 +143,36 @@ Check: published? ──> Build: tools darwin-arm64, linux-x64, linux-arm64 ─�
   `DevHub-darwin-arm64.zip`, so
   `<repository>/releases/latest/download/DevHub-darwin-arm64.zip` is the
   newest nightly. It fails unless GitHub reports the release `immutable` and
-  latest. The tools releases are prereleases, never latest.
+  latest. It is the only release there is: the tools go into its zip.
 - The visual-stability and chaos jobs that ran here went with the Neovim
   editor they were mostly about (their suite drove it); the app-level
   harness they started DevHub with is kept, `apps/desktop/test/harness/`.
 - **Tools** (`.github/workflows/tools.yml`) is a reusable workflow that CI
-  and the nightly call first; every job of theirs that fetches the bundled
-  binaries needs it. `Check` asks whether `tools-<toolsVersion>` (from
-  `apps/desktop/product.json`) is published. When it is, and immutable, the
-  rest is skipped. When it is missing, a run on `main` builds DevHub's tools
-  release (`scripts/build_tools.py`: tmux, bash and, since tools-4, the
-  OpenSSH client) on macos-15, ubuntu-24.04 and ubuntu-24.04-arm, publishes
-  the three tarballs as release `tools-<toolsVersion>` on this commit, and
-  fails unless GitHub reports the release `immutable` (the repository's
-  "immutable releases" setting). A pull request never publishes: one that
-  bumps `toolsVersion` fails at `Check`, saying so. A CI run that a newer
-  push cancels cancels its tools build too; the nightly, never cancelled,
-  finishes it. Nothing is tagged by hand.
+  and the nightly call first. It builds DevHub's tools
+  (`scripts/build_tools.py`: tmux, bash and the OpenSSH client) for
+  darwin-arm64, linux-x64 and linux-arm64, each on a runner of its own
+  architecture (a macOS runner has no Docker, so it could not build the
+  Linux ones itself), checks the Linux binaries on a baseline CPU, and hands
+  each target's tarball on as an artifact. Every job that builds the app
+  downloads the three into the tools cache, `~/.cache/devhub/tools`, where
+  `build:binaries` finds them and builds nothing. Each target's build is
+  kept in the Actions cache under the tools' key
+  (`scripts/build_tools.py --print-key`: the digest of every file the build
+  reads), so a run whose inputs are unchanged takes it in seconds, and a
+  change to any of them builds it again (3 to 6 minutes per target).
+  Nothing is published, tagged or versioned for the tools.
 
 The `devhub` command a host is given is not a release: it is built from
 `cli/` (Go) by the app build and carried inside the app
 (`docs/devhub-cli.md`). Every job that builds the app gets Go from
 `cli/go.mod` through `setup-node-pnpm`; `checks` runs `pnpm run test:cli`.
 
-Every binary the app bundles and does not compile itself is fetched by one
-step, `build:binaries` (`apps/desktop/scripts/fetch-binaries.mjs`): the tools
-release, pinned in `apps/desktop/product.json`
-by sha256 and found on the repository the workflow runs in
-(`apps/desktop/scripts/repository.mjs`; through `gh` when an anonymous
-download is refused, so the workflows set `GH_TOKEN`). It unpacks this machine's tmux, bash and ssh into
+Every binary the app bundles and does not compile in its own steps is put
+in place by one step, `build:binaries`
+(`apps/desktop/scripts/fetch-binaries.mjs`): DevHub's tools, from
+`scripts/build_tools.py` (from the tools cache that `Tools` filled), and
+the upstream ones, pinned in `apps/desktop/product.json` by URL and sha256.
+It unpacks this machine's tmux, bash and ssh into
 `out/tmux`, `out/bash` and `out/openssh`, and keeps every Linux host's tools,
 compressed, in `out/host-tools`. The downloads are cached in
 `~/.cache/devhub/downloads`, which `setup-node-pnpm` restores (keyed on

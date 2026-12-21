@@ -24,11 +24,8 @@ export async function download(
   process.exit(1);
 }
 
-/**
- * The body of `url` as `{ bytes }`, or `{ said }`: why there is none, for a
- * caller that has somewhere else to go and says so.
- */
-export async function tryDownload(
+/** The body of `url` as `{ bytes }`, or `{ said }`: why there is none. */
+async function tryDownload(
   label,
   url,
   wait = (ms) => new Promise((r) => setTimeout(r, ms)),

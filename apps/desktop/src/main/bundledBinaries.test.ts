@@ -49,6 +49,7 @@ const SYSTEM_PROGRAMS: Readonly<Record<string, string>> = {
 	// The person's, with their credentials and configuration.
 	git: "the person's git: their repositories, config, hooks and credentials",
 	gh: "the person's GitHub CLI: their GitHub sign-in",
+	op: "the person's 1Password CLI: their 1Password accounts and its app integration (secrets/sources/op.ts, by the path `[runtimes] op` resolves to)",
 };
 
 /** Never by a bare name or a `/usr/bin/env` lookup: these are DevHub's to carry. */

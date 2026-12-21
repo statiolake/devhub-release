@@ -551,6 +551,17 @@ function RegisterHow({
       {register.stdin === true ? (
         <div className="tooltip-how-step">続けて Enter と Ctrl-D。</div>
       ) : null}
+      {register.setting !== undefined ? (
+        <>
+          <div className="tooltip-how-step">
+            3. 設定ファイルの [claude] に次の行を書く
+            (この行がないと、保存したキーは使われません):
+          </div>
+          <div className="tooltip-how-command">
+            <code>{register.setting}</code>
+          </div>
+        </>
+      ) : null}
     </div>
   );
 }

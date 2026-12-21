@@ -23,9 +23,13 @@ const PAGES = [
   "tokenManager",
   "pageOverlay",
 ];
+// Not a page of DevHub's: a browser tab's page, somebody else's document,
+// whose one preload gives it back Chromium's own `prompt`
+// (`src/preload/tabPage.ts`, `main/browser/pagePolicy.ts`).
+const TAB = "tabPage";
 const root = fileURLToPath(new URL("..", import.meta.url));
 
-for (const [index, page] of PAGES.entries()) {
+for (const [index, page] of [...PAGES, TAB].entries()) {
   await build({
     root,
     configFile: false,

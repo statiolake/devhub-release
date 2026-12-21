@@ -156,7 +156,7 @@ describe("an event's line", () => {
 		});
 		// The rule to apply it across is the charter's (6), not the message's.
 		expect(answer).toBe(`!12 「はい」\n${answerAbout(TASK, 12, "q")}`);
-		expect(charterFor("fork")).toContain(
+		expect(charterFor("fork", "devhub")).toContain(
 			"同じ判断で片づくものは、代理判断待ちならその番で代理回答し",
 		);
 		const [request] = personMessages({
@@ -166,7 +166,7 @@ describe("an event's line", () => {
 		});
 		// Folding it into a task is the charter's (6): task drop, never done.
 		expect(request).toBe("%3 マスターからの依頼 (タスクを作成済み):\n調べて");
-		expect(charterFor("fork")).toContain(
+		expect(charterFor("fork", "devhub")).toContain(
 			"既存のタスクへの指示として統合できるなら、そのエージェントに伝え、依頼のタスクは task drop で外す",
 		);
 	});
@@ -191,7 +191,7 @@ describe("an event's line", () => {
 			" / ゲート: gate=3 (2日前から; #9 が変わったら, by carol, %7 の前)",
 		);
 		// The question to ask of each is the charter's (12).
-		const charter = charterFor("fork");
+		const charter = charterFor("fork", "devhub");
 		expect(charter).toContain(
 			"**開いているゲートは、満たされたかではなく、まだ適切かを問う**",
 		);
@@ -215,7 +215,7 @@ describe("an event's line", () => {
 			now,
 		);
 		expect(line).toContain(" / 順番: %1 (待機) が %3 (処理中) より上");
-		expect(charterFor("fork")).toContain(
+		expect(charterFor("fork", "devhub")).toContain(
 			"並べ替えるか、そのままでよい理由を書く",
 		);
 		expect(
@@ -236,7 +236,7 @@ describe("an event's line", () => {
 			"[timer.review_plan] — 計画を見直してください (開いているタスク 3 件)。最後に「計画: …」と優先度順を書く。\n前回から: %7 完了、マスターの行い 1 件",
 		);
 		// How to review is the charter's (12), not restated in the line.
-		const charter = charterFor("fork");
+		const charter = charterFor("fork", "devhub");
 		expect(charter).toContain("devhub --tell --json task plan");
 		expect(charter).toContain(
 			"「計画: <変えたこと>」か「計画: 変更なし — <短い理由>」と、優先度順を書く",

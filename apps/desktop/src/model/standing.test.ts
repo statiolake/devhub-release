@@ -64,24 +64,28 @@ describe("the ladder (nextRung)", () => {
     expect(nextRung(leaders[0]!)).toBe("master");
   });
 
-  it("ends at the master's rung once the master closed its report quietly: nothing next, not in flight, read back", () => {
-    let rows: readonly Standing[] = [row(failing), row(notMoving, 15)];
+  it("records no rung of the master's: past the leader the master is next, and a stored one does not read (statiolake/project-items#392)", () => {
+    let rows: readonly Standing[] = [row(failing)];
     rows = tell(rows, failing, "member", 20);
     rows = tell(rows, failing, "leader", 30);
-    rows = standingsTold(rows, [failing], "master", 40);
-    expect(nextRung(rows[0]!)).toBe(undefined);
-    // The task's other event is the one in flight now.
-    expect(eventInFlight(rows, true)?.kind).toBe("no_progress");
-    const { standings, unparsed } = readStandings(
-      JSON.parse(JSON.stringify(rows)),
-    );
-    expect(unparsed).toEqual([]);
+    expect(nextRung(rows[0]!)).toBe("master");
+    const stored = JSON.parse(JSON.stringify(rows)) as Record<
+      string,
+      unknown
+    >[];
+    const { standings } = readStandings([
+      {
+        ...stored[0],
+        rungs: [
+          ...(stored[0]!["rungs"] as unknown[]),
+          { to: "master", at: 40, text: "trouble 1: マスターが閉じた" },
+        ],
+      },
+    ]);
     expect(standings[0]!.rungs?.map((one) => one.to)).toEqual([
       "member",
       "leader",
-      "master",
     ]);
-    expect(unsettledEvent(rows[0]!, []).markdown).toContain("- マスター (");
   });
 
   it("tells a one-off and a once-per-marks kind once, no ladder past it", () => {
@@ -376,7 +380,7 @@ describe("the last words of those told on the ladder (lastWordsSection, statiola
   };
   const told = clockTime(at, at);
 
-  it("quotes each agent told as its own, says why where there are no words, and never the master's rung", () => {
+  it("quotes each agent told as its own, and says why where there are no words", () => {
     const section = lastWordsSection(
       [
         { to: "member", at, text: "t", agentId: member },
@@ -386,7 +390,6 @@ describe("the last words of those told on the ladder (lastWordsSection, statiola
         { to: "leader", at, text: "t", agentId: "f3" },
         { to: "leader", at, text: "t", failed: true, agentId: "f4" },
         { to: "leader", at, text: "t" },
-        { to: "master", at, text: "t" },
       ],
       [
         { kind: "said", text: "一行目\n\n三行目" },
@@ -394,7 +397,6 @@ describe("the last words of those told on the ladder (lastWordsSection, statiola
         { kind: "no_turn" },
         { kind: "not_found" },
         { kind: "gone" },
-        undefined,
         undefined,
         undefined,
       ],

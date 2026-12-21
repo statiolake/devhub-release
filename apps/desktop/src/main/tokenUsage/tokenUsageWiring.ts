@@ -74,7 +74,7 @@ const sessionProfile = (profile: ConfiguredAgentProfile): SessionProfile => ({
 	args: profile.args,
 	env: new Map(Object.entries(profile.env)),
 	displayName: profile.display_name,
-	secrets: new Map(Object.entries(profile.secrets ?? {})),
+	secretEnv: new Map(Object.entries(profile.secret_env ?? {})),
 });
 
 export function startTokenUsage(ports: TokenUsagePorts): TokenUsage {

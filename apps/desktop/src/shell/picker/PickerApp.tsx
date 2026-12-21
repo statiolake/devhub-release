@@ -277,9 +277,10 @@ function Opened({ modal }: { readonly modal: OpenModal }) {
         <CookieImport
           source={request.source}
           sites={request.sites}
-          onImport={(sites) => {
+          keyNote={request.keyNote}
+          onImport={(choice) => {
             // Main closes the sheet once it has the answer.
-            void shellBridge().answerCookieImport(request.importId, sites);
+            void shellBridge().answerCookieImport(request.importId, choice);
           }}
           onCancel={() => {
             close(id);

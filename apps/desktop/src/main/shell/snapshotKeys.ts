@@ -8,6 +8,11 @@
 import type { RuntimeId } from "../runtime/runtime.js";
 import type { SecretStore } from "../secrets/secretStore.js";
 import {
+	MIGRATED_NAMESPACE,
+	secretRef,
+	type DevhubRef,
+} from "../../model/secretRef.js";
+import {
 	heldKeyNotice,
 	movedKeysNotice,
 	snapshotSecretsToSweep,
@@ -77,12 +82,13 @@ export async function sweepSnapshotSecrets(
 	shown: ReadonlySet<string>,
 ): Promise<ReadonlySet<string>> {
 	const { remove, unread } = snapshotSecretsToSweep(
-		await store.list(),
+		(await store.list(MIGRATED_NAMESPACE)).map((ref) => ref.uri),
 		state,
 		referenced,
 	);
 	const removed: string[] = [];
-	for (const name of remove) if (await store.delete(name)) removed.push(name);
+	for (const name of remove)
+		if (await store.delete(secretRef(name) as DevhubRef)) removed.push(name);
 	if (removed.length > 0)
 		sink.log(
 			"info",

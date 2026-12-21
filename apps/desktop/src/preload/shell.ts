@@ -60,6 +60,7 @@ import {
 	type ClosedLinkWire,
 	type EndedConversationWire,
 } from "../ipc/contract.js";
+import type { ImportChoice } from "../model/cookieSites.js";
 import type { FileTreeCommandsWire } from "../ipc/extensionManifest.js";
 import type { AppOutcome } from "../ipc/appShell.js";
 import type { EmbedFileWire } from "../ipc/conversation.js";
@@ -516,7 +517,7 @@ const api: ShellBridge = {
 	placeDroppedFiles: (workspaceId, paths, canAttach) =>
 		ipcRenderer.invoke(
 			CHANNELS.placeDroppedFiles,
-			workspaceId,
+			workspaceId ?? null,
 			paths,
 			canAttach,
 		) as Promise<DropPlacementWire>,
@@ -744,11 +745,11 @@ const api: ShellBridge = {
 		) as Promise<AppOutcome>,
 	answerTrust: (batchId: string, checked: readonly TrustAnswerWire[]) =>
 		ipcRenderer.invoke(CHANNELS.answerTrust, batchId, checked) as Promise<void>,
-	answerCookieImport: (importId: string, sites: readonly string[]) =>
+	answerCookieImport: (importId: string, choice: ImportChoice) =>
 		ipcRenderer.invoke(
 			CHANNELS.answerCookieImport,
 			importId,
-			sites,
+			choice,
 		) as Promise<void>,
 	cancelPickerLookup: () =>
 		ipcRenderer.invoke(CHANNELS.cancelPickerLookup) as Promise<void>,

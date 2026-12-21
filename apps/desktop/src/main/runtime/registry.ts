@@ -30,7 +30,11 @@ import {
 } from "./container.js";
 import { LocalRuntime } from "./local.js";
 import type { Runtime, RuntimeId, ToolchainRuntime } from "./runtime.js";
-import { chooseControlDirectory, SshRuntime } from "./ssh.js";
+import {
+	chooseControlDirectory,
+	SshRuntime,
+	type SshRuntimeSecrets,
+} from "./ssh.js";
 import type { ToolDelivery } from "./toolDelivery.js";
 
 /**
@@ -107,9 +111,15 @@ export interface RuntimeProfile {
 	readonly ssh: {
 		readonly path: string;
 		readonly version: string;
-		/** The tools release it came in, for the control directory's stamp. */
+		/** The build of DevHub's tools it came in (`bundledSshBuild`), for the control directory's stamp. */
 		readonly build: string;
 	};
+	/**
+	 * DevHub's SSH secrets (`main/secrets/ssh/sshSecrets.ts`): `[[ssh.keys]]`
+	 * in its agent and the askpass for passwords and passphrases, given to
+	 * every SSH Workspace's ssh. Absent: none (tests).
+	 */
+	readonly sshSecrets?: SshRuntimeSecrets;
 }
 
 let profile: RuntimeProfile | undefined;
@@ -202,6 +212,9 @@ function machineRuntimeFor(
 				sshPath: profile.ssh.path,
 				sshVersion: profile.ssh.version,
 				sshBuild: profile.ssh.build,
+				...(profile.sshSecrets === undefined
+					? {}
+					: { secrets: profile.sshSecrets }),
 				// Off with DEVHUB_HOST_HUB=0: one ssh session per command again.
 				hub: process.env["DEVHUB_HOST_HUB"] !== "0",
 			});

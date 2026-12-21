@@ -20,6 +20,7 @@ import {
   promoteDraft,
   raiseByDevhub,
   raiseEscalation,
+  reattachWords,
   releaseScreened,
   reraiseRequest,
   withdrawInFile,
@@ -349,6 +350,66 @@ describe("raising one again (escalation reraise)", () => {
     expect(() => reraiseRequest(draft.file, 1)).toThrow(
       /下書き \(draft\) です。上げ直すのではなく escalation edit 1/u,
     );
+  });
+});
+
+describe("what raising a withdrawn one anew takes (reattachWords, statiolake/project-items#387)", () => {
+  const AGENTS = [{ agentId: "w", name: "worker" }];
+
+  it("names the leader's event again, says its buttons are by rule so no --option, and its contact", () => {
+    const { escalation } = raise(
+      fileWith(1),
+      leaderAsk(1, {
+        kind: "suppress_event",
+        suppress: { event: "no_progress", subject: PULL },
+        agentId: "w",
+        screeningBy: "lead",
+      }),
+    );
+    const words = reattachWords(escalation, AGENTS);
+    expect(words).toContain(
+      `付け直すもの: --event no_progress --pr ${PULL} --agent w。`,
+    );
+    expect(words).toContain(
+      "--event の問いなのでボタンは規則で「通知を止めてよい」/",
+    );
+    expect(words).toContain("--option は付けません");
+    expect(words).toContain(
+      "%1 にはエージェントがいるので、リーダーが上げるときも --agent が要ります (前と同じ w (worker))",
+    );
+    expect(words).not.toContain('--option "');
+  });
+
+  it("names the task's agents when the leader's named none, and says nothing of --agent where the task has none", () => {
+    const { escalation } = raise(fileWith(1), leaderAsk(1));
+    expect(reattachWords(escalation, AGENTS)).toContain(
+      "--agent が要ります (w (worker) のどれか)",
+    );
+    expect(reattachWords(escalation, [])).not.toContain("--agent");
+  });
+
+  it("names a member's own buttons and links again, its contact itself by default", () => {
+    const { escalation } = raise(
+      fileWith(1),
+      ask(1, {
+        kind: "question",
+        step: undefined,
+        options: ["A案", "B案"],
+        links: [PULL],
+        agentId: "w",
+      }),
+    );
+    const words = reattachWords(escalation, AGENTS);
+    expect(words).toContain(
+      `付け直すもの: --option "A案" --option "B案" --link ${PULL}。`,
+    );
+    expect(words).not.toContain("--agent");
+  });
+
+  it("is empty for what escalation new does not raise", () => {
+    const { escalation } = raise(fileWith(1), leaderAsk(1));
+    expect(reattachWords({ ...escalation, kind: "done" }, AGENTS)).toBe("");
+    expect(reattachWords({ ...escalation, origin: "devhub" }, AGENTS)).toBe("");
   });
 });
 

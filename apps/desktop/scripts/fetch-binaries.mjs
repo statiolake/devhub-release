@@ -4,17 +4,15 @@
  *
  * One per `<os>-<arch>`:
  *
- * - `tools`: DevHub's own tools release (`scripts/build_tools.py`,
- *   `tools-<toolsDownloadVersion>`, which is `toolsVersion` unless
- *   product.json says otherwise), named by its tag alone. It is published,
- *   immutable, by the CI of the repository that builds the app
- *   (`.github/workflows/tools.yml`), so nothing in the tree pins its bytes:
- *   a release GitHub keeps immutable cannot change under a build, and a
- *   pin of a non-reproducible build would hold for one repository only.
- *   Each tarball holds tmux, bash and, from
- *   tools-4, OpenSSH, the tools with no good upstream distribution, as
- *   their build scripts wrote them. OpenSSH is this machine's alone: the ssh every SSH Workspace runs
- *   (`src/main/runtime/bundledSsh.ts`), never sent to a host.
+ * - `tools`: DevHub's own build of tmux, bash and OpenSSH, the tools with
+ *   no good upstream distribution, made by `scripts/build_tools.py` for this
+ *   build: one tarball per platform, each tool's tarball as its build
+ *   script wrote it. A build of the same inputs (its key) is taken from the
+ *   tools cache; anything else is built, this machine's natively and a
+ *   Linux one of another architecture in a container. Nothing is
+ *   downloaded for it and no release is asked. OpenSSH is this machine's
+ *   alone: the ssh every SSH Workspace runs (`src/main/runtime/bundledSsh.ts`),
+ *   never sent to a host.
  * - `rg`: ripgrep's own release, pinned by URL and sha256 in `product.json` (the static musl builds for the Linux
  *   hosts, the Apple Silicon build for this Mac), which the Editor's search
  *   runs (`src/main/editorHost/search.ts`).
@@ -45,28 +43,14 @@
  * Nothing is downloaded at runtime. An SSH host gets what this step put in
  * the app.
  *
- * The tools release is looked for on this checkout's own repository, then
- * on its public mirror, then on DevHub's public home (`repository.mjs`: the
- * repository is read from `git remote get-url origin`, never written in the
- * tree, so the development repository and its mirror build alike). Each is
- * asked anonymously, then through `gh` when it is installed and logged in
- * (or `GH_TOKEN` is set), which a private repository needs. Where none has
- * this machine's asset, it is built from source (`scripts/build_tools.py`),
- * saying why; another architecture's cannot be (there is no cross-build),
- * and the build ends before building anything, saying what to do. Downloads
- * are cached under `~/.cache/devhub/downloads/` (`$XDG_CACHE_HOME`): an
- * upstream asset checked against its pin every time, a tools asset per
- * repository and tag (a release never changes, but two repositories' builds
- * of one `toolsVersion` differ), so a build with a warm cache needs no
- * network. A cached tools asset of any of the repositories is taken before
- * any is asked.
+ * The upstream downloads are cached under `~/.cache/devhub/downloads/`
+ * (`$XDG_CACHE_HOME`), each checked against its pin every time, and the
+ * tools under `~/.cache/devhub/tools/` by `scripts/build_tools.py`, so a
+ * build with a warm cache needs no network. Nothing here asks which
+ * repository the checkout is: every build is made from the tree alone.
  *
- * `DEVHUB_TOOLS_DIR=<dir>` takes the `tools` assets from a local
- * `scripts/build_tools.py` run instead of the release. The directory holds
- * `devhub-tools-<toolsDownloadVersion>-<os>-<arch>.tar.gz`. This is for
- * testing a tools change before its release exists. A packaged build refuses
- * it (`scripts/package-nightly.py` checks the manifest), as it refuses tools
- * built from source here: neither is a published release.
+ * `out/host-tools/manifest.json` records the tools' key (`toolsKey`), which
+ * names DevHub's ssh build at runtime (`bundledSshBuild`).
  */
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -75,18 +59,18 @@ import {
   copyFileSync,
   existsSync,
   mkdirSync,
+  mkdtempSync,
   readFileSync,
   renameSync,
   rmSync,
   statSync,
   writeFileSync,
 } from "node:fs";
-import { homedir } from "node:os";
-import { basename, dirname, join, posix } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { basename, join, posix } from "node:path";
 import { fileURLToPath } from "node:url";
 import { gunzipSync, gzipSync } from "node:zlib";
-import { download, tryDownload } from "./download.mjs";
-import { releaseRepositories } from "./repository.mjs";
+import { download } from "./download.mjs";
 
 const LABEL = "fetch-binaries";
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -97,27 +81,8 @@ const product = JSON.parse(readFileSync(join(root, "product.json"), "utf8"));
 const HOSTS = ["linux-x64", "linux-arm64"];
 /** The tools a host is given from the bundle, beside the `devhub` command. */
 const HOST_TOOLS = ["tmux", "bash", "rg", "node"];
-/**
- * The tools release this build downloads and bundles: `toolsDownloadVersion`,
- * or `toolsVersion` (the release `scripts/build_tools.py` builds from this
- * tree) when it states none. The two differ only between a tools change
- * landing and its release being published: a tree may then still bundle the
- * release before it, as `product.json` declares.
- */
-const toolsDownloadVersion = String(
-  product.toolsDownloadVersion ?? product.toolsVersion,
-);
-/** The first tools release that holds OpenSSH (`scripts/build_openssh.py`). */
-const OPENSSH_SINCE_TOOLS = 4;
-/**
- * Whether the release this build bundles holds DevHub's ssh. Declared by
- * `product.json`, never inferred from what a tarball happens to hold: a
- * build that bundles none has SSH Workspaces that fail, saying so
- * (`src/main/runtime/bundledSsh.ts`).
- */
-const bundlesOpenssh = Number(toolsDownloadVersion) >= OPENSSH_SINCE_TOOLS;
-/** The tools inside DevHub's own tools release. */
-const RELEASE_TOOLS = ["tmux", "bash", ...(bundlesOpenssh ? ["openssh"] : [])];
+/** The tools in each of DevHub's own tools tarballs (`scripts/build_tools.py`). */
+const TOOLS = ["tmux", "bash", "openssh"];
 
 const here = `${process.platform}-${process.arch === "arm64" ? "arm64" : "x64"}`;
 if (!["darwin-arm64", ...HOSTS].includes(here)) {
@@ -131,14 +96,6 @@ const cache = join(
   "devhub",
   "downloads",
 );
-const localTools = process.env.DEVHUB_TOOLS_DIR || undefined;
-/**
- * Tools this build carries that are not a published release's bytes: a
- * `DEVHUB_TOOLS_DIR`, or a build from source where no release had them.
- * Recorded in the manifest, where a packaged build refuses them.
- */
-const unpinnedTools = localTools === undefined ? [] : [localTools];
-
 function fail(message) {
   console.error(`${LABEL}: ${message}`);
   process.exit(1);
@@ -162,176 +119,37 @@ const nodeBuilds = (platform) =>
     .filter((key) => key === platform || key.startsWith(`${platform}-`))
     .sort();
 
-/** The name of the tools release's asset for `platform` (`scripts/build_tools.py`). */
-const toolsTarball = (platform) =>
-  `devhub-tools-${toolsDownloadVersion}-${platform}.tar.gz`;
-
 /**
- * The tools release's asset for `platform`, from the cache or downloaded
- * from this checkout's release repositories, as `{ path }`, or
- * `{ missing }`: why each place had none.
+ * The tools tarball of every platform in `platforms`, by
+ * `scripts/build_tools.py`: from its cache when a build of these inputs is
+ * there, otherwise built (this machine's here, a Linux one of another
+ * architecture in a container), or the build ends with why.
+ * `{ key, tarballs: { platform: path } }`.
  */
-async function toolsAsset(platform) {
-  if (localTools !== undefined) return { path: localTool(platform) };
-  const file = toolsTarball(platform);
-  const tag = `tools-${toolsDownloadVersion}`;
-  const found = releaseRepositories(root, product.homepage);
-  const cached = (repo) =>
-    join(cache, "releases", repo.replace("/", "--"), tag, file);
-  for (const repo of found.repositories) {
-    if (existsSync(cached(repo))) return { path: cached(repo) };
-  }
-  const missing =
-    found.unknown === undefined
-      ? []
-      : [`this checkout's repository is not known: ${found.unknown}`];
-  for (const repo of found.repositories) {
-    const got = await releaseAsset(repo, tag, file);
-    if ("said" in got) {
-      missing.push(got.said);
-      continue;
-    }
-    const path = cached(repo);
-    mkdirSync(dirname(path), { recursive: true });
-    writeFileSync(`${path}.part`, got.bytes);
-    renameSync(`${path}.part`, path);
-    return { path };
-  }
-  return { missing };
-}
-
-/**
- * One asset of a tools release as `{ bytes }`, or `{ said }`: why `repo`
- * did not give it. Asked anonymously first (a public repository answers
- * that), then through `gh`, whose login (or `GH_TOKEN`) a private one needs.
- */
-async function releaseAsset(repo, tag, file) {
-  const url = `https://github.com/${repo}/releases/download/${tag}/${file}`;
-  console.log(`${LABEL}: ${url}`);
-  const anonymous = await tryDownload(LABEL, url);
-  if ("bytes" in anonymous) return anonymous;
-  const said = [`${url} ${anonymous.said}`];
-  const probe = spawnSync("gh", ["auth", "status"], { encoding: "utf8" });
-  if (probe.error?.code === "ENOENT") {
-    said.push("gh is not installed, so it was not asked");
-    return { said: said.join("; ") };
-  }
-  if (probe.status !== 0) {
-    said.push(
-      "gh is not logged in (`gh auth login`, or GH_TOKEN), so it was not asked",
-    );
-    return { said: said.join("; ") };
-  }
-  const directory = join(cache, `gh-${process.pid}`);
-  rmSync(directory, { recursive: true, force: true });
-  mkdirSync(directory, { recursive: true });
+function toolsTarballs(platforms) {
+  const directory = mkdtempSync(join(tmpdir(), "devhub-tools-"));
+  const listing = join(directory, "paths.json");
   try {
-    const asked = spawnSync(
-      "gh",
+    const built = spawnSync(
+      "python3",
       [
-        "release",
-        "download",
-        tag,
-        "--repo",
-        repo,
-        "--pattern",
-        file,
-        "--dir",
-        directory,
-        "--clobber",
+        join(root, "..", "..", "scripts", "build_tools.py"),
+        ...platforms,
+        "--paths-file",
+        listing,
       ],
-      { encoding: "utf8" },
+      { stdio: "inherit" },
     );
-    if (asked.status !== 0) {
-      said.push(
-        `gh release download ${tag} --repo ${repo} failed: ${(asked.stderr || asked.stdout).trim()}`,
+    if (built.error !== undefined || built.status !== 0) {
+      fail(
+        `scripts/build_tools.py ${platforms.join(" ")} failed ` +
+          `(${built.error?.message ?? `exit ${built.status}`}; its reason is above)`,
       );
-      return { said: said.join("; ") };
     }
-    return { bytes: readFileSync(join(directory, file)) };
+    return JSON.parse(readFileSync(listing, "utf8"));
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
-}
-
-/**
- * The tools for every platform this build carries, keyed by platform.
- * Every platform is looked for before anything is built: when no release
- * gave this machine's tools alone, they are built here from source
- * (`scripts/build_tools.py`), and the build says so and records it
- * (`unpinnedTools`), since those are no published release's. When another
- * architecture's are missing, nothing can build them here (there is no
- * cross-build), and the build ends at once, saying why for each.
- */
-async function allToolsAssets(platforms) {
-  const paths = {};
-  const missing = {};
-  for (const platform of platforms) {
-    const got = await toolsAsset(platform);
-    if ("path" in got) paths[platform] = got.path;
-    else missing[platform] = got.missing;
-  }
-  const lacking = Object.keys(missing);
-  if (lacking.length === 0) return paths;
-  const why = lacking
-    .map(
-      (platform) =>
-        `  ${toolsTarball(platform)}:\n` +
-        missing[platform].map((line) => `    - ${line}`).join("\n"),
-    )
-    .join("\n");
-  const instead =
-    `tools-${toolsDownloadVersion} is published by the CI of the repository ` +
-    "that builds the app (.github/workflows/tools.yml, docs/release-mirror.md); " +
-    "wait for it there, or build the tools with scripts/build_tools.py " +
-    "on each architecture and set DEVHUB_TOOLS_DIR to their directory.";
-  const elsewhere = lacking.filter((platform) => platform !== here);
-  if (elsewhere.length > 0) {
-    fail(
-      `no release gave the tools for ${lacking.join(", ")}, and ` +
-        `${elsewhere.join(", ")}'s cannot be built on ${here} (there is no ` +
-        `cross-build):\n${why}\n${instead}`,
-    );
-  }
-  paths[here] = toolsFromSource(here, why, instead);
-  return paths;
-}
-
-/** This machine's tools, built from source; `why` no release gave them. */
-function toolsFromSource(platform, why, instead) {
-  if (String(product.toolsVersion) !== toolsDownloadVersion) {
-    fail(
-      `no release gave ${toolsTarball(platform)}, and this tree builds ` +
-        `tools-${product.toolsVersion}, not the tools-${toolsDownloadVersion} ` +
-        `it bundles:\n${why}\n${instead}`,
-    );
-  }
-  const directory = join(cache, `tools-${toolsDownloadVersion}-source`);
-  console.warn(
-    `${LABEL}: WARNING: no release gave ${toolsTarball(platform)}, so ` +
-      `${platform}'s tools are built here from source (scripts/build_tools.py; ` +
-      `this takes a while), and are no published release's bytes:\n${why}`,
-  );
-  const built = spawnSync(
-    "python3",
-    [
-      join(root, "..", "..", "scripts", "build_tools.py"),
-      platform,
-      "--out-dir",
-      directory,
-    ],
-    { stdio: "inherit" },
-  );
-  if (built.error !== undefined || built.status !== 0) {
-    fail(
-      `scripts/build_tools.py ${platform} failed ` +
-        `(${built.error?.message ?? `exit ${built.status}`}), after no release ` +
-        `gave ${toolsTarball(platform)}:\n${why}\n${instead}`,
-    );
-  }
-  const path = join(directory, toolsTarball(platform));
-  unpinnedTools.push(`built from source here: ${path}`);
-  return path;
 }
 
 /**
@@ -553,17 +371,6 @@ async function muslNodeTarball(build, upstream) {
   return path;
 }
 
-function localTool(platform) {
-  const path = join(localTools, toolsTarball(platform));
-  if (!existsSync(path)) {
-    fail(`DEVHUB_TOOLS_DIR=${localTools} has no ${toolsTarball(platform)}`);
-  }
-  console.log(
-    `${LABEL}: tools for ${platform} from ${path} (DEVHUB_TOOLS_DIR)`,
-  );
-  return path;
-}
-
 /** The one directory every entry of a tarball is under. */
 function topLevel(archive, binary) {
   const names = execFileSync("tar", ["-tzf", archive], {
@@ -613,10 +420,10 @@ function unpackInto(name, archive, identity) {
 }
 
 /**
- * The tools release's tarball for one platform, opened: its `tools.json`,
- * checked against `product.json`, and each tool's tarball verified.
+ * One platform's tools tarball, opened: its `tools.json`, checked against
+ * the key and `product.json`, and each tool's tarball verified.
  */
-function openTools(archive, platform) {
+function openTools(archive, platform, key) {
   const directory = join(
     cache,
     "tools-unpacked",
@@ -633,13 +440,13 @@ function openTools(archive, platform) {
   const manifest = JSON.parse(
     readFileSync(join(directory, top, "tools.json"), "utf8"),
   );
-  if (manifest.toolsVersion !== toolsDownloadVersion) {
+  if (manifest.key !== key || manifest.platform !== platform) {
     fail(
-      `${archive} is tools ${manifest.toolsVersion}; product.json declares ${toolsDownloadVersion}`,
+      `${archive} is ${manifest.platform}'s tools ${manifest.key}, not ${platform}'s ${key}`,
     );
   }
   const tools = {};
-  for (const tool of RELEASE_TOOLS) {
+  for (const tool of TOOLS) {
     const entry = manifest.tools?.[tool];
     if (entry?.version !== product[`${tool}Version`]) {
       fail(
@@ -695,38 +502,25 @@ async function toolArchives(tool, platform, tools) {
 
 // --- this machine's ---------------------------------------------------------
 
-const release = {};
-const toolsPaths = await allToolsAssets([...new Set([here, ...HOSTS])]);
-for (const [platform, path] of Object.entries(toolsPaths)) {
-  release[platform] = openTools(path, platform);
+const built = toolsTarballs([...new Set([here, ...HOSTS])]);
+const ownTools = {};
+for (const [platform, path] of Object.entries(built.tarballs)) {
+  ownTools[platform] = openTools(path, platform, built.key);
 }
 
 const rg = await upstreamAsset("rg", here);
 const unpacked = [
   unpackInto("rg", rg, product.rgDownloadSha256[here]) && "rg",
-  unpackInto("tmux", release[here].tmux.path, release[here].tmux.sha256) &&
+  unpackInto("tmux", ownTools[here].tmux.path, ownTools[here].tmux.sha256) &&
     "tmux",
-  unpackInto("bash", release[here].bash.path, release[here].bash.sha256) &&
+  unpackInto("bash", ownTools[here].bash.path, ownTools[here].bash.sha256) &&
     "bash",
-  bundlesOpenssh &&
-    unpackInto(
-      "openssh",
-      release[here].openssh.path,
-      release[here].openssh.sha256,
-    ) &&
+  unpackInto(
     "openssh",
+    ownTools[here].openssh.path,
+    ownTools[here].openssh.sha256,
+  ) && "openssh",
 ].filter(Boolean);
-if (!bundlesOpenssh) {
-  // No ssh of an earlier build left behind: what is in `out/` is what
-  // product.json declares, and the app says why SSH Workspaces cannot run.
-  rmSync(join(out, "openssh"), { recursive: true, force: true });
-  console.warn(
-    `${LABEL}: WARNING: tools-${toolsDownloadVersion} has no OpenSSH, so this ` +
-      "build has no ssh and its SSH Workspaces fail, saying so. Local " +
-      `Workspaces are unaffected. Drop toolsDownloadVersion from ` +
-      `product.json to bundle tools-${product.toolsVersion}.`,
-  );
-}
 const reported = execFileSync(join(out, "tmux", "bin", "tmux"), ["-V"], {
   encoding: "utf8",
 }).trim();
@@ -737,27 +531,25 @@ if (reported !== `tmux ${product.tmuxVersion}`) {
 }
 // `ssh -V` answers on stderr, and with an empty environment: what the app
 // checks at its first ssh (`sshClient.ts`), checked here first.
-if (bundlesOpenssh) {
-  const sshSaid = spawnSync(join(out, "openssh", "bin", "ssh"), ["-V"], {
-    encoding: "utf8",
-    env: {},
-  });
-  const sshFirst = (sshSaid.stderr ?? "").trim().split("\n", 1)[0];
-  if (
-    sshSaid.status !== 0 ||
-    !sshFirst.startsWith(`OpenSSH_${product.opensshVersion},`)
-  ) {
-    fail(
-      `out/openssh/bin/ssh says ${JSON.stringify(sshFirst)} (exit ${sshSaid.status}); ` +
-        `product.json pins OpenSSH_${product.opensshVersion}`,
-    );
-  }
+const sshSaid = spawnSync(join(out, "openssh", "bin", "ssh"), ["-V"], {
+  encoding: "utf8",
+  env: {},
+});
+const sshFirst = (sshSaid.stderr ?? "").trim().split("\n", 1)[0];
+if (
+  sshSaid.status !== 0 ||
+  !sshFirst.startsWith(`OpenSSH_${product.opensshVersion},`)
+) {
+  fail(
+    `out/openssh/bin/ssh says ${JSON.stringify(sshFirst)} (exit ${sshSaid.status}); ` +
+      `product.json pins OpenSSH_${product.opensshVersion}`,
+  );
 }
 
 // --- every host's -----------------------------------------------------------
 
 const hostTools = join(out, "host-tools");
-const manifest = { tools: {} };
+const manifest = { toolsKey: built.key, tools: {} };
 for (const tool of HOST_TOOLS) {
   manifest.tools[tool] = {
     version: product[`${tool}Version`],
@@ -768,7 +560,7 @@ for (const tool of HOST_TOOLS) {
 let copied = 0;
 for (const platform of HOSTS) {
   for (const tool of HOST_TOOLS) {
-    const archives = await toolArchives(tool, platform, release[platform]);
+    const archives = await toolArchives(tool, platform, ownTools[platform]);
     for (const [key, { path, sha256: digest, file }] of Object.entries(
       archives,
     )) {
@@ -791,15 +583,14 @@ for (const platform of HOSTS) {
     }
   }
 }
-if (unpinnedTools.length > 0) manifest.localTools = unpinnedTools.join("; ");
 writeFileSync(
   join(hostTools, "manifest.json"),
   `${JSON.stringify(manifest, null, 2)}\n`,
 );
 
 console.log(
-  `${LABEL}: out/tmux, out/bash, out/rg${bundlesOpenssh ? ", out/openssh" : ""} for ${here}` +
-    ` (tools-${toolsDownloadVersion})` +
+  `${LABEL}: out/tmux, out/bash, out/rg, out/openssh for ${here}` +
+    ` (tools ${built.key})` +
     (unpacked.length > 0
       ? ` (unpacked ${unpacked.join(", ")})`
       : " (as they were)") +

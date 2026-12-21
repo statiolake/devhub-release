@@ -623,6 +623,33 @@ describe("an Agent in the person's pane (#25)", () => {
 		expect(panes.acts).toContain("signal %1 INT");
 	});
 
+	it("is not answered from the CLI when the question says so (a secret's fill)", async () => {
+		const { service, questions } = setup();
+		const asked = service.question({
+			who: "エージェント fix-login",
+			workspaceId: "w1",
+			about: "ブラウザ",
+			what: "fill a login",
+			title: "ログイン情報の入力",
+			question: "入力しますか",
+			rows: [
+				{ word: "1", label: "入力する", english: "Fill" },
+				{ word: "deny", label: "入力しない", english: "Don't Fill" },
+			],
+			cliRefusal: "ウィンドウのボタンで答えてください。",
+		});
+		await settle();
+		expect(questions).toHaveLength(1);
+		const asks = await service.runWords("pane", ["asks"], person);
+		expect(asks.message).toContain("ウィンドウのボタンで答えてください。");
+		expect(asks.message).not.toContain("pane answer q1");
+		await expect(
+			service.runWords("pane", ["answer", "q1", "1"], person),
+		).rejects.toThrow("ウィンドウのボタンで答えてください。");
+		expect(service.pendingAsks()).toHaveLength(1);
+		void asked;
+	});
+
 	it("asks one question at a time: the second waits for the first", async () => {
 		let answerFirst!: (row: number) => void;
 		const answers = [

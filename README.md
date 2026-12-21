@@ -260,6 +260,7 @@ devhub --tell agent send A TEXT|-                     # held until its turn ends
 devhub --tell group ask HANDLE...                     # during your group turn, give those members of your group chat the next turns (docs/group-chat.md)
 devhub --tell group show [W]                          # a workspace's group chat: members, who answers, the round's budget, the log
 devhub --tell agent interrupt A
+devhub --tell agent goal A --text T|- [--budget N] | agent goal A pause|resume|clear   # the GUI agent's goal (/goal): it keeps working until it is met; written at once
 devhub --tell agent requests A                        # open questions (and permission prompts, read-only)
 devhub --tell agent answer A REQUEST --option N... | --text T
 devhub --tell agent answer A REQUEST --q 1 --option N... [--text T] --q 2 ...   # every question of a request at once
@@ -635,39 +636,38 @@ kind = "cursor"
 # alone (such as KEY), or is AWS_BEARER_TOKEN_BEDROCK or GITHUB_PAT, and the
 # argument --api-key or --token. A name in camelCase or run together
 # (openaiApiKey, MYAPIKEY) is not seen as a key's, so keep every key in
-# secrets. One in env with a value, or such an argument, is not saved; a
+# secret_env. One in env with a value, or such an argument, is not saved; a
 # profile the file already gives one is not started (a notice says which; the
 # rest of the settings work). [orchestrator] env is held to the same rule.
 # Settings shows such a value as "(kept as written in settings.toml)", never
 # sends it to its window, keeps it as written when left alone and refuses
 # anything typed in its place. An empty value is fine: it takes away a key the
 # CLI would inherit. An Agent an earlier DevHub started with such a key keeps
-# running: at the next start DevHub moves the key into its secret store under
-# the Agent's own name (agent-<id>.<variable>), takes it out of the state file
-# and its backup, and says so once. A key given as an argument is taken out of
-# the arguments: where the CLI documents a variable for it (Cursor's --api-key
-# is CURSOR_API_KEY) and the Agent does not set that variable already, the
+# running: at the next start DevHub moves the key into its secret store as
+# devhub://local/agent-<id>.<variable>, takes it out of the state file and its
+# backup, and says so once. A key given as an argument is taken out of the
+# arguments: where the CLI documents a variable for it (Cursor's --api-key is
+# CURSOR_API_KEY) and the Agent does not set that variable already, the
 # Agent's restarts read it from there; any other is kept as
-# agent-<id>.arg-<flag>, which nothing reads, so a restart starts without it,
-# and a standing notice says so until you name it in a profile's secrets or
-# delete it (devhub --tell secrets delete <name>). DevHub removes an
-# agent-<id>.<variable> no Agent or profile names any more (a copy already
-# written to a host's ~/.devhub/secrets stays there). If the store will not
-# take a key, the Agent is not brought back and the key stays in the file;
-# DevHub says why, standing, and tries again at each start. Its session is not
-# closed by DevHub's sweep, but a socket change ends it, and closing its
-# Workspace discards the Agent and the record of its key.
+# devhub://local/agent-<id>.arg-<flag>, which nothing reads, so a restart
+# starts without it, and a standing notice says so until you name it in a
+# profile's secret_env or delete it (devhub --tell secrets delete <reference>).
+# DevHub removes an agent-<id> key no Agent or profile names any more. If the
+# store will not take a key, the Agent is not brought back and the key stays
+# in the file; DevHub says why, standing, and tries again at each start. Its
+# session is not closed by DevHub's sweep, but a socket change ends it, and
+# closing its Workspace discards the Agent and the record of its key.
 # Keep the key in DevHub's secret store
-# (pbpaste | devhub --tell secrets set cursor-api-key) and name it:
-secrets = { CURSOR_API_KEY = "cursor-api-key" }
-# The Agent's launch reads it just before the CLI starts (the Keychain on
-# macOS, elsewhere a 0600 file of the login's own, not a symlink), so it is in
-# no argv or log. On a host, DevHub first writes a copy over the connection's
-# stdin into ~/.devhub/secrets/ there (0600, in a 0700 directory), and the
-# launch reads that; it writes it again at each launch, restart and session
-# listing there. DevHub never removes that copy: it stays on the host, and in
-# a container's writable layer (and any image committed from it), until you
-# remove it there (rm ~/.devhub/secrets/<name>).
+# (pbpaste | devhub --tell secrets set devhub://local/cursor-api-key) and name
+# it by that reference (see docs/secrets.md):
+secret_env = { CURSOR_API_KEY = "devhub://local/cursor-api-key" }
+# DevHub reads it at each start of the CLI (the Keychain on macOS, elsewhere a
+# 0600 file of the login's own) and hands it over in a file of its own on the
+# machine the CLI runs on, ~/.devhub/secrets/ (0600, in a 0700 directory,
+# written over the connection's stdin on a host), which the launch reads and
+# deletes just before the CLI starts: the value is in no argv or log. A file a
+# start never read is removed by the next start on that machine after ten
+# minutes.
 
 [[agent_profiles]]
 id = "antigravity"

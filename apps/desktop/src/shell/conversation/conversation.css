@@ -2414,6 +2414,81 @@ span.conversation-picture-box > img {
   flex-direction: column;
 }
 
+/* The Agent's goal (`GoalBar.tsx`): a quiet panel over the composer, as wide
+   as it, its dot in the status colour the goal is in: working while it is
+   pursued, waiting while it waits on the person, done once achieved. */
+.conversation-goal {
+  display: flex;
+  width: calc(100% - 2 * var(--gutter));
+  max-width: var(--measure);
+  box-sizing: border-box;
+  flex-direction: column;
+  align-self: center;
+  padding: var(--space-2) var(--space-3);
+  margin: 0 0 var(--space-2);
+  border-radius: var(--radius-medium);
+  background: var(--wash);
+  font-size: var(--text-caption);
+  gap: var(--space-1);
+  line-height: var(--leading-tight);
+}
+
+.conversation-goal-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.conversation-goal-mark {
+  width: var(--space-2);
+  height: var(--space-2);
+  flex: none;
+  border-radius: var(--radius-pill);
+  background: var(--status-working);
+}
+
+.conversation-goal:is(
+    [data-status="paused"],
+    [data-status="blocked"],
+    [data-status="usage-limited"],
+    [data-status="budget-limited"]
+  )
+  .conversation-goal-mark {
+  background: var(--status-waiting);
+}
+
+.conversation-goal[data-status="complete"] .conversation-goal-mark {
+  background: var(--status-done);
+}
+
+.conversation-goal-status {
+  flex: none;
+  font-weight: var(--weight-semibold);
+}
+
+.conversation-goal-spent {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  color: var(--secondary);
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.conversation-goal-objective,
+.conversation-goal-reason {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+
+.conversation-goal-reason {
+  color: var(--secondary);
+}
+
 /* Requests waiting: a chip (`mac-button`, small) in a row of its own over
    the composer, its dot breathing in the waiting colour; it pops in when
    the first one arrives. */
@@ -3238,7 +3313,7 @@ span.conversation-picture-box > img {
    row), over the button it opened from. */
 .conversation-setting-menu {
   position: absolute;
-  z-index: var(--z-menu);
+  z-index: var(--z-pane-menu);
   bottom: calc(100% + var(--space-1));
   left: 0;
   display: flex;
@@ -3295,7 +3370,7 @@ span.conversation-picture-box > img {
  */
 .conversation-completions {
   position: absolute;
-  z-index: var(--z-menu);
+  z-index: var(--z-pane-menu);
   right: var(--gutter);
   bottom: calc(100% - var(--space-1));
   left: var(--gutter);

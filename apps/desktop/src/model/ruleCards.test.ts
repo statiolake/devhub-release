@@ -22,9 +22,11 @@ import {
   decoysTable,
   KIND_CARDS,
   askHow,
+  CONTACT_RULE,
   kindsTable,
   memberSkillKinds,
   LEADERS_OWN,
+  RAISE_NEW,
   VERB_CARDS,
   VERDICT_CARDS,
   verbsTable,
@@ -45,8 +47,8 @@ const CLI = "devhub";
 
 /** The texts each reader is given. */
 const SURFACES: Readonly<Record<Exclude<VerbReader, "person">, string>> = {
-  leader: charterFor("fork"),
-  gate: charterFor("gate"),
+  leader: charterFor("fork", CLI),
+  gate: charterFor("gate", CLI),
   member: memberSkillText(CLI),
   anyone: [
     devhubSkillText(CLI),
@@ -197,7 +199,7 @@ describe("the kind cards", () => {
   });
 
   it("are what the charter, the member's skill, --help, the refusal and the nags say of the kinds", () => {
-    expect(charterFor("fork")).toContain(charterKinds());
+    expect(charterFor("fork", CLI)).toContain(charterKinds());
     // What the rendering must say, written out: an escalation is anything
     // asked of the master; the only difference is the one effect DevHub
     // adds to its first button, chosen by what it is about — never a kind
@@ -225,9 +227,21 @@ describe("the kind cards", () => {
   });
 });
 
+describe("raising anew (RAISE_NEW, statiolake/project-items#387)", () => {
+  it("says the rules escalation new refuses by, from the cards: the kinds with buttons by rule take no --option, and the leader names --agent", () => {
+    expect(KIND_CARDS.approval.options).toBeDefined();
+    expect(KIND_CARDS.suppress_event.options).toBeDefined();
+    expect(RAISE_NEW).toContain(
+      "--step・--event の問いはボタンが規則で決まるので --option は付けません",
+    );
+    expect(RAISE_NEW).toContain(CONTACT_RULE);
+    expect(RAISE_NEW).toContain("リーダーが上げるときも要ります");
+  });
+});
+
 describe("the verdict cards", () => {
   it("are the charter's verdicts, the decoy among them", () => {
-    expect(charterFor("fork")).toContain(charterVerdicts());
+    expect(charterFor("fork", CLI)).toContain(charterVerdicts());
     // What the rendering must say, written out: the decoy named as wrong.
     expect(charterVerdicts()).toContain("release --incomplete: (誤り。");
   });

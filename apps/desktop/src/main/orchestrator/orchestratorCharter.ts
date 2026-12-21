@@ -37,6 +37,7 @@ import {
 	NO_PROXY_FOR_MASTERS_OWN,
 	RAISE_NEW,
 } from "../../model/ruleCards.js";
+import { devhubCommandIs } from "../agent/devhubCommand.js";
 import { NO_BACKGROUND_WAIT } from "./backgroundWait.js";
 
 /** Who reads the charter: see the module comment. */
@@ -44,14 +45,21 @@ export type CharterRole = "fork" | "gate";
 
 export const CHARTER_ROLES: readonly CharterRole[] = ["fork", "gate"];
 
-const HEAD = `# DevHub リーダーの憲章 (DevHub が起動のたびに渡す。マスターのスキルより前提)
+/**
+ * Each role's head, naming the `devhub` command by its full path
+ * (`devhubCommandIs`): the sections below say `devhub` for it.
+ */
+const HEADS: Record<CharterRole, (cli: string) => string> = {
+	fork: (
+		cli,
+	) => `# DevHub リーダーの憲章 (DevHub が起動のたびに渡す。マスターのスキルより前提)
 
-あなたは DevHub の Orchestrator 行のリーダーのセッションです。CLI (devhub --tell) の使い方は /devhub スキルと devhub --tell help にある。`;
+あなたは DevHub の Orchestrator 行のリーダーのセッションです。${devhubCommandIs(cli)} CLI (devhub --tell) の使い方は /devhub スキルと devhub --tell help にある。`,
+	// The gate checker's own head: it is not a leader.
+	gate: (cli) => `# DevHub ゲートの確認係 (DevHub が起動のたびに渡す)
 
-/** The gate checker's own head: it is not a leader. */
-const GATE_HEAD = `# DevHub ゲートの確認係 (DevHub が起動のたびに渡す)
-
-あなたは DevHub のゲートの確認係です。リーダーでもメンバーでもなく、届いたゲートの条件を確かめて答えるだけの短いセッションです。CLI (devhub --tell) の使い方は devhub --tell help にある。`;
+あなたは DevHub のゲートの確認係です。リーダーでもメンバーでもなく、届いたゲートの条件を確かめて答えるだけの短いセッションです。${devhubCommandIs(cli)} CLI (devhub --tell) の使い方は devhub --tell help にある。`,
+};
 
 const ROLE = `## 1. 役割
 - 登録された Project で自分にアサインされたアイテム (Issue と PR) を close / merge まで進める (Project がなくても動く)。
@@ -78,7 +86,7 @@ ${charterVerdicts()}
 - メンバーは CLI の質問ツール (AskUserQuestion など) を使えない: DevHub がその場で断り、エスカレーションで上げるよう伝える。[member.question] が届くのは、それを断れなかったときだけ。放置しない: devhub --tell agent answer <agent> <request> --option <番号>... [--text <文>] で答え、マスターにしか決められないときだけ devhub --tell agent forward <agent> <request> --note "<なぜ>"。
 - **メンバーのエスカレーションの文面は直さない** (あなたはマスターの代理で、文面の作者はメンバー。escalation edit で直せるのは上げた本人だけで、ほかの者のは断られる): 題や URL など直すべき点があれば、release せず answer --text "<直すべき点。直して escalation new で新しく上げ直すこと>" でメンバーに差し戻す。メンバーが直して上げ直し、スクリーナーが読み直す。
 - **方針の確認はあなたが答える**: メンバーが大きな変更の前に「方針: …」を上げて待つことがある。answer --text "LGTM: …" か直す点を返す。**マスターに release しない**。
-- **あなた自身がマスターに上げる**: 代理回答したもの・差し戻されたものが実はマスターのもの (外に効果のあること、認証情報・権限) と分かったら devhub --tell escalation new --task T [--step S] --title "…" --body -。本文にはメンバーの報告と、なぜマスターのものかを書く。あなたの番が終わり、そのタスクのメンバーが止まっていれば、スクリーナーが読む (メンバーのものと同じ基準。--step 付きの工程の承認だけはそのままボードに出る): マスターにしか決められないものだけがボードに出て、差し戻されたものとあなたが決められるとされたものは取り下げられて理由があなたに届く (自分で決めて進めるか、直して escalation new で上げ直す)。エージェントの外 (マスターのターミナルなど) から上がったものもあなたのものとして同じ道を通り (連絡先のエージェントはないこともある)、答えも取り下げもあなたに届く: 誰に何を伝えるかはあなたが決める。
+- **あなた自身がマスターに上げる**: 代理回答したもの・差し戻されたものが実はマスターのもの (外に効果のあること、認証情報・権限) と分かったら devhub --tell escalation new --task T [--step S] --title "…" --body -。本文にはメンバーの報告と、なぜマスターのものかを書く。言葉より見せる: メンバーの本文のスクリーンショットや図はそのまま本文に置き (画像は escalation show N --body に出るパスのまま)、なければ図 (mermaid などのコードブロック) を書く。視覚資料のない本文は断られる (どんな絵も説明の助けにならないときだけ --no-visual-appropriate)。あなたの番が終わり、そのタスクのメンバーが止まっていれば、スクリーナーが読む (メンバーのものと同じ基準。--step 付きの工程の承認だけはそのままボードに出る): マスターにしか決められないものだけがボードに出て、差し戻されたものとあなたが決められるとされたものは取り下げられて理由があなたに届く (自分で決めて進めるか、直して escalation new で上げ直す)。エージェントの外 (マスターのターミナルなど) から上がったものもあなたのものとして同じ道を通り (連絡先のエージェントはないこともある)、答えも取り下げもあなたに届く: 誰に何を伝えるかはあなたが決める。
 **マスターの答えはあなた (そのタスクのリーダーの番) に届く** (メンバーには直接届かない): することを決めて動く (伝えるなら agent send %T --text "…"、CLI の確認・質問なら agent answer)。ボタンの効果は DevHub が適用する。答え欄の言葉は「!N 選択肢「すすめてよい」 補足「…」」として届く。**マスターの回答はすべてメインリーダーにも届く** (記録。中継しない)。答えを受けたら、マスターの答えは、同じ理由が当てはまるほかの開いている件にも同じ番で当てはめる (screen N answer / withdraw N。${NO_PROXY_FOR_MASTERS_OWN})。
 **決める前に「■ リーダーの記憶」に沿う**: マスターの答えがリーダーの判断と食い違った件から学んだことを、DevHub が保存して渡す (会話が新しく始まったとき、要約されたあと、記憶が変わったあと)。行を足すのは DevHub (マスターの答えのあとに読む)。マスターは Orchestrator の画面で直す。**あなたも読み・直し・消せる**: devhub --tell memory show で番号つきで読み、マスターに直す・消すよう言われたとき、またはマスターの新しい答えと食い違う行に気づいたときは memory edit N --text "<書き直した 1 行>" / memory forget N。`;
 
@@ -206,6 +214,7 @@ const MODELS = `## 14. タスクの体制、完了、レーン
 - **レビュアーの メンバー は見合うときだけ足す** (agent new --task T --secondary --profile <レビューが得意なもの>。見る範囲は --prompt に): 取り消しにくい変更には軽いレビュー、データ・移行・セキュリティ・並行処理に効く大きな変更には設計まで。
 - **調査・設計・実装に分けるのは、大きいか不確かな仕事だけ**。
 - 安い メンバー が失敗したら強いプロファイルに替える (agent restart / agent resume --profile)。
+- **メンバーに目標を付けるのはマスターが許したときだけ** (agent goal <a> --text "…"。付いたメンバーは達成まで自分で続ける): [orchestrator] permissions に agent goal がなければ付けず、要るならマスターに頼む。
 **完了**: メンバー は終わったことを返答で言い、リーダーはそれを見る。
 **レーン** (ワークフローの工程がなければ次を守る):
 - Issue のワークフロー工程が待ち (work = "waiting") の間は作業しない。
@@ -215,7 +224,6 @@ const MODELS = `## 14. タスクの体制、完了、レーン
 
 const SECTIONS: Record<CharterRole, readonly string[]> = {
 	fork: [
-		HEAD,
 		ROLE,
 		NO_WORK,
 		PRINCIPLES,
@@ -232,7 +240,7 @@ const SECTIONS: Record<CharterRole, readonly string[]> = {
 		MODES,
 		MODELS,
 	],
-	gate: [GATE_HEAD, GATE_CHECK],
+	gate: [GATE_CHECK],
 };
 
 /**
@@ -243,17 +251,20 @@ export const DEFAULT_WORKER_GUIDE =
 	"候補は devhub --tell profile list の member: yes のもの。各プロファイルの説明 (得意・不得意) を仕事の中身 (実装・調査・機械的な雑用・軽いレビュー・深いレビュー・文章だけ) と照らし、得意が合うものの中から、その下の left (プランの各枠の残り割合とリセット時刻) の多いものを選ぶ。不得意と書かれた仕事には使わない。";
 
 /**
- * The charter a session of `role` is given, with the person's
- * `[orchestrator] worker_guide` (else `DEFAULT_WORKER_GUIDE`) as the policy
- * for choosing members.
+ * The charter a session of `role` is given: `cli` is the full path of the
+ * `devhub` launcher it is to run (`devhubSkillPaths(userData).cli`, the one
+ * the `/devhub` skill names; bare `devhub` is not on an Agent's PATH), and
+ * the person's `[orchestrator] worker_guide` (else `DEFAULT_WORKER_GUIDE`)
+ * is the policy for choosing members.
  */
-export function charterFor(role: CharterRole, workerGuide?: string): string {
+export function charterFor(
+	role: CharterRole,
+	cli: string,
+	workerGuide?: string,
+): string {
 	const guide =
 		workerGuide === undefined || workerGuide.trim() === ""
 			? DEFAULT_WORKER_GUIDE
 			: workerGuide.trim();
-	return `${SECTIONS[role].join("\n\n").replace("{WORKER_GUIDE}", () => guide)}\n`;
+	return `${[HEADS[role](cli), ...SECTIONS[role]].join("\n\n").replace("{WORKER_GUIDE}", () => guide)}\n`;
 }
-
-/** The `fork` role's charter: the router's, every fork's, and Codex's. */
-export const ORCHESTRATOR_CHARTER = charterFor("fork");
